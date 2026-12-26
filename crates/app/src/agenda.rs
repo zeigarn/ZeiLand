@@ -272,6 +272,38 @@ fn find_zone(zone: &str) -> Option<DYNAMIC_TIME_ZONE_INFORMATION> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Asks the real services: `cargo test -p zeiland -- --ignored the_web`
+    #[test]
+    #[ignore]
+    fn the_web_answers() {
+        let folder = std::env::temp_dir().join(format!("zeiland web {}", std::process::id()));
+        let (tell, told) = std::sync::mpsc::channel();
+        let tell = std::sync::Mutex::new(tell);
+        let mut a = Agenda::new(&folder, move |n| { let _ = tell.lock().unwrap().send(n); });
+        let holidays = "webcal://calendar.google.com/calendar/ical/tr.turkish%23holiday%40group.v.calendar.google.com/public/basic.ics".to_owned();
+        let gone = "https://calendar.google.com/calendar/ical/nobody-here/public/basic.ics".to_owned();
+        a.apply(&Settings { weather_place: Some(zei_core::settings::Place { name: "İstanbul".into(), latitude: 41.0, longitude: 29.0 }), calendars: vec![holidays.clone(), gone.clone()], ..Settings::default() });
+        assert!(a.calendar(&holidays).is_none(), "not asked yet");
+        a.tick();
+        a.want_rates();
+        a.find_town("Şanlıurfa");
+        let since = Instant::now();
+        while since.elapsed().as_secs() < 25 && (a.forecast.is_none() || a.rates.is_none() || a.towns.is_empty() || a.calendar(&holidays).is_none() || a.calendar(&gone).is_none()) {
+            if let Ok(n) = told.recv_timeout(Duration::from_secs(1)) { a.heard(n); }
+        }
+        let f = a.forecast.as_ref().expect("weather");
+        println!("weather: {:.0}°, code {}, {} hours, {} days", f.now.temperature, f.now.code, f.hours.len(), f.days.len());
+        println!("towns: {:?}", a.towns.iter().map(|t| format!("{} / {} / {}", t.name, t.region, t.country)).collect::<Vec<_>>());
+        println!("1 USD = {:?} TRY, of {}", a.rates.as_ref().expect("rates").rate("USD", "TRY"), a.rates.as_ref().unwrap().date);
+        let (name, ok) = a.calendar(&holidays).expect("calendar");
+        assert!(ok && !name.is_empty());
+        let from = now().date;
+        println!("calendar “{name}”: {:?}", a.between(from, from.plus(120)).iter().map(|e| format!("{:?} {}", e.start.date, e.title)).collect::<Vec<_>>());
+        assert_eq!(a.calendar(&gone).map(|c| c.1), Some(false));
+        let (good, bad) = (a.calendars[&holidays].ask, a.calendars[&gone].ask);
+        assert!(good > bad && a.tick().is_some(), "only the failed one is asked again soon");
+    }
     fn at(s: &str) -> i64 { LocalTime::parse(s).unwrap().seconds() }
     #[test]
     fn zones() {
