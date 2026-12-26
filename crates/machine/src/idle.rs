@@ -53,6 +53,12 @@ impl Idle {
     }
 }
 
+/// Seconds since the last key or move of the mouse.
+pub fn still_for() -> u32 {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if unsafe { GetLastInputInfo(&mut last) }.as_bool() { unsafe { GetTickCount() }.wrapping_sub(last.dwTime) / 1000 } else { 0 }
+}
+
 type GetState = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
 
 fn run(told: mpsc::Receiver<Watch>, used: &AtomicU64) {

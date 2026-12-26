@@ -1,5 +1,6 @@
 //! The brightness of every monitor that can be told: over the monitor's cable (DDC/CI), or for a laptop's own panel
-//! through WMI. These calls take a tenth of a second each, so while a slider is dragged only the newest value is
+//! through WMI. A screen that shows HDR takes no orders over its cable: there Windows' own brightness of ordinary
+//! content is moved, as its settings do. These calls take a tenth of a second each, so while a slider is dragged only the newest value is
 //! sent. Read at the start, when the monitors change or wake, and when a laptop's brightness keys are used.
 mod panel;
 
@@ -16,7 +17,7 @@ use std::{
 use windows::{
     Win32::{
         Devices::Display::*,
-        Foundation::{ERROR_SUCCESS, HANDLE, LPARAM, RECT},
+        Foundation::{ERROR_SUCCESS, HANDLE, LPARAM, LUID, RECT},
         Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW},
         System::{
             Com::{COINIT_MULTITHREADED, CoInitializeEx},
@@ -96,7 +97,7 @@ impl Drop for Brightness { fn drop(&mut self) { let _ = self.orders.send(Msg::Qu
 struct Physical(HANDLE);
 impl Drop for Physical { fn drop(&mut self) { let _ = unsafe { DestroyPhysicalMonitor(self.0) }; } }
 
-enum Way { Cable { monitor: Physical, min: u32, max: u32 }, Panel(String) }
+enum Way { Light { adapter: LUID, target: u32 }, Cable { monitor: Physical, min: u32, max: u32 }, Panel(String) }
 
 struct Screen { monitor: Monitor, way: Way }
 
@@ -166,6 +167,7 @@ impl Worker {
     fn write(&mut self, id: &str, percent: u8) -> bool {
         let Some(screen) = self.screens.iter_mut().find(|s| s.monitor.id == id) else { return false };
         let done = match &screen.way {
+            Way::Light { adapter, target } => set_white(*adapter, *target, percent),
             Way::Cable { monitor, min, max } => unsafe { SetMonitorBrightness(monitor.0, from_percent(percent, *min, *max)) != 0 },
             Way::Panel(instance) => self.panels.as_ref().is_some_and(|p| p.set(instance, percent).is_ok()),
         };
@@ -195,6 +197,10 @@ impl Worker {
             let mut here = names.iter().filter(|n| n.device == device);
             for physical in physicals(screen) {
                 let name = here.next();
+                if let Some(n) = name && let Some((adapter, target)) = n.hdr && let Some(percent) = white(adapter, target) {
+                    self.screens.push(Screen { monitor: Monitor { id: n.path.clone(), name: n.name.clone(), internal: n.internal, percent }, way: Way::Light { adapter, target } });
+                    continue;
+                }
                 if name.is_some_and(|n| n.internal) { continue; }
                 let Some((min, now, max)) = read_ddc(&physical) else { continue };
                 let id = name.map_or_else(|| format!("{device}:{}", self.screens.len()), |n| n.path.clone());
@@ -209,6 +215,7 @@ impl Worker {
         let panels = self.panels.as_ref().and_then(|p| p.read().ok()).unwrap_or_default();
         for screen in &mut self.screens {
             let now = match &screen.way {
+                Way::Light { adapter, target } => white(*adapter, *target),
                 Way::Cable { monitor, .. } => read_ddc(monitor).map(|(min, now, max)| to_percent(now, min, max)),
                 Way::Panel(instance) => panels.iter().find(|p| p.0 == *instance).map(|p| p.1),
             };
@@ -267,7 +274,30 @@ fn monitors() -> Vec<(HMONITOR, String)> {
     list
 }
 
-struct Name { device: String, path: String, name: String, internal: bool }
+struct Name { device: String, path: String, name: String, internal: bool, /** Shows HDR now: how to speak of it. */ hdr: Option<(LUID, u32)> }
+
+fn head(r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE, size: usize, adapter: LUID, id: u32) -> DISPLAYCONFIG_DEVICE_INFO_HEADER { DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type, size: size as u32, adapterId: adapter, id } }
+
+/// Whether HDR is on there. Colours that are only managed (without HDR) count as off.
+fn shows_hdr(adapter: LUID, target: u32) -> bool {
+    let mut c = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO { header: head(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(), adapter, target), ..Default::default() };
+    unsafe { DisplayConfigGetDeviceInfo(&mut c.header) == 0 && c.Anonymous.value & 0b110 == 0b010 }
+}
+
+/// White is 80 nits at 1000. Windows' slider goes from there to 480.
+fn to_white(percent: u8) -> u32 { 1000 + percent.min(100) as u32 * 50 }
+fn from_white(level: u32) -> u8 { ((level.clamp(1000, 6000) - 1000 + 25) / 50) as u8 }
+fn white(adapter: LUID, target: u32) -> Option<u8> {
+    let mut w = DISPLAYCONFIG_SDR_WHITE_LEVEL { header: head(DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>(), adapter, target), ..Default::default() };
+    (unsafe { DisplayConfigGetDeviceInfo(&mut w.header) } == 0).then(|| from_white(w.SDRWhiteLevel))
+}
+/// The way Windows' settings do it; it has no name in the headers.
+fn set_white(adapter: LUID, target: u32, percent: u8) -> bool {
+    #[repr(C)]
+    struct Set { header: DISPLAYCONFIG_DEVICE_INFO_HEADER, level: u32, last: u8 }
+    let s = Set { header: head(DISPLAYCONFIG_DEVICE_INFO_TYPE(0xFFFF_FFEEu32 as i32), size_of::<Set>(), adapter, target), level: to_white(percent), last: 1 };
+    unsafe { DisplayConfigSetDeviceInfo(&s.header) == 0 }
+}
 
 /// What each monitor in use is called, and on which screen it is.
 fn names() -> Vec<Name> {
@@ -285,7 +315,9 @@ fn names() -> Vec<Name> {
                 r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id,
             }, ..Default::default() };
             if DisplayConfigGetDeviceInfo(&mut source.header) != 0 || DisplayConfigGetDeviceInfo(&mut target.header) != 0 { return None; }
+            let (adapter, id) = (p.targetInfo.adapterId, p.targetInfo.id);
             Some(Name {
+                hdr: shows_hdr(adapter, id).then_some((adapter, id)),
                 device: text(&source.viewGdiDeviceName), path: text(&target.monitorDevicePath), name: text(&target.monitorFriendlyDeviceName),
                 internal: matches!(target.outputTechnology, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED),
             })
@@ -296,6 +328,14 @@ fn names() -> Vec<Name> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn white_of_hdr() {
+        assert_eq!((to_white(0), to_white(100), from_white(1000), from_white(6000), from_white(2500), from_white(0)), (1000, 6000, 0, 100, 30, 0));
+        assert!((0..=100).all(|p| from_white(to_white(p)) == p));
+        // Asks every screen of this PC; whatever the answer, it has to be one.
+        for n in names() { if let Some((a, t)) = n.hdr { assert!(white(a, t).is_some()); } }
+    }
 
     #[test]
     fn percents() {

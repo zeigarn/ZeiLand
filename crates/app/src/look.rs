@@ -157,11 +157,12 @@ impl View for LookView {
         let mut g = panel_glass(ui, cx, all, 24.0);
         g.tint = g.tint.alpha((g.tint.a + 0.12).min(0.94));
         ui.glass(&g);
-        ui.touch(id("sheet"), all);
+        ui.back(id("sheet"), all);
 
         // ---- Head ----
         let (ink, soft) = (ui.ink(), ui.soft());
         let head = rect(all.x, all.y, all.w, HEAD);
+        ui.call(id("close"), crate::tr("Kapat", "Close"));
         if round_button(ui, id("close"), vec2(head.x + 25.0, head.cy()), 8.0, ' ', Face::IconBold, Some(RED)).click { cx.act(Action::Hide(Panel::Look)); }
         let open = tr("Aç", "Open");
         let bw = ui.measure(open, &TextStyle::new(13.0, 600)).x + 30.0;

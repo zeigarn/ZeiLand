@@ -293,6 +293,7 @@ impl Island {
             if list.is_empty() { continue; }
             if muted { ui.icon(icon::MICROPHONE_SLASH, vec2(x, at.y), 11.0, RED, Letters::IconFill); } else { ui.circle(vec2(x, at.y), 3.2, c); }
             let t = ui.touch(id(("light", what)), Rect::centered(vec2(x, at.y), 14.0, 18.0));
+            ui.call(id(("light", what)), what);
             if t.hot { cx.tip(&format!("{what}: {}", names(list)), room.desktop(vec2(x, at.y + 12.0))); }
             x -= 13.0;
         }
@@ -393,6 +394,7 @@ impl Island {
         for (i, s) in cx.settings.shortcuts.clone().iter().take(8).enumerate() {
             let r = Rect::centered(at(x), 32.0, 32.0);
             let t = ui.touch(id(("shortcut", i)), r.inset(-4.0));
+            ui.call(id(("shortcut", i)), &s.name);
             let grow = ui.glow_of(id(("shortcut", i)), t.hot);
             let r = r.scaled(1.0 + 0.08 * grow);
             let img = match s.kind { ShortcutKind::App => cx.icon(&s.target), ShortcutKind::Website => None, _ => cx.file_icon(&s.target) };
@@ -580,6 +582,7 @@ impl View for Island {
 
         // ---- Everything on it, one fading into the other ----
         let back = ui.touch(id("island"), body.inset(-4.0));
+        ui.call(id("island"), tr("Ada", "Island"));
         let dark = std::mem::replace(&mut ui.dark, true);
         ui.save();
         ui.clip_round(body, radius);

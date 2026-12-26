@@ -56,7 +56,7 @@ impl Scene {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum CardKind { #[default] Clock, Weather, Month, Tasks, System, Batteries, Player, Note, Photo, Search }
+pub enum CardKind { #[default] Clock, Weather, Month, Tasks, System, Batteries, Player, Note, Photo, Search, Limits, ScreenTime, GitHub }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CardSize { #[default] Small, Wide, Large }
 
@@ -81,6 +81,8 @@ pub struct Program {
     /// Its notices are neither shown nor counted.
     pub quiet: bool,
     pub no_night: bool, pub pace: Pace, /** The screen stays on. */ pub awake: bool,
+    /// So many minutes a day; then it is said. 0: as long as it likes.
+    pub minutes: u32,
 }
 
 /// A window as it stood: its program, its screen, and the part of the free area it took (0…1).
@@ -123,6 +125,15 @@ pub struct Settings {
     pub look: Look, pub accent: Accent,
     /// 0 clear … 1 nearly solid.
     pub glass_strength: f32,
+    // What is used up
+    /// Limits of AI plans: those of Codex, those of files and addresses the user named, and a word when one runs low.
+    pub plans_codex: bool, pub plans_from: Vec<String>, pub plans_warn: bool,
+    /// Other programs may say something on the island.
+    pub programs_speak: bool,
+    /// The user's name there.
+    pub github: String,
+    /// Counts how long each program is in front.
+    pub screen_time: bool,
     /// A folder of wallpapers, whether another one comes every day, and the day it last did.
     pub wall_folder: Option<String>, pub wall_daily: bool, pub wall_day: i64,
     pub animations: bool,
@@ -136,7 +147,7 @@ pub struct Settings {
     /// Shown first in the list of programs, in this order.
     pub start_pins: Vec<String>,
     pub bar: bool, pub bar_all_screens: bool, pub bar_hide: Hide, pub bar_app_name: bool, pub bar_stats: bool, pub bar_weather: bool,
-    pub bar_graphics: bool, pub bar_memory: bool, pub bar_disk: bool, pub bar_speed: bool, /** What begins next in the calendar. */ pub bar_next: bool, /** A strip in the corner that shows the desktop. */ pub bar_desktop: bool, /** The signs on the right in the user's order, from the clock inwards. */ pub bar_order: Vec<String>,
+    pub bar_graphics: bool, pub bar_memory: bool, pub bar_disk: bool, pub bar_speed: bool, /** What begins next in the calendar. */ pub bar_next: bool, /** What is left of AI plans. */ pub bar_limits: bool, pub bar_github: bool, /** A strip in the corner that shows the desktop. */ pub bar_desktop: bool, /** The signs on the right in the user's order, from the clock inwards. */ pub bar_order: Vec<String>,
     pub bar_language: bool, pub bar_seconds: bool, pub bar_date: bool, pub bar_glass: bool, pub tray_pinned: Vec<String>,
 
     pub take_win_key: bool, pub take_alt_tab: bool, pub take_win_v: bool, pub take_win_a: bool, pub take_win_n: bool, pub take_win_numbers: bool,
@@ -202,10 +213,11 @@ impl Default for Settings {
             aod_date: true, aod_media: true, aod_battery: true, aod_timer: true, aod_privacy: true,
             shortcuts: vec![], auto_update: true, welcome_shown: false, last_run_version: None,
 
-            shell: false, look: Look::System, accent: Accent::Blue, glass_strength: 0.4, wall_folder: None, wall_daily: false, wall_day: 0, animations: true, speed: 1.0,
+            shell: false, look: Look::System, accent: Accent::Blue, glass_strength: 0.4, wall_folder: None, wall_daily: false, wall_day: 0,
+            plans_codex: true, plans_from: vec![], plans_warn: true, programs_speak: true, github: String::new(), screen_time: false, animations: true, speed: 1.0,
             dock_size: 52.0, dock_magnify: 0.45, dock_hide: Hide::Never, dock_pins: None, dock_all_screens: false,
             dock_tiles: true, dock_badges: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true, middle_closes: false, start_pins: vec![],
-            bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true, bar_graphics: false, bar_memory: false, bar_disk: false, bar_speed: false, bar_next: true, bar_desktop: false, bar_order: vec![],
+            bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true, bar_graphics: false, bar_memory: false, bar_disk: false, bar_speed: false, bar_next: true, bar_limits: true, bar_github: false, bar_desktop: false, bar_order: vec![],
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
             take_volume_keys: true, keys_in_games: false, win_drag: true, quick_look: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],

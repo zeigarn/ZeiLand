@@ -100,12 +100,12 @@ pub fn guard_start(program: &Path, pid: &str, note: &str) {
 }
 
 /// The guard: waits for the shell to end and puts the taskbar back; after a crash starts the shell again, unless it had
-/// lived for less than a minute (it would only crash again).
-pub fn guard(program: &Path, pid: u32, note: &str) {
+/// lived for less than a minute (it would only crash again). True: that is what happened.
+pub fn guard(program: &Path, pid: u32, note: &str) -> bool {
     let started = std::time::Instant::now();
     let mut code = 0u32;
     unsafe {
-        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return restore(Path::new(note)) };
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { restore(Path::new(note)); return false };
         WaitForSingleObject(process, INFINITE);
         let _ = GetExitCodeProcess(process, &mut code);
         let _ = CloseHandle(process);
@@ -117,10 +117,11 @@ pub fn guard(program: &Path, pid: u32, note: &str) {
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
     // Ended by the user in the task manager (1) stays ended.
-    if left_open && code != 0 && code != 1 && started.elapsed().as_secs() > 60 {
-        let _ = Command::new(program).arg("--after-crash").creation_flags(DETACHED).spawn();
-    }
+    let crashed = left_open && code != 0 && code != 1;
+    if crashed && started.elapsed().as_secs() > 60 { start_again(program); return false; }
+    crashed
 }
+pub fn start_again(program: &Path) { let _ = Command::new(program).arg("--after-crash").creation_flags(DETACHED).spawn(); }
 
 /// A strip along an edge of a screen that maximised windows leave free. Windows forgets it when our window goes.
 pub struct Strip { h: isize, edge: u32, last: Option<RECT> }

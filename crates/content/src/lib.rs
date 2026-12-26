@@ -12,6 +12,7 @@ mod markup;
 mod notifications;
 mod ocr;
 mod pdf;
+mod people;
 mod picture;
 mod screenshots;
 mod sys;

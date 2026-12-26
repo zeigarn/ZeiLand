@@ -9,7 +9,7 @@ use zei_shell::Screen;
 use crate::{bar, cx::{Action, At, Cx, Room, View}, host::KeyPress, scenes, services as sv, tr, ui::{Id, Ui, id}, widgets::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
-pub enum Page { #[default] None, Network, Bluetooth, Sound, Display, Power, Timer, Scenes }
+pub enum Page { #[default] None, Network, Bluetooth, Sound, Display, Power, Timer, Scenes, Limits }
 
 const SIDE: f32 = 40.0;
 const U: f32 = 72.0;
@@ -32,6 +32,8 @@ impl Control {
         if hot > 0.01 { let c = ui.fill_soft(); ui.round(r, r.h / 2.0, c.fade(hot * 0.5)); }
         let at = vec2(r.x + r.h / 2.0, r.cy());
         let t = round_button(ui, key ^ 2, at, r.h / 2.0 - 13.0, glyph, Face::IconFill, on.then_some(accent()));
+        ui.call(key ^ 2, title);
+        if page != Page::None { ui.is_on(key ^ 2, on); }
         let (ink, soft) = (ui.ink(), ui.soft());
         let text = rect(r.x + r.h - 4.0, r.y, r.w - r.h - 10.0, r.h);
         ui.text(title, rect(text.x, r.cy() - 17.0, text.w, 18.0), &TextStyle::new(13.5, 640).color(ink));
@@ -44,6 +46,7 @@ impl Control {
         self.tile(ui, cx, r, r.h / 2.0);
         let key = id(("small", name));
         let t = ui.touch(key, r);
+        ui.call(key, name);
         let hot = ui.glow_of(key, t.hot || t.held);
         let lit = ui.spring(key, on.is_some() as u8 as f32, Feel::new(0.2, 1.0));
         let press = ui.spring(key ^ 1, t.held as u8 as f32, Feel::QUICK);
@@ -65,6 +68,8 @@ impl Control {
         ui.text(title, rect(r.x + 18.0, r.y + 10.0, r.w - 60.0, 16.0), &TextStyle::new(12.0, 600).color(c));
         let bar = rect(r.x + 14.0, r.y + 32.0, r.w - 28.0 - if more.is_some() { 44.0 } else { 0.0 }, 30.0);
         let new = slider(ui, cx, id(("level", title)), bar, v, glyph, false);
+        ui.call(id(("level", title)), title);
+        if ui.is_heard() { ui.call(id(("more", title)), format!("{title}: {}", tr("ayrıntılar", "details"))); }
         if let Some((g, page)) = more && round_button(ui, id(("more", title)), vec2(r.right() - 32.0, bar.cy()), 16.0, g, Face::IconFill, None).click { self.open(page, r); }
         new
     }
@@ -254,6 +259,9 @@ impl Control {
                 let l = r.cut_top(40.0).inset_xy(16.0, 5.0);
                 if let Some(i) = cx.file_icon(&a.path) { ui.image(&i, Rect::centered(vec2(l.x + 13.0, l.cy()), 24.0, 24.0), if a.muted { 0.4 } else { 1.0 }, 0.0); }
                 let t = ui.touch(id(("app mute", &a.id)), rect(l.x, l.y, 28.0, l.h));
+                ui.call(id(("app mute", &a.id)), &a.name);
+                ui.is_on(id(("app mute", &a.id)), !a.muted);
+                ui.call(id(("app volume", &a.id)), &a.name);
                 if t.click { cx.services.set_app_muted(&a.id, !a.muted); }
                 if t.hot { cx.tip(&a.name, room_at(ui, cx, vec2(l.x + 13.0, l.bottom()))); }
                 if let Some(n) = slider(ui, cx, id(("app volume", &a.id)), rect(l.x + 36.0, l.y + 2.0, l.w - 36.0, l.h - 4.0), if a.muted { 0.0 } else { a.level }, sv::sound_icon(a.level, a.muted), false) { cx.services.set_app_volume(&a.id, n); }
@@ -300,6 +308,40 @@ impl Control {
             if self.entry(ui, r, id(("power", what)), g, false, name, "", &[]).click {
                 cx.act(Action::HideAll);
                 if matches!(what, "lock" | "sleep") { sv::power(what); } else { cx.act(Action::Do(Box::new(move |cx| bar::confirm_power(cx, what)))); }
+            }
+        }
+    }
+
+    /// What is left of each limit, when it starts over, and whether it lasts.
+    fn limits(&mut self, ui: &mut Ui, cx: &mut Cx, r: &mut Rect) {
+        use crate::plans;
+        plans::want(cx);
+        cx.redraw_in(30_000);
+        let top = *r;
+        self.head(ui, r, tr("Kalan kullanım", "What is left"), None);
+        if plain_button(ui, id("limits settings"), vec2(top.right() - 26.0, top.y + 22.0), 16.0, icon::GEAR_SIX, Face::IconFill).click { cx.act(Action::HideAll); crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage); }
+        let (ink, soft, back) = (ui.ink(), ui.soft(), ui.fill_soft());
+        let now = crate::said::unix();
+        let all = cx.services.plans.list.clone();
+        if all.is_empty() { let l = r.cut_top(60.0); ui.text(tr("Henüz bilgi yok. Ayarlardan Claude Code'u bağlayabilir ya da Codex'i açabilirsin.", "Nothing yet. Connect Claude Code or turn on Codex in the settings."), l.inset_xy(18.0, 6.0), &TextStyle::new(12.5, 500).lines(3).color(soft)); }
+        for (i, p) in all.iter().enumerate() {
+            if i > 0 { self.rule(ui, r); }
+            let l = r.cut_top(28.0).inset_xy(18.0, 0.0);
+            ui.text(&p.name, l, &TextStyle::new(14.0, 660).color(ink));
+            // Old numbers say how old they are.
+            if now - p.at > 15 * 60 { ui.text(&crate::clipboard::ago(std::time::UNIX_EPOCH + std::time::Duration::from_secs(p.at as u64)), l, &TextStyle::new(11.5, 500).color(soft).right()); }
+            for (j, x) in p.limits.iter().enumerate() {
+                let l = r.cut_top(54.0).inset_xy(18.0, 0.0);
+                let left = x.left(now);
+                ui.text(&plans::name(x), rect(l.x, l.y + 2.0, l.w, 18.0), &TextStyle::new(12.5, 560).color(ink));
+                ui.text(&format!("%{:.0} {}", left * 100.0, tr("kaldı", "left")), rect(l.x, l.y + 2.0, l.w, 18.0), &TextStyle::new(12.5, 640).tabular().color(ink).right());
+                let bar = rect(l.x, l.y + 23.0, l.w, 7.0);
+                ui.round(bar, 3.5, back);
+                let v = ui.spring(id(("limit", i, j)), left, Feel::new(0.5, 1.0)).clamp(0.0, 1.0);
+                if v > 0.003 { ui.round(rect(bar.x, bar.y, (bar.w * v).max(7.0), 7.0), 3.5, plans::colour(left)); }
+                let look = plans::outlook(p, x, now);
+                let text = [plans::again(x, now), look.as_ref().map(|o| o.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                ui.text(&text, rect(l.x, l.y + 33.0, l.w, 16.0), &TextStyle::new(11.5, 480).color(if look.is_some_and(|o| !o.1) { ORANGE } else { soft }));
             }
         }
     }
@@ -403,13 +445,13 @@ impl View for Control {
             ui.save();
             ui.fade((grow - 0.35) / 0.65);
             // What lies under the page must not answer the pointer.
-            ui.touch(id("page back"), r);
+            ui.back(id("page back"), r);
             let y = scroll_begin(ui, id(("page scroll", self.last)), r, self.content);
             let mut inner = rect(to.x, r.y - y + 8.0, WIDE, 4000.0);
             let top = inner.y;
             match self.last {
                 Page::Network => self.network(ui, cx, &mut inner), Page::Bluetooth => self.bluetooth(ui, cx, &mut inner), Page::Sound => self.sound(ui, cx, &mut inner),
-                Page::Display => self.display(ui, cx, &mut inner), Page::Power => self.power(ui, cx, &mut inner), Page::Timer => self.timer(ui, cx, &mut inner), Page::Scenes => self.scenes(ui, cx, &mut inner), Page::None => {}
+                Page::Display => self.display(ui, cx, &mut inner), Page::Power => self.power(ui, cx, &mut inner), Page::Timer => self.timer(ui, cx, &mut inner), Page::Scenes => self.scenes(ui, cx, &mut inner), Page::Limits => self.limits(ui, cx, &mut inner), Page::None => {}
             }
             let content = inner.y - top + 16.0;
             if (content - self.content).abs() > 0.5 { self.content = content; ui.moving = true; }

@@ -46,6 +46,8 @@ turkish.InstallingPawnIO=PawnIO sürücüsü kuruluyor...
 english.InstallingPawnIO=Installing the PawnIO driver...
 turkish.PawnIOFailed=PawnIO kurulamadı (kod %1). ZeiLand CPU sıcaklığı olmadan çalışır; sürücüyü daha sonra Ayarlar'dan kurabilirsin.
 english.PawnIOFailed=PawnIO could not be installed (code %1). ZeiLand works without the CPU temperature; the driver can be installed later from Settings.
+turkish.DoesNotRun=Bu sürüm bu bilgisayarda açılamadı (kod %1), önceki sürüm geri konuldu.
+english.DoesNotRun=This version does not run on this computer (code %1); the one before was put back.
 turkish.LaunchApp=ZeiLand'i şimdi başlat
 english.LaunchApp=Launch ZeiLand now
 
@@ -85,6 +87,11 @@ Filename: "{app}\ZeiLand.exe"; Parameters: "--disable-autostart"; Flags: runhidd
 Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""ZeiLand"""; Description: "{cm:LaunchApp}"; Flags: postinstall runhidden nowait; Tasks: autostart
 Filename: "{app}\ZeiLand.exe"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait runasoriginaluser; Tasks: not autostart
 
+; The version before, and one that did not run here.
+[UninstallDelete]
+Type: files; Name: "{app}\ZeiLand.before.exe"
+Type: files; Name: "{app}\ZeiLand.failed.exe"
+
 ; Asked to end, it gives Windows' taskbar back itself. What still runs after that is stopped, and the taskbar is put back
 ; once more by hand: nobody may be left without one.
 [UninstallRun]
@@ -116,14 +123,32 @@ begin
     Exec(Old, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM ZeiLand.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if Asks then
+  begin
     Exec(Old, '--restore', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    { Kept in case the new one does not run here. }
+    if Version <> '{#AppVersion}.0' then
+      CopyFile(Old, ExpandConstant('{app}\ZeiLand.before.exe'), False);
+  end;
   Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
+  New, Old: String;
 begin
+  New := ExpandConstant('{app}\ZeiLand.exe');
+  Old := ExpandConstant('{app}\ZeiLand.before.exe');
+  if (CurStep = ssPostInstall) and FileExists(Old) then
+  begin
+    Code := -1;
+    if not Exec(New, '--check', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    begin
+      DeleteFile(New);
+      if RenameFile(Old, New) then
+        SuppressibleMsgBox(FmtMessage(CustomMessage('DoesNotRun'), [IntToStr(Code)]), mbError, MB_OK, IDOK);
+    end;
+  end;
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('pawnio') then
   begin
     WizardForm.StatusLabel.Caption := CustomMessage('InstallingPawnIO');

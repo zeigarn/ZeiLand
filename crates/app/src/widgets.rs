@@ -70,6 +70,7 @@ pub fn text_button(ui: &mut Ui, key: Id, r: Rect, text: &str, color: Option<Colo
 pub fn switch(ui: &mut Ui, key: Id, at: Vec2, on: bool) -> bool {
     let r = Rect::centered(at, 44.0, 26.0);
     let t = ui.touch(key, r.inset(-5.0));
+    ui.is_on(key, on);
     let k = ui.spring(key, on as u8 as f32, Feel::new(0.26, 0.85));
     let press = ui.spring(key ^ 1, t.held as u8 as f32, Feel::QUICK);
     let off = ui.fill_soft().fade(1.9);
@@ -95,7 +96,9 @@ pub fn slider(ui: &mut Ui, cx: &Cx, key: Id, r: Rect, value: f32, glyph: char, o
     let at = vec2(r.x + r.h / 2.0 + 2.0, r.cy());
     let ink = if shown * r.w > r.h * 0.62 { rgb(0x3A3A40) } else { ui.ink() };
     ui.icon(glyph, at, r.h * 0.46, ink, Face::IconFill);
+    let to = ui.slides(key, value);
     if t.held { return Some(now); }
+    if to.is_some() { return to; }
     if t.wheel != 0.0 { return Some((value + t.wheel * 0.04).clamp(0.0, 1.0)); }
     None
 }
@@ -257,8 +260,9 @@ impl Field {
 
 /// Clips to `r` and moves what is inside by the wheel. Call `scroll_end` after drawing with the height drawn.
 pub fn scroll_begin(ui: &mut Ui, key: Id, r: Rect, content: f32) -> f32 {
-    let t = ui.touch(key, r);
+    let t = ui.back(key, r);
     let max = (content - r.h).max(0.0);
+    ui.list_begin(key, max, r.h);
     let mut to = ui.s.scrolls.get(&key).copied().unwrap_or(0.0);
     // The wheel counts wherever the pointer is inside, on top of rows too.
     let _ = t;
@@ -277,7 +281,7 @@ pub fn scroll_begin(ui: &mut Ui, key: Id, r: Rect, content: f32) -> f32 {
     }
     y
 }
-pub fn scroll_end(ui: &mut Ui) { ui.unclip(); ui.unclip_hits(); }
+pub fn scroll_end(ui: &mut Ui) { ui.unclip(); ui.unclip_hits(); ui.list_end(); }
 /// Moves a scrolled list so that a line of it can be seen.
 pub fn scroll_to(ui: &mut Ui, key: Id, r_h: f32, y: f32, h: f32) {
     let s = ui.s.scrolls.entry(key).or_default();

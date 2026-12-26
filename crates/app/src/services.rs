@@ -21,6 +21,8 @@ pub enum News {
     Update(update::Status), Zei(assistant::Event), Night(bool), Quiet(bool), Words(Option<String>),
     /// The pictures in the folder of wallpapers; the folder the user chose, and whether to show the first at once.
     Walls(String, Arc<[PathBuf]>), WallFolder(PathBuf, bool),
+    /// The limits of AI plans in files of this computer; those of one address; what was done on GitHub; what another program says.
+    Plans(Vec<zei_brain::limits::Plan>), Plan(String, Option<zei_brain::limits::Plan>), Work(String, Vec<zei_brain::github::Day>), Said(crate::said::Said), Agents(crate::agents::State, bool),
 }
 
 pub type Post = Arc<dyn Fn(News) + Send + Sync>;
@@ -107,7 +109,7 @@ pub struct Services {
     data: std::path::PathBuf,
     zei: Option<assistant::Link>,
     pub updater: Option<update::Updater>,
-    pub walls: (String, Arc<[PathBuf]>),
+    pub walls: (String, Arc<[PathBuf]>), pub plans: crate::plans::Plans, pub work: crate::github::Work, /** Whether Claude Code tells us something, once asked. */ pub agents: Option<crate::agents::State>,
     pub timer: Option<Timer>, /** As it stands on the disk. */ timer_kept: Option<Timer>, pub rung: Option<Instant>,
     /// The microphone key as registered now.
     mic_key: String,
@@ -124,7 +126,7 @@ impl Services {
             power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
             heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
             downloads: None, clipboard: None, clips: Arc::new([]), shots: None, shot: None, planned: None, notes: None, notifications: Arc::new([]), notes_access: Access::Unknown,
-            files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, walls: (String::new(), Arc::new([])), timer: None, timer_kept: None, rung: None, mic_key: String::new(), password: None,
+            files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, walls: (String::new(), Arc::new([])), plans: Default::default(), work: Default::default(), agents: None, timer: None, timer_kept: None, rung: None, mic_key: String::new(), password: None,
         };
         if stage { crate::script::pretend_services(&mut s); return s; }
         s.audio = Some(Audio::start(s.sink(News::Sound)));
@@ -191,7 +193,7 @@ impl Services {
     /// Starts the updater: it asks through `quiet` whether now is a good moment.
     pub fn watch_updates(&mut self, automatic: bool, quiet: impl Fn() -> bool + Send + 'static) {
         if self.stage { return; }
-        let build = update::Build { version: env!("CARGO_PKG_VERSION").into(), commit: option_env!("ZEILAND_COMMIT").map(Into::into) };
+        let build = update::Build { version: env!("CARGO_PKG_VERSION").into(), commit: option_env!("ZEILAND_COMMIT").map(Into::into), skip: crate::start::went_back() };
         self.updater = Some(update::Updater::new(build, automatic, update::Host { quiet: Box::new(quiet), before_exit: Box::new(|| {}) }, self.sink(News::Update)));
     }
 
@@ -308,6 +310,14 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             appearance::Event::NightLight(n) => cx.services.night = n,
             appearance::Event::DoNotDisturb(q) => cx.services.quiet = q,
         },
+        News::Plans(all) => crate::plans::heard(cx, all),
+        News::Plan(from, p) => crate::plans::heard_one(cx, from, p),
+        News::Work(name, days) => crate::github::heard(cx, name, days),
+        News::Said(s) => crate::said::heard(cx, s),
+        News::Agents(a, ok) => {
+            cx.services.agents = Some(a);
+            if !ok { cx.island.tell(Notice::long("agents", Face::Glyph(icon::WARNING_CIRCLE, ORANGE), tr("Ayar dosyası anlaşılamadı", "The settings file makes no sense to us")).sub(tr("Claude Code'un dosyasına dokunulmadı", "The file of Claude Code was left alone")).seconds(6.0)); }
+        }
         News::Walls(f, all) => crate::walls::heard(cx, f, all),
         News::WallFolder(f, then_next) => { cx.settings.wall_folder = Some(f.to_string_lossy().into_owned()); cx.save(); if then_next { crate::walls::next(cx); } else { crate::walls::want(cx); } }
         News::Night(ok) => if !ok { cx.services.night = None; },
@@ -422,7 +432,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
         News::Note(e) => {
             if let Some(n) = &cx.services.notes { (cx.services.notifications, cx.services.notes_access) = (n.list(), n.access()); }
             if let NotificationEvent::Arrived(n) = e && cx.settings.show_notifications && cx.services.quiet != Some(true) && !crate::keep::hushed(cx, &n.app_id) {
-                let face = if n.icon.is_some() { note_face(&n) } else { Face::App(n.app_id.clone()) };
+                let face = if let Some(p) = &n.sender { Face::Picture(p.clone(), format!("sender:{}:{:?}", n.id, n.at)) } else if n.icon.is_some() { note_face(&n) } else { Face::App(n.app_id.clone()) };
                 let app = n.app_id.clone();
                 let code = zei_brain::codes::login_code(&format!("{} {}", n.title, n.body.join(" ")));
                 let mut notice = Notice::long("note", face, if n.title.is_empty() { n.app.clone() } else { n.title.clone() }).sub(n.body.first().cloned().unwrap_or_else(|| n.app.clone())).seconds(5.0);
@@ -522,10 +532,24 @@ pub fn network(cx: &Cx) -> (char, String, bool) {
 // ---- The signs on the bar ----
 
 /// One sign on the bar.
-pub struct Status { pub key: &'static str, pub glyph: Option<char>, pub text: String, /** Two small lines in place of the text. */ pub two: Option<[String; 2]> }
+#[derive(Default)]
+pub struct Status { pub key: &'static str, pub glyph: Option<char>, pub text: String, /** Two small lines in place of the text. */ pub two: Option<[String; 2]>, /** Small rings, each as full as something is. */ pub rings: Vec<f32> }
+
+impl Status {
+    /// For whoever cannot see it.
+    pub fn called(&self) -> String {
+        let name = match self.key {
+            "battery" => tr("Pil", "Battery"), "network" => tr("Ağ", "Network"), "sound" => tr("Ses", "Sound"), "mic" => tr("Mikrofon", "Microphone"), "quiet" => tr("Rahatsız etme", "Do not disturb"),
+            "next" => tr("Sıradaki", "Next"), "weather" => tr("Hava", "Weather"), "language" => tr("Klavye dili", "Keyboard language"), "stats" => tr("İşlemci", "Processor"), "graphics" => tr("Ekran kartı", "Graphics"),
+            "memory" => tr("Bellek", "Memory"), "disk" => "Disk", "speed" => tr("Ağ hızı", "Network speed"), "limits" => tr("Kullanım sınırları", "Usage limits"), k => k,
+        };
+        let more: Vec<String> = [self.text.clone()].into_iter().chain(self.two.iter().flatten().cloned()).chain(self.rings.iter().map(|r| format!("%{:.0}", r * 100.0))).filter(|t| !t.is_empty()).collect();
+        if more.is_empty() { name.into() } else { format!("{name}: {}", more.join(", ")) }
+    }
+}
 
 /// The signs in the order they come in, from the clock inwards.
-const ORDER: [&str; 13] = ["battery", "network", "sound", "mic", "quiet", "next", "weather", "language", "stats", "graphics", "memory", "disk", "speed"];
+const ORDER: [&str; 15] = ["battery", "network", "sound", "mic", "quiet", "next", "weather", "language", "stats", "graphics", "memory", "disk", "speed", "limits", "github"];
 
 /// All of them in the user's order. One that was never moved stands behind the one it usually follows.
 pub fn order(kept: &[String]) -> Vec<&'static str> {
@@ -547,7 +571,7 @@ pub fn reorder(all: &mut [&'static str], seen: &[&'static str]) {
 
 pub fn status(cx: &Cx) -> Vec<Status> {
     let (s, set) = (&cx.services, &cx.settings);
-    let sign = |key, glyph, text: String| Status { key, glyph: Some(glyph), text, two: None };
+    let sign = |key, glyph, text: String| Status { key, glyph: Some(glyph), text, ..Status::default() };
     let share = |v: f32| format!("%{:.0}", v * 100.0);
     let mut all = vec![];
     if s.power.battery { all.push(sign("battery", if s.power.mains { icon::BATTERY_CHARGING } else { icon::LIGHTNING }, format!("%{}", s.power.percent))); }
@@ -556,7 +580,7 @@ pub fn status(cx: &Cx) -> Vec<Status> {
     if s.mic.available && s.mic.muted { all.push(sign("mic", icon::MICROPHONE_SLASH, String::new())); }
     if s.quiet == Some(true) { all.push(sign("quiet", icon::MOON, String::new())); }
     if set.bar_weather && let Some((g, t, _)) = weather(cx) { all.push(sign("weather", g, t)); }
-    if set.bar_language && let Some(l) = layout() { all.push(Status { key: "language", glyph: None, text: l, two: None }); }
+    if set.bar_language && let Some(l) = layout() { all.push(Status { key: "language", text: l, ..Status::default() }); }
     if set.bar_next && let Some(e) = &cx.agenda.next {
         let title: String = if e.title.chars().count() > 24 { e.title.chars().take(23).chain(['…']).collect() } else { e.title.clone() };
         all.push(sign("next", icon::CALENDAR_DOTS, format!("{title} · {}", e.start.from_now(crate::agenda::now(), !crate::english()))));
@@ -566,8 +590,13 @@ pub fn status(cx: &Cx) -> Vec<Status> {
         if set.bar_graphics && let Some(g) = t.gpu { all.push(sign("graphics", icon::GRAPHICS_CARD, share(g))); }
         if set.bar_memory { all.push(sign("memory", icon::MEMORY, share(t.memory.share()))); }
         if set.bar_disk && let Some(d) = t.disk { all.push(sign("disk", icon::HARD_DRIVE, format!("{} {}", bytes(d.free), tr("boş", "free")))); }
-        if set.bar_speed && let Some(n) = t.network { all.push(Status { key: "speed", glyph: None, text: String::new(), two: Some([format!("↑ {}/{}", bytes(n.up), tr("sn", "s")), format!("↓ {}/{}", bytes(n.down), tr("sn", "s"))]) }); }
+        if set.bar_speed && let Some(n) = t.network { all.push(Status { key: "speed", two: Some([format!("↑ {}/{}", bytes(n.up), tr("sn", "s")), format!("↓ {}/{}", bytes(n.down), tr("sn", "s"))]), ..Status::default() }); }
     }
+    if set.bar_limits && !s.plans.list.is_empty() {
+        let now = crate::said::unix();
+        all.push(Status { key: "limits", rings: s.plans.list.iter().take(4).filter_map(|p| p.scarcest(now)).map(|l| l.left(now)).collect(), ..Status::default() });
+    }
+    if set.bar_github && let Some(d) = s.work.days.last() { all.push(sign("github", icon::GIT_BRANCH, d.count.to_string())); }
     let order = order(&set.bar_order);
     all.sort_by_key(|s| order.iter().position(|o| *o == s.key));
     all
@@ -602,8 +631,10 @@ pub fn pressed(cx: &mut Cx, key: &str, t: Touch, at: At) {
         ("weather" | "next", _) => cx.act(Action::Toggle(Panel::Centre, at)),
         ("stats" | "graphics" | "memory", _) => cx.act(Action::Open("taskmgr.exe".into())),
         ("disk", _) => cx.act(Action::Open("shell:MyComputerFolder".into())),
+        ("limits", true) => crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage),
+        ("github", _) => cx.act(Action::Open(format!("https://github.com/{}", cx.settings.github))),
         ("speed", _) => settings(cx, "datausage"),
-        (k, _) => { cx.control_page = match k { "sound" => crate::control::Page::Sound, "network" => crate::control::Page::Network, "battery" => crate::control::Page::Power, _ => crate::control::Page::None }; cx.act(Action::Toggle(Panel::Control, at)); }
+        (k, _) => { cx.control_page = match k { "sound" => crate::control::Page::Sound, "network" => crate::control::Page::Network, "battery" => crate::control::Page::Power, "limits" => crate::control::Page::Limits, _ => crate::control::Page::None }; cx.act(Action::Toggle(Panel::Control, at)); }
     }
 }
 

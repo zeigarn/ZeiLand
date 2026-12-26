@@ -107,6 +107,7 @@ pub struct Cx {
     pub settings: Settings,
     /// The colour the wallpaper of the main screen lives on.
     pub lead: Option<zei_core::Color>,
+    pub usage: crate::usage::Counter,
     pub dark: bool,
     pub elevated: bool,
     /// Runs beside Windows' taskbar and changes nothing.
@@ -198,11 +199,12 @@ impl Cx {
         let mut agenda = crate::agenda::Agenda::new(&data, move |n| mail(Event::Agenda(n)));
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); agenda.next = crate::script::pretend_next(); } else { agenda.apply(&settings); }
         let mut cx = Cx {
-            gpu, settings, lead: None, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
+            gpu, settings, lead: None, usage: Default::default(), dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
             launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), keep: Default::default(), offered: None, settings_page: None, settings_program: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);
+        if crate::host::on_stage() { crate::script::pretend_used(&mut cx); }
         cx
     }
 

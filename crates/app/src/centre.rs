@@ -119,7 +119,7 @@ impl Centre {
         let h = ui.spring(id("month height"), 74.0 + rows as f32 * cell.y + 8.0, Feel::new(0.3, 0.95));
         let r = rect(r.x, r.y, r.w, h);
         Self::tile(ui, cx, r);
-        let back = ui.touch(id("month"), r);
+        let back = ui.back(id("month"), r);
         let (ink, soft, faint) = (ui.ink(), ui.soft(), ui.faint());
         let title = format!("{} {}", when::month_name(month.month(), turkish()), month.year());
         let away = month != today.first_of_month();
@@ -184,7 +184,7 @@ impl Centre {
 
     fn today(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect) {
         Self::tile(ui, cx, r);
-        ui.touch(id("today tile"), r);
+        ui.back(id("today tile"), r);
         let (ink, soft, faint) = (ui.ink(), ui.soft(), ui.faint());
         let now = agenda::now();
         let day = self.day.unwrap_or(now.date);
@@ -210,6 +210,7 @@ impl Centre {
             let hot = ui.glow_of(id("kind"), t.hot);
             ui.icon(if seen.is_none() { icon::PLUS } else if task { icon::CHECK_CIRCLE } else { icon::CALENDAR_DOTS }, vec2(field.x + 20.0, field.cy()), 17.0, if seen.is_some() { accent() } else { soft.mix(ink, hot) }, if seen.is_some() { Face::IconFill } else { Face::IconBold });
             if t.click && seen.is_some() { self.task = Some(!task); }
+            ui.call(id("kind"), tr("Yeni", "New"));
             if t.hot && seen.is_some() { cx.tip(if task { tr("Etkinlik yap", "Make it an event") } else { tr("Görev yap", "Make it a task") }, At { screen: cx.drawing.0, x: cx.drawing.1.x + t_x(ui, field.x + 20.0), y: cx.drawing.1.y + t_x(ui, field.y - 34.0) }); }
             self.field.draw(ui, cx, id("add"), rect(field.x + 38.0, field.y, field.w - 52.0, field.h), &TextStyle::new(13.5, 520).color(ink), tr("Yarın 15'te dişçi…", "Dentist tomorrow at 3…"), true);
             if let Some((e, task)) = seen {
@@ -311,12 +312,15 @@ impl Centre {
         let list = cx.services.notifications.clone();
         if !list.is_empty() {
             let t = round_button(ui, id("clear notes"), vec2(x, head.cy()), 14.0, icon::BROOM, Face::IconFill, None);
+            ui.call(id("clear notes"), tr("Hepsini temizle", "Clear all"));
             if t.hot { cx.tip(tr("Hepsini temizle", "Clear all"), at_of(ui, cx, vec2(x, head.bottom() + 6.0))); }
             if t.click { if let Some(n) = cx.services.notes() { n.clear(); } cx.services.notifications = Arc::new([]); }
             x -= 36.0;
         }
         if let Some(q) = quiet {
             let t = round_button(ui, id("quiet"), vec2(x, head.cy()), 14.0, icon::MOON, Face::IconFill, q.then_some(rgb(0x5E5CE6)));
+            ui.call(id("quiet"), tr("Rahatsız etme", "Do not disturb"));
+            ui.is_on(id("quiet"), q);
             if t.hot { cx.tip(tr("Rahatsız etme", "Do not disturb"), at_of(ui, cx, vec2(x, head.bottom() + 6.0))); }
             if t.click { sv::toggle_quiet(cx); }
         }
@@ -392,7 +396,12 @@ impl Centre {
         let (ink, soft) = (ui.ink(), ui.soft());
         let at = Rect::centered(vec2(r.x + 32.0, r.y + 32.0), 34.0, 34.0);
         let picture = n.icon.clone().and_then(|p| cx.picture(&format!("note:{}", n.app_id), move || Some((*p).clone())));
-        match picture.or_else(|| cx.icon(&n.app_id)) { Some(i) => ui.image(&i, at, 1.0, 8.0), None => ui.icon(icon::BELL, at.center(), 22.0, soft, Face::IconFill) }
+        let app = picture.or_else(|| cx.icon(&n.app_id));
+        // The person first, the program small in the corner.
+        if let Some(who) = n.sender.clone() && let Some(i) = cx.picture(&format!("sender:{}:{:?}", n.id, n.at), move || Some((*who).clone())) {
+            ui.image_cover(&i, at, 1.0, at.w / 2.0);
+            if let Some(a) = app { ui.image(&a, Rect::centered(vec2(at.right() - 5.0, at.bottom() - 5.0), 16.0, 16.0), 1.0, 4.0); }
+        } else { match app { Some(i) => ui.image(&i, at, 1.0, 8.0), None => ui.icon(icon::BELL, at.center(), 22.0, soft, Face::IconFill) } }
         let x = r.x + 60.0;
         let w = r.right() - x - 16.0;
         let end = if over { 28.0 } else { 0.0 };
@@ -449,7 +458,7 @@ impl View for Centre {
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         // Beside the tiles there is nothing: a click there means away.
-        if ui.touch(id("nothing"), room.all()).click { cx.act(Action::Hide(Panel::Centre)); }
+        if ui.back(id("nothing"), room.all()).click { cx.act(Action::Hide(Panel::Centre)); }
         cx.redraw_in(crate::time::now().ms_to_next(false));
         let shift = |i: f32| (1.0 - room.open) * (24.0 + 22.0 * i);
         let all = room.all().inset(SIDE);

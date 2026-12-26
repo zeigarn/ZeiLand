@@ -59,6 +59,8 @@ pub struct Notification {
     pub body: Vec<String>,
     pub at: SystemTime,
     pub icon: Option<Arc<Pixels>>,
+    /// Who sent it, when the program gives a picture.
+    pub sender: Option<Arc<Pixels>>,
 }
 
 /// Says whose it is, not what it says: messages have no place in a log.
@@ -200,7 +202,9 @@ impl Watcher {
                 icon
             }
         };
-        Some(Notification { id, app_id, app: name, title, body, at, icon })
+        // Looked for once, when it is new.
+        let sender = match lock(&self.shared).list.iter().find(|k| k.id == id && k.title == title && k.at == at) { Some(k) => k.sender.clone(), None => crate::people::picture(id, &app_id).map(Arc::new) };
+        Some(Notification { id, app_id, app: name, title, body, at, icon, sender })
     }
 
     /// Tells about those that came since the last time one popped up.
@@ -272,7 +276,7 @@ mod tests {
     use super::*;
 
     fn one(id: u32, second: u64) -> Arc<Notification> {
-        Arc::new(Notification { id, app_id: "a".into(), app: "A".into(), title: "secret".into(), body: vec![], at: crate::sys::from_ms(second * 1000), icon: None })
+        Arc::new(Notification { id, app_id: "a".into(), app: "A".into(), title: "secret".into(), body: vec![], at: crate::sys::from_ms(second * 1000), icon: None, sender: None })
     }
 
     #[test]

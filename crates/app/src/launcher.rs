@@ -133,6 +133,7 @@ impl View for Launcher {
             ui.fade((apart - 0.3) / 0.7);
             let key = id(("mode", *glyph));
             let t = ui.touch(key, *p);
+            ui.call(key, *name);
             let hot = ui.glow_of(key, t.hot);
             if hot > 0.01 { let c = ui.fill_soft(); ui.circle(p.center(), drop / 2.0 - 4.0, c.fade(hot)); }
             let c = ui.soft().mix(ui.ink(), hot);

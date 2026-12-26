@@ -17,15 +17,16 @@ pub const GAP: f32 = 16.0;
 
 pub fn size(s: CardSize) -> Vec2 { match s { CardSize::Small => vec2(U, U), CardSize::Wide => vec2(U * 2.0 + GAP, U), CardSize::Large => vec2(U * 2.0 + GAP, U * 2.0 + GAP) } }
 
-pub const KINDS: [(CardKind, char, u32, &str, &str); 10] = [
+pub const KINDS: [(CardKind, char, u32, &str, &str); 13] = [
     (CardKind::Clock, icon::CLOCK, 0x3A3A3C, "Saat", "Clock"), (CardKind::Weather, icon::CLOUD_SUN, 0x32ADE6, "Hava durumu", "Weather"), (CardKind::Month, icon::CALENDAR_DOTS, 0xFF453A, "Takvim", "Calendar"),
     (CardKind::Tasks, icon::LIST_CHECKS, 0xFF9F0A, "Görevler", "Tasks"), (CardKind::System, icon::GAUGE, 0x30D158, "Bilgisayarın durumu", "How the PC does"), (CardKind::Batteries, icon::BATTERY_CHARGING, 0x34C759, "Piller", "Batteries"),
     (CardKind::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalan", "Now playing"), (CardKind::Note, icon::NOTE, 0xFFCC00, "Not", "Note"), (CardKind::Photo, icon::IMAGE, 0x5E5CE6, "Fotoğraf", "Photo"), (CardKind::Search, icon::MAGNIFYING_GLASS, 0x0A84FF, "Arama", "Search"),
+    (CardKind::ScreenTime, icon::HOURGLASS, 0x5E5CE6, "Ekran süresi", "Screen time"), (CardKind::Limits, icon::ROBOT, 0xD97757, "Yapay zekâ sınırları", "AI limits"), (CardKind::GitHub, icon::GITHUB_LOGO, 0x24292F, "GitHub çalışması", "GitHub activity"),
 ];
 pub fn name(k: CardKind) -> &'static str { KINDS.iter().find(|x| x.0 == k).map_or("", |x| tr(x.3, x.4)) }
 fn sizes(k: CardKind) -> &'static [CardSize] {
     use CardSize::*;
-    match k { CardKind::System | CardKind::Batteries | CardKind::Player => &[Small, Wide], CardKind::Tasks => &[Wide, Large], CardKind::Search => &[Wide], _ => &[Small, Wide, Large] }
+    match k { CardKind::System | CardKind::Batteries | CardKind::Player | CardKind::Limits | CardKind::ScreenTime | CardKind::GitHub => &[Small, Wide], CardKind::Tasks => &[Wide, Large], CardKind::Search => &[Wide], _ => &[Small, Wide, Large] }
 }
 
 /// The first place free of other cards: from the upper right corner downwards, then further left.
@@ -80,6 +81,8 @@ pub fn add(cx: &mut Cx, kind: CardKind) {
     cx.save();
     cx.act(Action::Cards);
     if kind == CardKind::Photo { choose_photo(cx, number); }
+    // Whoever puts the card there wants it counted.
+    if kind == CardKind::ScreenTime { cx.settings.screen_time = true; cx.save(); }
 }
 /// Another size where it stands; if it would lie over a neighbour or over the edge it moves to a free place.
 pub fn resize(cx: &mut Cx, number: u32, s: CardSize) {
@@ -173,6 +176,9 @@ impl View for CardView {
             CardKind::Player => player(ui, cx, r, c.size),
             CardKind::Photo => photo(ui, cx, r, &c, whole.click),
             CardKind::Search => search(ui, cx, r, whole.click),
+            CardKind::Limits => limits(ui, cx, inner, c.size, whole.click),
+            CardKind::ScreenTime => screen_time(ui, cx, inner, c.size, whole.click),
+            CardKind::GitHub => github(ui, cx, inner, c.size, whole.click),
             CardKind::Note => {
                 if !self.read { self.read = true; self.text.set(&c.text); }
                 let on = crate::host::has_keys(room.hwnd);
@@ -390,6 +396,106 @@ fn system(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
             ui.text(name, rect(c.x, at.y + big + 9.0, c.w, 16.0), &TextStyle::new(12.0, 680).center().color(ink));
             ui.text(&more, rect(c.x, at.y + big + 26.0, c.w, 15.0), &TextStyle::new(11.5, 560).tabular().center().color(soft));
         }
+    }
+}
+
+fn hint(ui: &mut Ui, r: Rect, glyph: char, c: Color, text: &str) {
+    let soft = ui.soft();
+    ui.icon(glyph, vec2(r.x + 16.0, r.y + 16.0), 28.0, c, Face::IconFill);
+    ui.text(text, rect(r.x, r.y + 42.0, r.w, r.h - 42.0), &TextStyle::new(12.5, 520).lines(4).color(soft));
+}
+
+/// The scarcest four, as far as they are still there.
+fn limits(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
+    use crate::plans;
+    plans::want(cx);
+    let plans_all = cx.services.plans.list.clone();
+    if click { if plans_all.is_empty() { crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage); } else { let at = cx.corner_of(cx.screen_in_use()); cx.control_page = crate::control::Page::Limits; cx.act(Action::Toggle(Panel::Control, at)); } }
+    if plans_all.is_empty() { return hint(ui, r, icon::ROBOT, rgb(0xD97757), tr("Claude Code'u ya da Codex'i bağlamak için tıkla", "Click to connect Claude Code or Codex")); }
+    let (ink, soft, now) = (ui.ink(), ui.soft(), crate::said::unix());
+    let all: Vec<_> = plans_all.iter().flat_map(|p| p.limits.iter().map(move |l| (p, l))).collect();
+    let small = size == CardSize::Small;
+    for (i, c) in cells(r, size).into_iter().enumerate() {
+        let big = if small { c.w.min(c.h) / 2.0 - 5.0 } else { c.w / 2.0 - 5.0 };
+        let at = if small { c.center() } else { vec2(c.cx(), c.y + big + 6.0) };
+        let Some((p, l)) = all.get(i) else { continue };
+        let left = l.left(now);
+        let shown = ui.spring(id(("limit", i)), left, Feel::new(0.6, 1.0));
+        dial(ui, at, big, shown, plans::colour(left));
+        let value = format!("{:.0}", left * 100.0);
+        if small {
+            ui.text(&value, Rect::centered(vec2(at.x, at.y - 4.0), 50.0, 18.0), &TextStyle::new(15.0, 680).tabular().center().color(ink));
+            ui.text(&p.name, Rect::centered(vec2(at.x, at.y + 9.0), 44.0, 11.0), &TextStyle::new(8.5, 700).center().color(soft));
+        } else {
+            ui.text(&value, Rect::centered(at, 60.0, 22.0), &TextStyle::new(18.0, 680).tabular().center().color(ink));
+            ui.text(&p.name, rect(c.x, at.y + big + 9.0, c.w, 16.0), &TextStyle::new(12.0, 680).center().color(ink));
+            ui.text(&plans::name(l), rect(c.x, at.y + big + 26.0, c.w, 15.0), &TextStyle::new(11.5, 560).center().color(soft));
+        }
+    }
+}
+
+/// The last seven days as columns, today at the right.
+pub fn week(ui: &mut Ui, cx: &Cx, r: Rect) {
+    let today = agenda::now().date;
+    let all: Vec<u32> = (0..7).map(|i| cx.usage.all.total(today.plus(i - 6))).collect();
+    let most = all.iter().copied().max().unwrap_or(0).max(3600) as f32;
+    let (soft, back) = (ui.soft(), ui.fill_soft());
+    let w = r.w / 7.0;
+    let tall = r.h - 18.0;
+    for (i, s) in all.iter().enumerate() {
+        let day = today.plus(i as i64 - 6);
+        let h = (tall * *s as f32 / most).max(3.0);
+        let bar = rect(r.x + (i as f32 + 0.5) * w - 7.0, r.y + tall - h, 14.0, h);
+        ui.round(bar, 4.0f32.min(h / 2.0), if *s == 0 { back } else if i == 6 { accent() } else { accent().alpha(0.45) });
+        let name = if crate::english() { ["M", "T", "W", "T", "F", "S", "S"] } else { ["P", "S", "Ç", "P", "C", "C", "P"] }[day.weekday() as usize];
+        ui.text(name, rect(r.x + i as f32 * w, r.bottom() - 14.0, w, 14.0), &TextStyle::new(10.5, 600).center().color(soft));
+    }
+}
+
+fn screen_time(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
+    if click { crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage); }
+    if !cx.settings.screen_time && !cx.services.stage { return hint(ui, r, icon::HOURGLASS, rgb(0x5E5CE6), tr("Ekran süresi kapalı; açmak için tıkla", "Screen time is off; click to turn it on")); }
+    crate::usage::read(cx);
+    let (ink, soft) = (ui.ink(), ui.soft());
+    let today = agenda::now().date;
+    let left = rect(r.x, r.y, if size == CardSize::Small { r.w } else { r.w * 0.46 }, r.h);
+    ui.text(tr("Bugün", "Today"), rect(left.x, left.y - 2.0, left.w, 16.0), &TextStyle::new(12.0, 600).color(soft));
+    ui.text(&crate::usage::length(cx.usage.all.total(today)), rect(left.x, left.y + 13.0, left.w, 28.0), &TextStyle::new(21.0, 700).tabular().color(ink));
+    let (n, line) = (3, 27.0);
+    for (i, (app, s)) in cx.usage.all.programs(today, today).into_iter().take(n).enumerate() {
+        let l = rect(left.x, left.bottom() - (n - i) as f32 * line + 2.0, left.w, line);
+        if let Some(img) = cx.icon(&app) { ui.image(&img, Rect::centered(vec2(l.x + 10.0, l.cy()), 21.0, 21.0), 1.0, 0.0); }
+        let time = crate::usage::length(s);
+        let st = TextStyle::new(11.5, 600).tabular().color(soft);
+        let w = ui.measure(&time, &st).x + 3.0;
+        ui.text(&time, l, &st.right());
+        ui.text(&cx.app_name(&app), rect(l.x + 26.0, l.y, l.w - w - 30.0, l.h), &TextStyle::new(12.0, 540).color(ink));
+    }
+    if size != CardSize::Small { week(ui, cx, rect(left.right() + 22.0, r.y, r.right() - left.right() - 22.0, r.h)); }
+}
+
+fn github(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
+    crate::github::want(cx);
+    let days = cx.services.work.days.clone();
+    let named = !cx.settings.github.is_empty();
+    if click { if named { cx.act(Action::Open(format!("https://github.com/{}", cx.settings.github))); } else { crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage); } }
+    let Some(last) = days.last() else { return hint(ui, r, icon::GITHUB_LOGO, ui.ink(), if !named { tr("GitHub adını yazmak için tıkla", "Click to give your GitHub name") } else if cx.services.work.failed { tr("Bu adla bir sayfa bulunamadı", "No page found for this name") } else { tr("Bakılıyor…", "Looking…") }) };
+    let (ink, soft, none) = (ui.ink(), ui.soft(), ui.fill_soft());
+    let run = zei_brain::github::streak(&days, agenda::now().date);
+    let head = if crate::english() { format!("{} today", last.count) } else { format!("Bugün {}", last.count) };
+    ui.text(&head, rect(r.x, r.y - 3.0, r.w, 18.0), &TextStyle::new(13.0, 660).tabular().color(ink));
+    if run > 1 { ui.text(&if size == CardSize::Small { format!("{run} {}", tr("gün", "days")) } else { format!("{run} {}", tr("gün üst üste", "days in a row")) }, rect(r.x, r.y - 3.0, r.w, 18.0), &TextStyle::new(11.5, 560).tabular().color(soft).right()); }
+    let (g, top) = (3.0, r.y + 22.0);
+    let cell = (r.bottom() - top - g * 6.0) / 7.0;
+    let weeks = ((r.w + g) / (cell + g)) as i64;
+    let monday = last.date.monday();
+    // The grid ends with this week at the right edge.
+    let x0 = r.right() - weeks as f32 * (cell + g) + g;
+    for d in days.iter().rev().take(weeks as usize * 7) {
+        let w = (monday.days() - d.date.monday().days()) / 7;
+        if w >= weeks { continue; }
+        let at = rect(x0 + (weeks - 1 - w) as f32 * (cell + g), top + d.date.weekday() as f32 * (cell + g), cell, cell);
+        ui.round(at, cell * 0.24, if d.level == 0 { none } else { GREEN.alpha([0.0, 0.32, 0.55, 0.78, 1.0][d.level.min(4) as usize]) });
     }
 }
 

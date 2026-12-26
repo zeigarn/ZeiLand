@@ -41,7 +41,7 @@ impl View for Welcome {
         ui.zoom(all.center(), 0.92 + 0.08 * room.open);
         let g = panel_glass(ui, cx, all, 36.0);
         ui.glass(&g);
-        ui.touch(id("sheet"), all);
+        ui.back(id("sheet"), all);
         let (ink, soft) = (ui.ink(), ui.soft());
 
         // A drop of glass that becomes what each page is about.

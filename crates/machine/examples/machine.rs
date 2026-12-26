@@ -38,11 +38,11 @@ fn main() {
 
     println!("autostart: {}", timed("is_enabled, blocks", autostart::is_enabled));
 
-    let build = update::Build { version: "0.0.1".into(), commit: None };
+    let build = update::Build { version: "0.0.1".into(), commit: None, skip: None };
     println!("update: {:?}", timed("find, blocks", || update::find(&build)));
     // A version nothing is newer than, so that this ends at "up to date" and never downloads.
     let host = update::Host { quiet: Box::new(|| false), before_exit: Box::new(|| unreachable!()) };
-    let updater = update::Updater::new(update::Build { version: "999.0.0".into(), commit: None }, false, host, sink("updater"));
+    let updater = update::Updater::new(update::Build { version: "999.0.0".into(), commit: None, skip: None }, false, host, sink("updater"));
     updater.check(false);
     sleep(Duration::from_secs(2));
     let weather = "https://api.open-meteo.com/v1/forecast?latitude=41&longitude=29&current=temperature_2m";

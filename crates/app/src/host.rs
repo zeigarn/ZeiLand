@@ -19,7 +19,7 @@ use crate::ui::{Button, Pointer, UiState};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeyPress { pub code: u16, pub ctrl: bool, pub shift: bool, pub alt: bool }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Raw {
     Pointer(isize, Pointer),
     /// A key going down, with what is held.
@@ -30,6 +30,8 @@ pub enum Raw {
     Files(isize, zei_core::Vec2),
     /// Everything else a window gets that someone may want: message, wparam, lparam.
     Other(isize, u32, usize, isize),
+    /// Another program says something.
+    Said(crate::said::Said),
 }
 
 thread_local! {
@@ -126,10 +128,13 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 for c in char::decode_utf16(units).flatten() { push(Raw::Char(id, c)); }
                 return LRESULT(0);
             }
+            WM_GETOBJECT => if let Some(a) = crate::speak::answer(id, wp.0, lp.0) { return LRESULT(a); },
             WM_ACTIVATE => push(Raw::Focus(id, wp.0 & 0xFFFF != 0)),
             WM_ERASEBKGND => return LRESULT(1),
             // Begun and ended, not only declared valid: a window the pointer goes through is asked again for ever otherwise.
             WM_PAINT => { let mut p = PAINTSTRUCT::default(); BeginPaint(h, &mut p); let _ = EndPaint(h, &p); return LRESULT(0); }
+            // What it points at is gone once we have answered.
+            WM_COPYDATA => { if let Some(s) = crate::said::read(lp.0) { push(Raw::Said(s)); return LRESULT(1); } }
             WM_CLOSE => { push(Raw::Other(id, m, wp.0, lp.0)); return LRESULT(0); }
             _ => {
                 HEAR.with(|f| if let Ok(f) = f.try_borrow() && let Some((w, f)) = &*f && *w == id { f(m, wp.0, lp.0); });
@@ -275,7 +280,7 @@ impl Window {
     }
 }
 
-impl Drop for Window { fn drop(&mut self) { let _ = LOW.try_with(|l| l.borrow_mut().remove(&self.hwnd)); unsafe { let _ = DestroyWindow(self.h()); } } }
+impl Drop for Window { fn drop(&mut self) { let _ = LOW.try_with(|l| l.borrow_mut().remove(&self.hwnd)); crate::speak::gone(self.hwnd); unsafe { let _ = DestroyWindow(self.h()); } } }
 
 /// How other threads wake this one: a message in the channel and a flag Windows can wait for.
 pub struct Mail<T> { sender: mpsc::Sender<T>, receiver: mpsc::Receiver<T>, wake: Wake }
@@ -370,7 +375,7 @@ pub fn listener() -> Result<isize> {
     unsafe {
         let h = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("ZeiLand Host"), WS_POPUP, 0, 0, 0, 0, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
         // Also from programs with fewer rights than we may have.
-        for m in [taskbar_created(), crate::start::show_message()] { let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None); }
+        for m in [taskbar_created(), crate::start::show_message(), WM_COPYDATA] { let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None); }
         Ok(h.0 as isize)
     }
 }

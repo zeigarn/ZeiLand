@@ -94,7 +94,7 @@ impl View for Shelf {
         ui.zoom(vec2(all.cx(), all.bottom()), 0.97 + 0.03 * room.open);
         let g = panel_glass(ui, cx, all, 32.0);
         ui.glass(&g);
-        ui.touch(id("shelf"), all);
+        ui.back(id("shelf"), all);
         let (ink, soft) = (ui.ink(), ui.soft());
 
         let find = rect(all.x + 18.0, all.y + 14.0, 300.0, 38.0);

@@ -60,6 +60,8 @@ pub struct Build {
     pub version: String,
     /// The commit it was built from, if known.
     pub commit: Option<String>,
+    /// A version that did not start here: it is not fetched again.
+    pub skip: Option<String>,
 }
 
 /// What the updater has to ask the program. Called on the updater's thread.
@@ -206,6 +208,7 @@ fn is_installed() -> bool { std::env::current_exe().is_ok_and(|exe| exe.with_fil
 fn pick(release: &Value, build: &Build, installed: bool) -> Result<Option<Release>, Failure> {
     let tag = release["tag_name"].as_str().ok_or(Failure::Unreachable)?;
     let Some(latest) = version(tag.trim_start_matches(['v', 'V'])) else { return Ok(None) };
+    if build.skip.as_deref().and_then(version) == Some(latest) { return Ok(None); }
     if !is_newer(latest, release["target_commitish"].as_str(), build, installed) { return Ok(None); }
     let assets = release["assets"].as_array().ok_or(Failure::Unreachable)?;
     // A release may still be without its setup.
@@ -285,7 +288,7 @@ mod tests {
 
     use super::*;
 
-    fn build(version: &str, commit: Option<&str>) -> Build { Build { version: version.into(), commit: commit.map(Into::into) } }
+    fn build(version: &str, commit: Option<&str>) -> Build { Build { version: version.into(), commit: commit.map(Into::into), skip: None } }
 
     #[test]
     fn versions() {

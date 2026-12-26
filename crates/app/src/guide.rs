@@ -33,7 +33,7 @@ impl View for Guide {
         ui.zoom(all.center(), 0.95 + 0.05 * room.open);
         let g = panel_glass(ui, cx, all, 30.0);
         ui.glass(&g);
-        if ui.touch(id("guide"), all).click { cx.act(Action::Hide(Panel::Guide)); }
+        if ui.back(id("guide"), all).click { cx.act(Action::Hide(Panel::Guide)); }
         let (ink, soft) = (ui.ink(), ui.soft());
         for (i, list) in self.groups.iter().enumerate() {
             let x = all.x + 24.0 + i as f32 * COLUMN;

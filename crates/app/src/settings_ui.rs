@@ -12,16 +12,16 @@ const H: f32 = 676.0;
 const LEFT: f32 = 216.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
-pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Windows, Cards, Scenes, Day, Search, Shortcuts, Display, About }
+pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Windows, Cards, Scenes, Day, Search, Shortcuts, Usage, Display, About }
 
-pub const PAGES: [(Page, char, u32, &str, &str); 14] = [
+pub const PAGES: [(Page, char, u32, &str, &str); 15] = [
     (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
     (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Windows, icon::APP_WINDOW, 0x32ADE6, "Pencereler", "Windows"), (Page::Cards, icon::CARDS, 0xFFCC00, "Masaüstü kartları", "Desktop cards"), (Page::Scenes, icon::MOON_STARS, 0xBF5AF2, "Modlar", "Scenes"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
-    (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
+    (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Usage, icon::HOURGLASS, 0x5E5CE6, "Kullanım", "Usage"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
 ];
 
 #[derive(Default)]
-pub struct SettingsView { page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2>, /** Looks for a setting. */ find: Field, seeking: bool }
+pub struct SettingsView { /** Claude Code was looked at. */ asked_agents: bool, page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2>, /** Looks for a setting. */ find: Field, seeking: bool }
 
 /// Lines of a page: a title, what it means, and something to set it with.
 /// With words to find in `find` only the lines that have them are there, each page and group with its head.
@@ -173,6 +173,16 @@ fn set_corner(cx: &mut Cx, i: usize, what: &str) {
     cx.changed(&old);
 }
 
+/// Sets what Claude Code tells us, if asked to, and looks how it stands.
+fn ask_agents(cx: &mut Cx, limits: Option<bool>, words: Option<bool>) {
+    if crate::host::on_stage() { return; }
+    let post = cx.services.mail();
+    zei_shell::util::worker("agents", move || {
+        let ok = limits.is_none() && words.is_none() || crate::agents::set(limits, words);
+        post(sv::News::Agents(crate::agents::state(), ok));
+    });
+}
+
 /// Opens the settings on one page.
 pub fn open_at(cx: &mut Cx, page: Page) { cx.settings_page = Some(page); sv::open_settings(cx); }
 
@@ -180,7 +190,7 @@ fn index<T: PartialEq>(all: &[T], v: &T) -> usize { all.iter().position(|a| a ==
 
 impl SettingsView {
     /// The page's own field takes what is typed; everywhere else it goes into the search.
-    fn types(&self) -> bool { !self.seeking && self.find.is_empty() && matches!(self.page, Page::Shortcuts | Page::Day) }
+    fn types(&self) -> bool { !self.seeking && self.find.is_empty() && matches!(self.page, Page::Shortcuts | Page::Day | Page::Usage) }
 
     fn general(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Masaüstü", "Desktop"));
@@ -509,6 +519,8 @@ impl SettingsView {
                 let all = [Pace::Same, Pace::Save, Pace::Fast];
                 if let Some(n) = f.choose(tr("Öndeyken güç modu", "Power mode while in front"), "", &[tr("Aynı", "As it is"), tr("Verimli", "Efficient"), tr("Performans", "Performance")], index(&all, &p.pace)) { p.pace = all[n]; }
             }
+            let all = [0, 30, 60, 120, 180];
+            if let Some(n) = f.choose(tr("Günlük süre", "Time a day"), tr("Dolunca adada haber verir; ekran süresi açık olmalı", "Tells you on the island when it is up; needs screen time"), &[tr("Yok", "Off"), tr("30 dk", "30 min"), tr("1 sa", "1 h"), tr("2 sa", "2 h"), tr("3 sa", "3 h")], index(&all, &p.minutes)) { p.minutes = all[n]; if all[n] > 0 { s.screen_time = true; } }
             if f.button(tr("Bu ayarları sil", "Remove these settings"), "", tr("Sil", "Remove"), None) { away = Some(a); }
         }
         if let Some(a) = away { s.programs.remove(&a); if chosen == Some(a) { f.cx.settings_program = None; } }
@@ -575,7 +587,7 @@ impl SettingsView {
     fn page_of(&mut self, page: Page, f: &mut Form, s: &mut Settings) {
         match page {
             Page::General => self.general(f, s), Page::Dock => self.dock(f, s), Page::Bar => self.bar(f, s), Page::Island => self.island(f, s), Page::Player => self.player(f, s),
-            Page::Keys => self.keys(f, s), Page::Windows => self.windows(f, s), Page::Cards => self.cards(f, s), Page::Scenes => self.scenes(f, s), Page::Day => self.day(f, s), Page::Search => self.search(f, s), Page::Shortcuts => self.shortcuts(f, s), Page::Display => self.display(f, s), Page::About => self.about(f, s),
+            Page::Keys => self.keys(f, s), Page::Windows => self.windows(f, s), Page::Cards => self.cards(f, s), Page::Scenes => self.scenes(f, s), Page::Day => self.day(f, s), Page::Usage => self.usage(f, s), Page::Search => self.search(f, s), Page::Shortcuts => self.shortcuts(f, s), Page::Display => self.display(f, s), Page::About => self.about(f, s),
         }
     }
 
@@ -588,6 +600,95 @@ impl SettingsView {
         self.add.draw(f.ui, f.cx, id("add"), rect(l.x + 18.0, l.y, l.w - 120.0, l.h), &TextStyle::new(13.5, 500).color(ink), hint, true);
         let go = !self.add.is_empty() && text_button(f.ui, id("take"), rect(l.right() - 90.0, l.y + 6.0, 84.0, l.h - 12.0), button, Some(accent())).click;
         go || std::mem::take(&mut self.enter) && !self.add.is_empty()
+    }
+
+    fn usage(&mut self, f: &mut Form, s: &mut Settings) {
+        use crate::{plans, usage};
+        let today = crate::agenda::now().date;
+        f.group(tr("Ekran süresi", "Screen time"));
+        f.toggle(tr("Ekran süresini say", "Count screen time"), tr("Hangi program ne kadar önde kaldı. Yalnızca bu bilgisayarda durur.", "How long each program was in front. Kept on this PC only."), &mut s.screen_time);
+        if s.screen_time || f.cx.services.stage {
+            usage::read(f.cx);
+            let programs = f.cx.usage.all.programs(today, today);
+            if !f.finding() && !f.cx.usage.all.days.is_empty() {
+                let l = f.r.cut_top(132.0);
+                let c = f.ui.fill_soft().fade(0.55);
+                f.ui.round(l.inset_xy(0.0, 1.0), 13.0, c);
+                let (ink, soft) = (f.ui.ink(), f.ui.soft());
+                f.ui.text(tr("Bugün", "Today"), rect(l.x + 14.0, l.y + 14.0, 200.0, 16.0), &TextStyle::new(12.0, 560).color(soft));
+                f.ui.text(&usage::length(f.cx.usage.all.total(today)), rect(l.x + 14.0, l.y + 32.0, 200.0, 32.0), &TextStyle::new(25.0, 700).tabular().color(ink));
+                let days = (0..7i64).filter(|d| f.cx.usage.all.total(today.plus(-d)) > 0).count().max(1) as u32;
+                let sum: u32 = (0..7).map(|d| f.cx.usage.all.total(today.plus(-d))).sum();
+                f.ui.text(&format!("{} {}", tr("Günde ortalama", "On average"), usage::length(sum / days)), rect(l.x + 14.0, l.y + 68.0, 220.0, 16.0), &TextStyle::new(12.0, 500).color(soft));
+                crate::cards::week(f.ui, f.cx, rect(l.x + 250.0, l.y + 14.0, l.w - 270.0, l.h - 26.0));
+            }
+            let most = programs.first().map_or(1, |p| p.1).max(1) as f32;
+            for (app, n) in programs.into_iter().take(8) {
+                let name = f.cx.app_name(&app);
+                if !f.shows(&name, "") { continue; }
+                let r = f.line("", "");
+                let l = rect(r.right() - f.r.w + 28.0, r.y, f.r.w - 28.0, r.h);
+                if let Some(img) = f.cx.icon(&app) { f.ui.image(&img, Rect::centered(vec2(l.x + 14.0, l.cy()), 26.0, 26.0), 1.0, 0.0); }
+                let (ink, soft, back) = (f.ui.ink(), f.ui.soft(), f.ui.fill_soft());
+                f.ui.text(&name, rect(l.x + 36.0, l.y, 180.0, l.h), &TextStyle::new(13.5, 540).color(ink));
+                let bar = rect(l.x + 226.0, l.cy() - 3.0, l.w - 226.0 - 84.0, 6.0);
+                f.ui.round(bar, 3.0, back);
+                f.ui.round(rect(bar.x, bar.y, (bar.w * n as f32 / most).max(6.0), 6.0), 3.0, accent());
+                f.ui.text(&usage::length(n), rect(l.right() - 80.0, l.y, 80.0, l.h), &TextStyle::new(12.5, 580).tabular().color(soft).right());
+            }
+            if !f.cx.usage.all.days.is_empty() && f.button(tr("Sayılanları sil", "Forget what was counted"), "", tr("Sil", "Remove"), None) { usage::forget(f.cx); }
+        }
+
+        f.group(tr("Yapay zekâ sınırları", "AI limits"));
+        // Looked for in the background, once while the page is open.
+        if !std::mem::replace(&mut self.asked_agents, true) && !f.cx.services.stage { ask_agents(f.cx, None, None); }
+        let agents = f.cx.services.agents.unwrap_or_default();
+        if agents.there || f.cx.services.stage {
+            let mut on = agents.limits;
+            if f.toggle("Claude Code", tr("Kalanı durum satırından öğrenir. Bunun için Claude Code'un ayar dosyasına bir satır ekler, kapatınca geri alır.", "Learns what is left from the status line. Puts one line into the settings of Claude Code, and takes it out again."), &mut on) { ask_agents(f.cx, Some(on), None); }
+        }
+        f.toggle("Codex", tr("Codex'in bu bilgisayarda tuttuğu oturumlardan yalnızca sınır satırını okur", "Reads only the line about limits from the sessions Codex keeps on this PC"), &mut s.plans_codex);
+        let mut away: Option<String> = None;
+        for u in &s.plans_from {
+            let name = u.rsplit(['/', '\\']).next().unwrap_or(u).to_owned();
+            if f.button(&name, u, tr("Kaldır", "Remove"), None) { away = Some(u.clone()); }
+        }
+        if let Some(u) = away { s.plans_from.retain(|x| *x != u); }
+        f.toggle(tr("Üst çubukta göster", "Show on the menu bar"), tr("Her biri için küçük bir halka", "A small ring for each"), &mut s.bar_limits);
+        f.toggle(tr("Azalınca haber ver", "Tell when little is left"), tr("Yüzde onun altına inince, bir kez", "Once, below ten percent"), &mut s.plans_warn);
+        if !f.finding() {
+            let now = crate::said::unix();
+            plans::want(f.cx);
+            for p in f.cx.services.plans.list.clone().iter() {
+                let text = p.limits.iter().map(|l| format!("{} %{:.0}", plans::name(l), l.left(now) * 100.0)).collect::<Vec<_>>().join(" · ");
+                f.note(&format!("{}: {text} {}", p.name, tr("kaldı", "left")));
+            }
+        }
+
+        f.group(tr("Ada üzerinden haber", "Word on the island"));
+        f.toggle(tr("Programlar konuşabilsin", "Programs may speak"), "ZeiLand.exe --say \"…\" --text \"…\" --kind done", &mut s.programs_speak);
+        if (agents.there || f.cx.services.stage) && s.programs_speak {
+            let mut on = agents.words;
+            if f.toggle(tr("Claude Code bitince ya da sorunca", "When Claude Code is done or asks"), tr("Ayar dosyasına iki satır ekler, kapatınca geri alır", "Puts two lines into its settings, and takes them out again"), &mut on) { ask_agents(f.cx, None, Some(on)); }
+        }
+
+        if !s.github.is_empty() {
+            f.group("GitHub");
+            let failed = f.cx.services.work.failed;
+            crate::github::want(f.cx);
+            if f.button(&s.github, if failed { tr("Bu adla bir sayfa bulunamadı", "No page found for this name") } else { tr("Herkese açık çalışma sayfası okunur", "The public activity page is read") }, tr("Kaldır", "Remove"), None) { s.github.clear(); }
+            f.toggle(tr("Bugünkü sayı üst çubukta", "Today's number on the menu bar"), "", &mut s.bar_github);
+        }
+        if !f.finding() {
+            f.group(tr("Ekle", "Add"));
+            let text = self.add.text().trim().trim_matches('"').to_owned();
+            if self.asked(f, tr("GitHub adın, ya da sınırları yazan bir dosya / https adresi", "Your GitHub name, or a file / https address with limits"), tr("Ekle", "Add")) {
+                let source = text.starts_with("https://") || text.contains(['\\', '/']);
+                if source { if !s.plans_from.contains(&text) && s.plans_from.len() < 6 { s.plans_from.push(text); } self.add = Field::default(); }
+                else if zei_brain::github::is_name(&text) { s.github = text; self.add = Field::default(); }
+            }
+            f.note(tr("Dosya ya da adres şunu vermeli: {\"name\": \"…\", \"windows\": [{\"label\": \"Ay\", \"used\": 40, \"of\": 100, \"resets_at\": \"2027-01-01\"}]}", "The file or address has to give: {\"name\": \"…\", \"windows\": [{\"label\": \"Month\", \"used\": 40, \"of\": 100, \"resets_at\": \"2027-01-01\"}]}"));
+        }
     }
 
     fn add_day(&mut self, f: &mut Form, s: &mut Settings) {
@@ -780,7 +881,7 @@ impl View for SettingsView {
         if k.code == 0x1B && (self.seeking || !self.find.is_empty()) { (self.find, self.seeking) = (Field::default(), false); return true; }
         if k.ctrl && k.code == 0x46 { self.seeking = true; return true; }
         if self.seeking { return self.find.key(k); }
-        if self.page == Page::Day && k.code == 0x0D { self.enter = true; return true; }
+        if matches!(self.page, Page::Day | Page::Usage) && k.code == 0x0D { self.enter = true; return true; }
         self.types() && self.add.key(k)
     }
 
@@ -793,12 +894,13 @@ impl View for SettingsView {
         let mut g = panel_glass(ui, cx, all, 28.0);
         g.tint = g.tint.alpha((g.tint.a + 0.16).min(0.94));
         ui.glass(&g);
-        ui.touch(id("sheet"), all);
+        ui.back(id("sheet"), all);
 
         // ---- The pages, on a piece of glass of their own ----
         let side = rect(all.x + 10.0, all.y + 10.0, LEFT, all.h - 20.0);
         let dark = ui.dark;
         ui.glass(&Glass { shadow: 0.10, ..Glass::tile(Shape::new(side, 20.0), dark) });
+        ui.call(id("close"), tr("Kapat", "Close"));
         if round_button(ui, id("close"), vec2(side.x + 24.0, side.y + 24.0), 8.0, ' ', Face::IconBold, Some(RED)).click { cx.act(Action::Hide(crate::cx::Panel::Settings)); }
         // What is typed anywhere looks for a setting.
         let look = rect(side.x + 10.0, side.y + 44.0, side.w - 20.0, 32.0);
@@ -811,8 +913,9 @@ impl View for SettingsView {
         let words: Vec<String> = zei_core::text::folded(self.find.text().trim()).split_whitespace().map(Into::into).collect();
         let finding = !words.is_empty();
         let mut y = side.y + 84.0;
+        let step = ((side.bottom() - 6.0 - y) / PAGES.len() as f32).min(41.0);
         for (page, glyph, color, turkish, english) in PAGES {
-            let r = rect(side.x + 8.0, y, side.w - 16.0, 38.0);
+            let r = rect(side.x + 8.0, y, side.w - 16.0, step - 3.0);
             let t = row(ui, id(("page", page)), r, page == self.page && !finding);
             let i = Rect::centered(vec2(r.x + 22.0, r.cy()), 25.0, 25.0);
             ui.squircle(i, 6.5, rgb(color));
@@ -820,7 +923,7 @@ impl View for SettingsView {
             let ink = ui.ink();
             ui.text(tr(turkish, english), rect(r.x + 44.0, r.y, r.w - 50.0, r.h), &TextStyle::new(13.5, 560).color(ink));
             if t.click { (self.find, self.seeking) = (Field::default(), false); self.page = page; self.content = 0.0; self.keys = None; self.taken = None; zei_shell::keys::record(false); self.sure = false; self.add = Field::default(); ui.s.scrolls.remove(&id(("settings", page))); }
-            y += 41.0;
+            y += step;
         }
 
         // ---- The page ----

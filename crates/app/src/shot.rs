@@ -203,6 +203,7 @@ impl Shot {
             let at = vec2(x + B / 2.0, bar.cy());
             let on = self.tool == Some(tool);
             let t = round_button(ui, id(("shot tool", tool)), at, 15.0, glyph, Face::Icon, on.then_some(accent()));
+            ui.call(id(("shot tool", tool)), tr(turkish, english));
             if t.click { self.finish_text(); self.tool = if on { None } else { Some(tool) }; }
             tip(cx, t.hot, tr(turkish, english), at.x);
             x += B;

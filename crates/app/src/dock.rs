@@ -163,6 +163,8 @@ impl View for Dock {
             let hit = rect(x, floor - big - pad, cell, big + pad * 2.0 + margin);
             let t = if self.shown[i].gone { Default::default() } else { ui.touch(id(("dock", &key)), hit) };
 
+            let name = |cx: &Cx| match &item { Item::App(a) => cx.app_name(a), Item::Own("own:apps") => crate::tr("Uygulamalar", "Apps").into(), Item::Own("own:downloads") => crate::tr("İndirilenler", "Downloads").into(), _ => crate::tr("Geri Dönüşüm Kutusu", "Recycle Bin").into() };
+            if ui.is_heard() { ui.call(id(("dock", &key)), name(cx)); }
             let app = if let Item::App(a) = &item { Some(a.clone()) } else { None };
             let open: Vec<isize> = app.as_deref().map(|a| cx.windows.of(a).map(|w| w.hwnd).collect()).unwrap_or_default();
             let active = open.contains(&cx.windows.active);
@@ -197,8 +199,7 @@ impl View for Dock {
             }
 
             if t.hot && self.carried.is_none() {
-                let name = match &item { Item::App(a) => cx.app_name(a), Item::Own("own:apps") => crate::tr("Uygulamalar", "Apps").into(), Item::Own("own:downloads") => crate::tr("İndirilenler", "Downloads").into(), _ => crate::tr("Geri Dönüşüm Kutusu", "Recycle Bin").into() };
-                label = Some((name, x + cell / 2.0, r.y.min(floor - big)));
+                label = Some((name(cx), x + cell / 2.0, r.y.min(floor - big)));
                 if let Some(a) = &app && !open.is_empty() && cx.settings.dock_previews && !cx.open.contains(&Panel::Menu) { over = Some((a.clone(), room.desktop(vec2(x + cell / 2.0, body.y - 6.0)))); }
             }
             if t.right { crate::bar::item_menu(cx, app.as_deref(), &key, room.desktop(vec2(x + cell / 2.0, body.y - 8.0))); }

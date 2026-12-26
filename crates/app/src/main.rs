@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agenda;
+mod agents;
 mod aod;
 mod app;
 mod bar;
@@ -14,6 +15,7 @@ mod cx;
 mod dock;
 mod film;
 mod find;
+mod github;
 mod guide;
 mod host;
 mod icons;
@@ -28,18 +30,22 @@ mod offer;
 mod overview;
 mod pick;
 mod pin;
+mod plans;
 mod preview;
+mod said;
 mod scenes;
 mod script;
 mod services;
 mod settings_ui;
 mod shelf;
 mod shot;
+mod speak;
 mod start;
 mod switcher;
 mod time;
 mod tip;
 mod ui;
+mod usage;
 mod walls;
 mod welcome;
 mod widgets;

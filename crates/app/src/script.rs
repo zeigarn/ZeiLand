@@ -139,7 +139,7 @@ pub fn pretend_services(s: &mut crate::services::Services) {
         Arc::new(zei_content::Item::made_up(5, ago(9000), tr("Dosya Gezgini", "File Explorer"), false, zei_content::Kind::Files(Arc::new([r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()])))),
         text(6, 90000, "PowerShell", false, "git log --oneline --graph --all"),
     ]);
-    let note = |id, app: &str, name: &str, sec, title: &str, body: &str| Arc::new(zei_content::Notification { id, app_id: app.into(), app: name.into(), title: title.into(), body: if body.is_empty() { vec![] } else { vec![body.into()] }, at: ago(sec), icon: None });
+    let note = |id, app: &str, name: &str, sec, title: &str, body: &str| Arc::new(zei_content::Notification { id, app_id: app.into(), app: name.into(), title: title.into(), body: if body.is_empty() { vec![] } else { vec![body.into()] }, at: ago(sec), icon: None, sender: (id == 1).then(|| Arc::new(zei_gfx::decode_bytes(&picture(), 112).unwrap_or(Pixels::new(8, 8)))) });
     s.notes_access = zei_content::Access::Allowed;
     s.notifications = Arc::new([
         note(1, "Brave", "Brave", 120, tr("Ayşe", "Alice"), tr("Akşam yemeği için saat yedide buluşalım mı? Yeni açılan yere gidebiliriz.", "Shall we meet at seven for dinner? We could try the new place.")), note(2, "Brave", "Brave", 900, tr("Ayşe", "Alice"), tr("Bir de fotoğrafları gönderir misin?", "And could you send me the photos?")),
@@ -147,6 +147,8 @@ pub fn pretend_services(s: &mut crate::services::Services) {
     ]);
     s.stats = Some(zei_machine::stats::Stats { cpu: 0.23, cpu_temperature: Some(zei_machine::cpu_temp::Reading::Value(52.0)), memory: zei_machine::stats::Memory { used: 14 << 30, total: 32 << 30 }, gpu: Some(0.41), gpu_temperature: Some(48.0), network: Some(zei_machine::stats::Traffic { down: 5_300_000, up: 84_000 }), disk: Some(zei_machine::stats::Space { free: 412 << 30, total: 1000 << 30 }) });
 }
+
+pub fn pretend_used(cx: &mut Cx) { (cx.services.plans, cx.services.work) = (crate::plans::pretend(), crate::github::pretend()); crate::usage::pretend(cx); }
 
 pub fn pretend_agenda(a: &mut crate::agenda::Agenda) {
     use zei_brain::{tasks::Book, weather::{Day, Forecast, Hour, Now}};

@@ -61,6 +61,7 @@ impl View for Bar {
         let open = cx.open.contains(&Panel::Menu);
         let r = line(x, 38.0);
         let t = spot(ui, "zei", r, false);
+        ui.call(id(("bar", "zei")), "ZeiLand");
         ink.text(ui, "Z", r, TextStyle::new(17.0, 850).center());
         if t.click || t.right { system_menu(cx, room.desktop(vec2(r.x + 110.0, HEIGHT + 4.0))); }
         x += r.w + 2.0;
@@ -106,18 +107,22 @@ impl View for Bar {
 
         let r = line(x - 34.0, 34.0);
         let t = spot(ui, "control", r, cx.open.contains(&Panel::Control));
+        ui.call(id(("bar", "control")), tr("Denetim merkezi", "Control centre"));
         ink.icon(ui, icon::SLIDERS_HORIZONTAL, vec2(r.cx(), y), 16.5, Face::IconFill);
         if t.click { cx.act(Action::Toggle(Panel::Control, room.desktop(vec2(r.right(), HEIGHT)))); }
         x -= r.w + 2.0;
 
         let b = &cx.settings;
         if b.bar_stats || b.bar_graphics || b.bar_memory || b.bar_disk || b.bar_speed { cx.services.want_stats(); }
+        if b.bar_limits { crate::plans::want(cx); }
+        if cx.settings.bar_github { crate::github::want(cx); }
         let style = TextStyle::new(12.5, 600).tabular();
         let small = TextStyle::new(9.5, 640).tabular();
         let mut signs: Vec<(crate::services::Status, f32)> = crate::services::status(cx).into_iter().map(|s| {
             // Shares and speeds keep their width, or everything beside them would tremble.
             let w = match &s.two {
                 Some(_) => ui.measure("↓ 88,8 MB/sn", &small).x + 12.0,
+                None if !s.rings.is_empty() => s.rings.len() as f32 * 19.0 + 11.0,
                 None if s.text.is_empty() => 30.0,
                 None => { let w = ui.measure(&s.text, &style).x; let w = if s.text.starts_with('%') { w.max(ui.measure("%88", &style).x) } else { w }; w + if s.glyph.is_some() { 36.0 } else { 16.0 } }
             };
@@ -142,7 +147,14 @@ impl View for Bar {
             else if self.moved.is_some() && (before - home).abs() > 0.5 { let off = ui.spring(slide, 0.0, GLIDE); ui.place(slide, off + before - home); }
             let r = line(home + if mine.is_some() { ui.value(slide) } else { ui.spring(slide, 0.0, GLIDE) }, w);
             let t = spot(ui, s.key, r, false);
+            if ui.is_heard() { ui.call(id(("bar", s.key)), s.called()); }
             if let Some(g) = s.glyph { ink.icon(ui, g, vec2(r.x + 15.0, y), 16.0, Face::IconFill); }
+            for (i, v) in s.rings.iter().enumerate() {
+                let at = vec2(r.x + 15.0 + i as f32 * 19.0, y);
+                ui.arc(vec2(at.x, at.y + 0.7), 6.0, 2.6, 0.0, 1.0, ink.shade.fade(0.6));
+                ui.arc(at, 6.0, 2.6, 0.0, 1.0, ink.main.fade(0.28));
+                ui.arc(at, 6.0, 2.6, 0.0, *v, if *v <= 0.25 { crate::plans::colour(*v) } else { ink.main });
+            }
             if let Some([up, down]) = &s.two { for (t, y) in [(up, 4.0), (down, 15.0)] { ink.text(ui, t, rect(r.x + 6.0, y, w - 12.0, 12.0), small.right()); } }
             else if !s.text.is_empty() { ink.text(ui, &s.text, rect(r.x + if s.glyph.is_some() { 26.0 } else { 8.0 }, 0.0, w, HEIGHT), style); }
             if let Some(d) = t.drag.filter(|d| mine.is_some() || d.x.abs() > 8.0) { self.moved = Some((s.key, mine.map_or(r.cx(), |m| m.1), d.x)); }
@@ -157,6 +169,8 @@ impl View for Bar {
             let pinned = cx.settings.tray_pinned.clone();
             let r = line(x - 24.0, 24.0);
             let t = spot(ui, "more", r, self.all_tray);
+            ui.call(id(("bar", "more")), tr("Gizli simgeler", "Hidden icons"));
+            ui.is_on(id(("bar", "more")), self.all_tray);
             let turn = ui.spring(id("tray open"), self.all_tray as u8 as f32, Feel::SMOOTH);
             ink.icon(ui, if self.all_tray { icon::CARET_RIGHT } else { icon::CARET_LEFT }, vec2(r.cx(), y), 11.0, Face::IconBold);
             if t.click { self.all_tray = !self.all_tray; }
@@ -170,6 +184,7 @@ impl View for Bar {
                 let r = line(x - w, w);
                 let key = format!("tray {}", i.key);
                 let t = spot(ui, &key, r, false);
+                ui.call(id(("bar", key.as_str())), &i.tip);
                 let picture = i.picture.clone();
                 let name = format!("tray:{}:{}", i.key, i.changed);
                 if !cx.has_picture(&name) { cx.forget_pictures(&format!("tray:{}:", i.key)); }

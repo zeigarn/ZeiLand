@@ -1,7 +1,7 @@
 """Writes crates/gfx/src/icons.rs: the names we use from the Phosphor icon font and their places in it.
 Run after adding a name (needs the package fonttools):  python tools/icons.py"""
 from fontTools.ttLib import TTFont
-NAMES = """apple-logo app-window arrow-clockwise arrow-counter-clockwise arrow-left arrow-right arrow-up-right arrows-out-simple arrow-bend-down-left
+NAMES = """robot chat-circle-text chart-bar git-branch github-logo apple-logo app-window arrow-clockwise arrow-counter-clockwise arrow-left arrow-right arrow-up-right arrows-out-simple arrow-bend-down-left
 bell bell-slash bluetooth battery-charging browser browsers broom calculator calendar-blank calendar-dots camera caret-down caret-left caret-right caret-up
 caret-up-down chat-circle check check-circle circle circle-half clipboard clipboard-text clock clock-countdown cloud cloud-fog cloud-lightning cloud-moon cloud-rain cloud-snow cloud-sun
 command copy cpu cube currency-circle-dollar desktop desktop-tower device-mobile dots-three dots-nine download-simple drop eject envelope-simple eye eyedropper eye-slash

@@ -1,4 +1,4 @@
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{Arc, Mutex};
 
 use windows::{
     Foundation::TypedEventHandler,
@@ -10,7 +10,13 @@ use windows::{
     core::{Interface, Result},
 };
 
+use zei_core::{Rect, rect};
+
 use crate::{Backdrop, Gpu};
+
+/// The newest picture not looked at yet, and what has changed since somebody asked.
+#[derive(Default)]
+struct News { frame: Option<Direct3D11CaptureFrame>, changed: Vec<Rect> }
 
 /// The live picture of one screen without our own panels, for glass over moving windows. Runs only while such
 /// glass is on screen.
@@ -18,7 +24,7 @@ pub struct ScreenCapture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
-    fresh: Arc<AtomicBool>,
+    news: Arc<Mutex<News>>,
 }
 
 impl ScreenCapture {
@@ -35,24 +41,34 @@ impl ScreenCapture {
             let _ = session.SetIsBorderRequired(false);
             // Behind blurred glass sixty pictures a second are plenty.
             let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 160_000 });
-            let fresh = Arc::new(AtomicBool::new(false));
-            let flag = fresh.clone();
-            pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
-                flag.store(true, Ordering::Release);
+            let news = Arc::new(Mutex::new(News::default()));
+            let mine = news.clone();
+            let all = rect(0.0, 0.0, size.Width as f32, size.Height as f32);
+            pool.FrameArrived(&TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
+                let Some(pool) = pool.as_ref() else { return Ok(()) };
+                let mut n = mine.lock().unwrap_or_else(|e| e.into_inner());
+                while let Ok(f) = pool.TryGetNextFrame() {
+                    // An older Windows does not say where; then it may be anywhere.
+                    match f.DirtyRegions() { Ok(r) => n.changed.extend(r.into_iter().map(|r| rect(r.X as f32, r.Y as f32, r.Width as f32, r.Height as f32))), Err(_) => n.changed.push(all) }
+                    if n.changed.len() > 64 { n.changed = vec![all]; }
+                    if let Some(old) = n.frame.replace(f) { let _ = old.Close(); }
+                }
+                drop(n);
                 wake();
                 Ok(())
             }))?;
             session.StartCapture()?;
-            Ok(ScreenCapture { pool, session, size, fresh })
+            Ok(ScreenCapture { pool, session, size, news })
         }
     }
 
+    /// Where something has changed since the last time this was asked, in pixels of the screen.
+    pub fn changed(&self) -> Vec<Rect> { std::mem::take(&mut self.news.lock().unwrap_or_else(|e| e.into_inner()).changed) }
+
     /// Puts the newest picture, if there is one, into the backdrop.
     pub fn update(&self, backdrop: &Backdrop) -> bool {
-        if !self.fresh.swap(false, Ordering::AcqRel) || (self.size.Width as u32, self.size.Height as u32) != (backdrop.w, backdrop.h) { return false; }
-        let mut last = None;
-        while let Ok(frame) = self.pool.TryGetNextFrame() { last = Some(frame); }
-        let Some(frame) = last else { return false };
+        if (self.size.Width as u32, self.size.Height as u32) != (backdrop.w, backdrop.h) { return false; }
+        let Some(frame) = self.news.lock().unwrap_or_else(|e| e.into_inner()).frame.take() else { return false };
         let texture = frame.Surface().and_then(|s| s.cast::<IDirect3DDxgiInterfaceAccess>()).and_then(|a| unsafe { a.GetInterface::<ID3D11Texture2D>() });
         let Ok(texture) = texture else { return false };
         backdrop.set_texture(&texture);
