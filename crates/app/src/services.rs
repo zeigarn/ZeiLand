@@ -304,7 +304,8 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
         News::Wifi(e) => {
             if let Some(w) = &cx.services.wifi { cx.services.net = w.state(); }
             match e {
-                wifi::Event::Changed | wifi::Event::Refused => {}
+                wifi::Event::Changed => {}
+                wifi::Event::Refused => radio_refused(cx, "wifi", icon::WIFI_X, "Wi‑Fi"),
                 wifi::Event::Joined(_) => cx.services.password = None,
                 wifi::Event::Failed(name, wifi::Failure::NeedsPassword) => cx.services.password = Some((name, false)),
                 wifi::Event::Failed(name, wifi::Failure::WrongPassword) => cx.services.password = Some((name, true)),
@@ -318,6 +319,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             if let Some(b) = &cx.services.bluetooth { cx.services.blue = b.state(); }
             match e {
                 bluetooth::Event::Failed(id) => cx.services.failed = Some((id, Instant::now())),
+                bluetooth::Event::Refused => radio_refused(cx, "bluetooth", icon::BLUETOOTH, "Bluetooth"),
                 // Sound devices are told by the sound part, with the battery.
                 bluetooth::Event::Connection(d) if cx.settings.show_bluetooth && !matches!(d.kind, bluetooth::Kind::Headphones | bluetooth::Kind::Speaker) => device_notice(cx, blue_icon(d.kind), d.name, d.connected, d.battery),
                 _ => {}
@@ -599,6 +601,12 @@ pub fn toggle_quiet(cx: &mut Cx) {
     let post = cx.services.post.clone();
     if !cx.services.stage { appearance::set_do_not_disturb(!on, move |ok| post(News::Quiet(ok))); }
 }
+/// The switch jumps back by itself; this says why.
+fn radio_refused(cx: &mut Cx, kind: &'static str, glyph: char, name: &str) {
+    let why = tr("Kartın sürücüsü bu isteği uygulamadı", "The driver of the card did not do it");
+    cx.island.tell(Notice::long(kind, Face::Glyph(glyph, ORANGE), if crate::english() { format!("{name} stayed as it was") } else { format!("{name} değiştirilemedi") }).sub(why));
+}
+
 pub fn set_mode(cx: &mut Cx, m: power::Mode) { cx.services.mode = Some(m); if !cx.services.stage { let _ = power::set_mode(m); } }
 
 pub fn command(cx: &mut Cx, key: &str) {

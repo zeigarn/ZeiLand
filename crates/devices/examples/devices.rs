@@ -1,6 +1,7 @@
 //! What every module sees, for a few seconds: cargo run -p zei-devices --example devices -- [seconds] [module...]
 //! Only looks: nothing is switched, connected or ejected. The names of Wi-Fi networks are left out. Two words do a
-//! little more: "watch" asks a Corsair headset every second, "same" sets each monitor to the brightness it has.
+//! little more: "watch" asks a Corsair headset every second, "same" sets each monitor to the brightness it has, "step" to three percent beside it
+//! and back. "flip" turns Wi-Fi and Bluetooth off and on again, those with a connection excepted.
 use std::{
     fmt::Debug,
     sync::{Arc, LazyLock, OnceLock},
@@ -37,7 +38,7 @@ fn main() -> Result<()> {
     let seconds: u64 = args.next_if(|a| a.parse::<u64>().is_ok()).map_or(8, |a| a.parse().unwrap());
     let words: Vec<String> = args.collect();
     let said = |word: &str| words.iter().any(|w| w == word);
-    let wants = |name: &str| words.iter().all(|w| w == "watch" || w == "same") || said(name);
+    let wants = |name: &str| words.iter().all(|w| w == "watch" || ["same", "step", "flip"].contains(&w.as_str())) || said(name);
 
     let wireless = wants("wireless").then(|| Wireless::start(sink("wireless")));
     if let Some(w) = &wireless { w.watch_connections(said("watch")); w.enable(true); }
@@ -62,13 +63,36 @@ fn main() -> Result<()> {
         let window = CreateWindowExW(WS_EX_TOOLWINDOW, class.lpszClassName, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(class.hInstance), None)?;
         if let Some(k) = keys { say("lock keys attached", k.attach(window.0 as isize)); }
         if let Some(w) = &wifi { w.scan(); }
-        let (mut msg, mut same) = (MSG::default(), said("same"));
+        let (mut msg, mut same, mut step, mut flip) = (MSG::default(), said("same"), said("step"), said("flip"));
         while START.elapsed() < Duration::from_secs(seconds) {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&msg); }
             if let Some(b) = brightness && same && START.elapsed() > Duration::from_secs(3) {
                 same = false;
                 for m in b.list() { for _ in 0..50 { b.set(&m.id, m.percent); } say("set to what it was, 50 times", m.percent); }
                 b.refresh();
+            }
+            if flip && START.elapsed() > Duration::from_secs(4) {
+                flip = false;
+                let wait = || std::thread::sleep(Duration::from_millis(2500));
+                if let Some(w) = &wifi && w.state().current.is_none() {
+                    for on in [false, true] { w.set_power(on); wait(); say("Wi-Fi asked, and what it is", (on, w.state().power)); }
+                }
+                if let Some(b) = &bluetooth && !b.state().devices.iter().any(|d| d.connected) {
+                    for on in [false, true] { b.set_power(on); wait(); say("Bluetooth asked, and what it is", (on, b.state().power)); }
+                }
+            }
+            if let Some(b) = brightness && step && START.elapsed() > Duration::from_secs(4) {
+                step = false;
+                for was in b.list() {
+                    let other = if was.percent > 50 { was.percent - 3 } else { was.percent + 3 };
+                    for percent in [other, was.percent] {
+                        b.set(&was.id, percent);
+                        std::thread::sleep(Duration::from_millis(1200));
+                        b.refresh();
+                        std::thread::sleep(Duration::from_millis(1200));
+                        say("asked, and what the monitor says", (percent, b.list().iter().find(|m| m.id == was.id).map(|m| m.percent)));
+                    }
+                }
             }
             std::thread::sleep(Duration::from_millis(50));
         }

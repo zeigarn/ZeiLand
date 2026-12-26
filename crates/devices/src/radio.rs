@@ -1,4 +1,6 @@
 //! The switch of a radio, the same one Windows' own quick settings turn. It needs no location consent.
+use std::{thread::sleep, time::Duration};
+
 use windows::{
     Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState},
     Foundation::TypedEventHandler,
@@ -30,11 +32,16 @@ impl Switch {
         match self.radio.State() { Ok(RadioState::On) => Power::On, Ok(RadioState::Disabled) => Power::Blocked, _ => Power::Off }
     }
 
-    /// Waits until it is done.
+    /// Waits until it is done, and looks: some drivers take the order, answer that all is well, and stay as they were.
     pub fn set(&self, on: bool) -> Result<()> {
         let allowed = |status: RadioAccessStatus| if status == RadioAccessStatus::Allowed { Ok(()) } else { Err(Error::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED)) };
         allowed(Radio::RequestAccessAsync()?.join()?)?;
-        allowed(self.radio.SetStateAsync(if on { RadioState::On } else { RadioState::Off })?.join()?)
+        allowed(self.radio.SetStateAsync(if on { RadioState::On } else { RadioState::Off })?.join()?)?;
+        for _ in 0..20 {
+            if (self.power() == Power::On) == on { return Ok(()); }
+            sleep(Duration::from_millis(100));
+        }
+        Err(Error::from_hresult(windows::Win32::Foundation::E_FAIL))
     }
 }
 
