@@ -182,6 +182,8 @@ impl Window {
             let title = windows::core::HSTRING::from(title);
             let h = CreateWindowExW(ex, CLASS, &title, WS_POPUP, area.x as i32, area.y as i32, area.w as i32, area.h as i32, None, None,
                 Some(GetModuleHandleW(None)?.into()), None)?;
+            // Windows shows a layered window only once this has been said.
+            if kind == Kind::Ghost { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); }
             let surface = Surface::window(gpu, h.0 as isize, area.w as u32, area.h as u32)?;
             Ok(Window { hwnd: h.0 as isize, surface, area, scale, ui: UiState::default(), visible: false, dirty: true, last: None, region: None })
         }

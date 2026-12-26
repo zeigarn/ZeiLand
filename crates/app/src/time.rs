@@ -16,7 +16,6 @@ const DAYS: [(&str, &str); 7] = [("Pazar", "Sunday"), ("Pazartesi", "Monday"), (
 pub fn month(m: u32) -> &'static str { let n = MONTHS[(m.clamp(1, 12) - 1) as usize]; crate::tr(n.0, n.1) }
 pub fn day(d: u32) -> &'static str { let n = DAYS[(d % 7) as usize]; crate::tr(n.0, n.1) }
 pub fn short(s: &str) -> String { s.chars().take(3).collect() }
-/// Two letters for the head of a calendar; Turkish needs them to tell the days apart.
 
 impl Now {
     pub fn clock(&self, seconds: bool) -> String { if seconds { format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second) } else { format!("{:02}:{:02}", self.hour, self.minute) } }
