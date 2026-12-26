@@ -399,7 +399,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
         }
         News::Note(e) => {
             if let Some(n) = &cx.services.notes { (cx.services.notifications, cx.services.notes_access) = (n.list(), n.access()); }
-            if let NotificationEvent::Arrived(n) = e && cx.settings.show_notifications && cx.services.quiet != Some(true) {
+            if let NotificationEvent::Arrived(n) = e && cx.settings.show_notifications && cx.services.quiet != Some(true) && !crate::keep::hushed(cx, &n.app_id) {
                 let face = if n.icon.is_some() { note_face(&n) } else { Face::App(n.app_id.clone()) };
                 let app = n.app_id.clone();
                 let code = zei_brain::codes::login_code(&format!("{} {}", n.title, n.body.join(" ")));
@@ -639,6 +639,9 @@ pub fn command(cx: &mut Cx, key: &str) {
             let at = cx.middle_of(cx.screen_in_use());
             if cx.open.contains(&Panel::Overview) { cx.act(Action::Hide(Panel::Overview)); } else { cx.overview_app = Some(app); cx.act(Action::Show(Panel::Overview, at)); }
         },
+        "drawer" => crate::keep::drawer(cx),
+        "arrange" => crate::keep::arrange(cx),
+        "reopen" => crate::keep::reopen(cx),
         "symbols" => { cx.search_for = Some(":".into()); let at = cx.middle_of(cx.screen_in_use()); cx.act(Action::Show(Panel::Launcher, at)); }
         "bin" => if let Some(b) = &cx.services.bin { b.empty(0); },
         "task-manager" => cx.act(Action::Open("taskmgr.exe".into())),

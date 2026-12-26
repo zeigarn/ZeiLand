@@ -144,10 +144,13 @@ pub struct Cx {
     pub agenda: crate::agenda::Agenda,
     pub scenes: crate::scenes::Scenes,
     pub look: crate::look::Looking,
+    pub keep: crate::keep::Keep,
     /// Where a dragged window would fall into place, in pixels of the desktop.
     pub offered: Option<Rect>,
     /// The page the settings open on.
     pub settings_page: Option<crate::settings_ui::Page>,
+    /// The program that page is about.
+    pub settings_program: Option<String>,
     /// What the settings are to look for when they open.
     pub settings_find: Option<String>,
     pub island: crate::island::Live,
@@ -185,7 +188,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), offered: None, settings_page: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), keep: Default::default(), offered: None, settings_page: None, settings_program: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);
@@ -237,7 +240,7 @@ impl Cx {
     /// How many notifications of a program came since it was last in front.
     pub fn news_of(&mut self, app: &str, in_front: bool) -> usize {
         if in_front { self.visited.insert(app.to_lowercase(), std::time::SystemTime::now()); return 0; }
-        if !self.settings.dock_badges || self.services.notifications.is_empty() { return 0; }
+        if !self.settings.dock_badges || crate::keep::hushed(self, app) || self.services.notifications.is_empty() { return 0; }
         let since = self.visited.get(&app.to_lowercase());
         self.services.notifications.iter().filter(|n| n.app_id.eq_ignore_ascii_case(app) && since.is_none_or(|s| n.at > *s)).count()
     }

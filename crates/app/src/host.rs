@@ -284,9 +284,17 @@ impl<T: Send + 'static> Mail<T> {
     }
 }
 
+/// Who wants it: each takes back only its own wish.
+#[derive(Clone, Copy)]
+pub enum Awake { Display, Program }
+
 /// While on, neither the screen nor the PC goes to sleep by itself.
-pub fn keep_screen_on(on: bool) {
+pub fn keep_screen_on(who: Awake, on: bool) {
     use windows::Win32::System::Power::*;
+    static FOR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let bit = 1 << who as u8;
+    let was = if on { FOR.fetch_or(bit, std::sync::atomic::Ordering::Relaxed) } else { FOR.fetch_and(!bit, std::sync::atomic::Ordering::Relaxed) };
+    let on = if on { was | bit } else { was & !bit } != 0;
     unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }); }
 }
 

@@ -12,11 +12,11 @@ const H: f32 = 640.0;
 const LEFT: f32 = 216.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
-pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Scenes, Day, Search, Shortcuts, Display, About }
+pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Windows, Scenes, Day, Search, Shortcuts, Display, About }
 
-pub const PAGES: [(Page, char, u32, &str, &str); 12] = [
+pub const PAGES: [(Page, char, u32, &str, &str); 13] = [
     (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
-    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Scenes, icon::MOON_STARS, 0xBF5AF2, "Modlar", "Scenes"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
+    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Windows, icon::APP_WINDOW, 0x32ADE6, "Pencereler", "Windows"), (Page::Scenes, icon::MOON_STARS, 0xBF5AF2, "Modlar", "Scenes"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
     (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
 ];
 
@@ -131,6 +131,20 @@ impl Form<'_, '_, '_> {
         let c = self.ui.soft();
         self.ui.text(text, rect(l.x + 14.0, l.y + 5.0, l.w - 28.0, h + 4.0), &TextStyle::new(11.5, 480).lines(6).color(c));
     }
+}
+
+/// A menu of the programs that are open or in the dock.
+fn choose_app(cx: &mut Cx, title: &str, run: impl Fn(&mut Cx, String) + 'static) {
+    let mut apps: Vec<String> = vec![];
+    for a in cx.windows.list.iter().map(|w| w.app.clone()).chain(cx.settings.dock_pins.clone().unwrap_or_default()) { if apps.len() < 16 && !a.starts_with("window:") && !apps.contains(&a) { apps.push(a); } }
+    let mut apps: Vec<(String, String)> = apps.into_iter().map(|a| (cx.app_name(&a), a)).collect();
+    apps.sort_by_key(|a| a.0.to_lowercase());
+    let run = std::rc::Rc::new(run);
+    let mut m = crate::menu::Menu::new(false).head(title);
+    for (name, a) in apps { let run = run.clone(); m = m.app(a.clone(), name, move |cx| { run(cx, a); cx.save(); }); }
+    let p = crate::host::pointer();
+    let screen = cx.screens.iter().position(|s| s.info.area.contains(p)).unwrap_or(0);
+    m.open(cx, crate::cx::At { screen, x: p.x, y: p.y + 14.0 });
 }
 
 /// A choice among a few words, the chosen one on a drop that slides over.
@@ -390,6 +404,61 @@ impl SettingsView {
         }
     }
 
+    fn windows(&mut self, f: &mut Form, s: &mut Settings) {
+        // The program one came for stands first.
+        let chosen = f.cx.settings_program.clone();
+        let mut apps: Vec<String> = s.programs.keys().cloned().collect();
+        apps.sort_by_key(|a| (Some(a) != chosen.as_ref(), f.cx.app_name(a).to_lowercase()));
+        let mut away: Option<String> = None;
+        for a in apps {
+            f.group(&f.cx.app_name(&a));
+            let Some(p) = s.programs.get_mut(&a) else { continue };
+            let all = [Spot::Same, Spot::Left, Spot::Middle, Spot::Right, Spot::Whole];
+            if let Some(n) = f.choose(tr("Açılınca", "Opens"), "", &[tr("Aynı", "As it is"), tr("Sol", "Left"), tr("Orta", "Middle"), tr("Sağ", "Right"), tr("Tam", "Full")], index(&all, &p.place)) { p.place = all[n]; }
+            f.toggle(tr("Hep üstte dursun", "Always on top"), "", &mut p.top);
+            f.toggle(tr("Bildirimlerini gösterme", "Hide its notifications"), tr("Adada ve simgesinde görünmez", "Neither on the island nor on its icon"), &mut p.quiet);
+            f.toggle(tr("Öndeyken gece ışığı kapansın", "No night light while in front"), tr("Renklerin doğru görünmesi gereken programlar için", "For programs that need true colours"), &mut p.no_night);
+            f.toggle(tr("Öndeyken ekran kapanmasın", "Screen stays on while in front"), "", &mut p.awake);
+            if f.cx.services.mode.is_some() {
+                let all = [Pace::Same, Pace::Save, Pace::Fast];
+                if let Some(n) = f.choose(tr("Öndeyken güç modu", "Power mode while in front"), "", &[tr("Aynı", "As it is"), tr("Verimli", "Efficient"), tr("Performans", "Performance")], index(&all, &p.pace)) { p.pace = all[n]; }
+            }
+            if f.button(tr("Bu ayarları sil", "Remove these settings"), "", tr("Sil", "Remove"), None) { away = Some(a); }
+        }
+        if let Some(a) = away { s.programs.remove(&a); if chosen == Some(a) { f.cx.settings_program = None; } }
+
+        f.group(tr("Programa özel ayar", "Settings for a program"));
+        if f.button(tr("Program ekle", "Add a program"), tr("Dock'taki simgesine sağ tıklayarak da açabilirsin", "A right click on its icon in the dock leads here too"), tr("Seç", "Choose"), Some(BLUE)) { choose_app(f.cx, tr("Hangi program?", "Which program?"), |cx, a| { cx.settings.programs.entry(a.clone()).or_default(); cx.settings_program = Some(a); }); }
+
+        f.group(tr("Çekmece", "Drawer"));
+        let key = crate::combos::of(f.cx, "drawer").map(|c| crate::combos::shown(&c.name())).unwrap_or_default();
+        let name = crate::keep::drawer_app(f.cx).map(|a| f.cx.app_name(&a)).unwrap_or_default();
+        let about = if key.is_empty() { tr("Yukarıdan kayarak gelen program", "The program that slides in from the top").to_owned() } else if crate::english() { format!("{key} slides it in from the top, and out again") } else { format!("{key} ile yukarıdan kayarak gelir, yine onunla gider") };
+        if f.button(&name, &about, tr("Değiştir", "Change"), None) { choose_app(f.cx, tr("Çekmecede hangi program dursun?", "Which program for the drawer?"), |cx, a| cx.settings.drawer = Some(a)); }
+        f.slide(tr("Yükseklik", "Height"), "", icon::ARROW_LINE_DOWN, (0.25, 1.0), &mut s.drawer_height);
+        f.toggle(tr("Başka pencereye geçince gitsin", "Goes when another window is used"), "", &mut s.drawer_leaves);
+
+        f.group(tr("Düzenler", "Sets"));
+        let mut away: Option<usize> = None;
+        for (i, x) in s.sets.iter().enumerate() {
+            let mut names: Vec<String> = vec![];
+            for w in &x.windows { let a = f.cx.app_name(&w.app); if !names.contains(&a) { names.push(a); } }
+            if !f.shows(&x.name, &names.join(", ")) { continue; }
+            let r = f.line(&x.name, &names.join(", "));
+            if text_button(f.ui, id(("set open", i)), rect(r.right() - 116.0, r.cy() - 14.0, 74.0, 28.0), tr("Aç", "Open"), None).click { let n = x.name.clone(); f.cx.act(Action::Do(Box::new(move |cx| crate::keep::open_set(cx, &n)))); }
+            if plain_button(f.ui, id(("set away", i)), vec2(r.right() - 16.0, r.cy()), 14.0, icon::TRASH, Face::Icon).click { away = Some(i); }
+        }
+        if let Some(i) = away { s.sets.remove(i); }
+        if !f.finding() && self.asked(f, tr("Açık pencereleri bu adla kaydet", "Keep the open windows under this name"), tr("Kaydet", "Keep")) {
+            let n = self.add.text().trim().to_owned();
+            self.add = Field::default();
+            f.cx.act(Action::Do(Box::new(move |cx| crate::keep::keep_set(cx, &n))));
+        }
+        f.note(tr("Aramaya adını yazınca da açılır. \"düzen kaydet iş\" yazarak da kaydedebilirsin.", "Its name in the search opens it too; \"layout save work\" keeps one."));
+        f.group(tr("Yeniden başlatınca", "After a restart"));
+        f.toggle(tr("Son açık pencereleri sor", "Ask about the last windows"), tr("Bilgisayar açılınca ada, kapanmadan önceki pencereleri açmayı önerir", "The island offers to open what was open before"), &mut s.reopen_last);
+    }
+
     fn scenes(&mut self, f: &mut Form, s: &mut Settings) {
         f.note(tr("Bir mod birkaç ayarı birlikte değiştirir, bitince hepsini eski hâline getirir. Bu arada elle değiştirdiğine dokunmaz.", "A scene turns several settings at once and puts them all back when it ends. What you change by hand meanwhile is left alone."));
         let place = s.weather_place.is_some();
@@ -420,7 +489,7 @@ impl SettingsView {
     fn page_of(&mut self, page: Page, f: &mut Form, s: &mut Settings) {
         match page {
             Page::General => self.general(f, s), Page::Dock => self.dock(f, s), Page::Bar => self.bar(f, s), Page::Island => self.island(f, s), Page::Player => self.player(f, s),
-            Page::Keys => self.keys(f, s), Page::Scenes => self.scenes(f, s), Page::Day => self.day(f, s), Page::Search => self.search(f, s), Page::Shortcuts => self.shortcuts(f, s), Page::Display => self.display(f, s), Page::About => self.about(f, s),
+            Page::Keys => self.keys(f, s), Page::Windows => self.windows(f, s), Page::Scenes => self.scenes(f, s), Page::Day => self.day(f, s), Page::Search => self.search(f, s), Page::Shortcuts => self.shortcuts(f, s), Page::Display => self.display(f, s), Page::About => self.about(f, s),
         }
     }
 

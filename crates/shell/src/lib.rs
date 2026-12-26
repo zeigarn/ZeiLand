@@ -6,6 +6,7 @@ pub mod drag;
 pub mod explorer;
 pub mod jumps;
 pub mod keys;
+pub mod places;
 pub mod preview;
 pub mod screens;
 pub mod taskbar;

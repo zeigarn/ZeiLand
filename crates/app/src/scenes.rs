@@ -64,6 +64,8 @@ pub fn toggle(cx: &mut Cx, k: SceneKind) {
 pub fn active(cx: &Cx) -> Option<&Scene> { ORDER.iter().filter(|i| cx.scenes.on[**i]).find_map(|i| cx.settings.scenes.get(*i)) }
 pub fn aside(cx: &Cx) -> bool { cx.settings.scenes.iter().zip(cx.scenes.on).any(|(s, on)| on && s.aside) }
 
+impl Scenes { /** Looks again a little later. */ pub fn due_in(&mut self, t: Duration) { self.due = Some(Instant::now() + t); } }
+
 /// The scenes in the settings were changed.
 pub fn changed(cx: &mut Cx) { cx.scenes.due = Some(Instant::now()); }
 
@@ -156,9 +158,12 @@ fn step(now: &str, wanted: Option<&str>, memory: Option<&str>) -> Step {
 fn turn(cx: &mut Cx) {
     let on: Vec<Scene> = ORDER.iter().filter(|i| cx.scenes.on[**i]).filter_map(|i| cx.settings.scenes.get(*i).cloned()).collect();
     let any = |f: fn(&Scene) -> bool| on.iter().any(f).then_some("on");
-    let pace = on.iter().find_map(|s| match s.pace { Pace::Same => None, Pace::Save => Some("save"), Pace::Fast => Some("fast") });
+    // What the program in front wants for itself goes before.
+    let (no_night, its_pace) = crate::keep::wishes(cx);
+    let pace = std::iter::once(its_pace).chain(on.iter().map(|s| s.pace)).find_map(|p| match p { Pace::Same => None, Pace::Save => Some("save"), Pace::Fast => Some("fast") });
+    let night = if no_night { Some("off") } else { any(|s| s.night) };
     let mut memory = cx.settings.scene_memory.clone();
-    for (what, wanted) in [("quiet", any(|s| s.quiet)), ("night", any(|s| s.night)), ("dark", any(|s| s.dark)), ("pace", pace)] {
+    for (what, wanted) in [("quiet", any(|s| s.quiet)), ("night", night), ("dark", any(|s| s.dark)), ("pace", pace)] {
         if wanted.is_none() && !memory.contains_key(what) { continue; }
         let Some(now) = state(cx, what) else {
             // Windows has not said yet how it stands.

@@ -55,6 +55,34 @@ impl Scene {
     }
 }
 
+/// Where a program's new windows go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Spot { #[default] Same, Left, Right, Middle, Whole }
+
+/// What a program is to be like: when it opens, and while it is in front.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Program {
+    pub place: Spot, pub top: bool,
+    /// Its notices are neither shown nor counted.
+    pub quiet: bool,
+    pub no_night: bool, pub pace: Pace, /** The screen stays on. */ pub awake: bool,
+}
+
+/// A window as it stood: its program, its screen, and the part of the free area it took (0…1).
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct KeptWindow { pub app: String, pub title: String, pub screen: u32, pub part: [f32; 4], pub whole: bool, pub small: bool }
+
+/// Windows that belong together. From the back to the front.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct WindowSet { pub name: String, pub windows: Vec<KeptWindow> }
+impl WindowSet {
+    pub fn text(&self) -> String { serde_json::to_string(self).unwrap_or_default() }
+    pub fn load(path: &Path) -> WindowSet { std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Settings {
@@ -106,6 +134,14 @@ pub struct Settings {
     pub scenes: Vec<Scene>,
     /// What a scene has turned, and how it stood before: "off>on". Kept over a restart so that it is put back.
     pub scene_memory: std::collections::BTreeMap<String, String>,
+    /// By the program's id.
+    pub programs: std::collections::BTreeMap<String, Program>,
+    pub sets: Vec<WindowSet>,
+    /// The program that slides in from the top; None: the terminal. How much of the screen it takes, and whether it
+    /// goes by itself when another window is used.
+    pub drawer: Option<String>, pub drawer_height: f32, pub drawer_leaves: bool,
+    /// After a restart: asks whether to open what was open.
+    pub reopen_last: bool,
     pub search_files: bool, pub search_web: String,
     /// Emoji and signs used last, the newest first.
     pub symbols: Vec<String>,
@@ -148,6 +184,7 @@ impl Default for Settings {
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
             take_volume_keys: true, win_drag: true, quick_look: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
             scenes: [SceneKind::Work, SceneKind::Game, SceneKind::Evening].map(Scene::usual).to_vec(), scene_memory: Default::default(),
+            programs: Default::default(), sets: vec![], drawer: None, drawer_height: 0.55, drawer_leaves: true, reopen_last: true,
             search_files: true, search_web: "https://www.google.com/search?q=".into(), symbols: vec![],
             clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),
@@ -170,6 +207,8 @@ impl Settings {
         self.dock_magnify = self.dock_magnify.clamp(0.0, 1.2);
         self.clipboard_keep = self.clipboard_keep.clamp(10, 1000);
         self.corners.resize(4, String::new());
+        self.drawer_height = if self.drawer_height.is_finite() { self.drawer_height.clamp(0.25, 1.0) } else { 0.55 };
+        self.programs.retain(|_, p| *p != Program::default());
         self.scenes = [SceneKind::Work, SceneKind::Game, SceneKind::Evening].into_iter().map(|k| self.scenes.iter().find(|s| s.kind == k).cloned().unwrap_or_else(|| Scene::usual(k))).collect();
         for s in &mut self.scenes { (s.from, s.to) = (s.from % 1440, s.to % 1440); }
         // Since 1.1 these are three among many.

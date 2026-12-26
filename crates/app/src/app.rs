@@ -352,7 +352,7 @@ impl Program {
             if done {
                 self.slots.retain(|s| s.role != Role::Aod);
                 self.aod_since = None;
-                host::keep_screen_on(false);
+                host::keep_screen_on(host::Awake::Display, false);
                 if let Some(i) = &self.idle { i.watch(if s.aod_enabled { Watch::Loosely } else { Watch::Off }); }
                 return soon(1000);
             }
@@ -394,7 +394,7 @@ impl Program {
         self.aod_since = by_input.then(Instant::now);
         let idle = self.idle.get_or_insert_with(Idle::new);
         idle.watch(if by_input { Watch::Closely } else { Watch::Off });
-        host::keep_screen_on(true);
+        host::keep_screen_on(host::Awake::Display, true);
     }
 
     fn read_wallpapers(&self) {
@@ -519,13 +519,14 @@ impl Program {
             let again = self.slots.iter().filter(|s| s.window.visible).filter_map(|s| s.again).min();
             let _s = step("waiting for nothing");
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
+            let kept = crate::keep::tick(&mut self.cx);
             let scenes = crate::scenes::tick(&mut self.cx);
             let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
             let corner = self.corner.map(|c| c.1 + CORNER);
             let closed = self.slots.iter().filter_map(|s| s.closed).min();
-            let next = [look, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -549,6 +550,8 @@ impl Program {
             g if g.ends_with(".gif") => { self.cx.settings.gif_path = Some(g.to_owned()); self.redraw(); }
             "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
             "overview" | "guide" | "app-windows" | "screenshot" | "read-text" | "colour" | "control" | "work" | "game" | "evening" => { crate::services::command(&mut self.cx, name); self.redraw(); }
+            "last" => { crate::keep::pretend_last_time(&mut self.cx); self.redraw(); }
+            "windows" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Windows),
             "day" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Day), "keys" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Keys), "scenes" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Scenes),
             "aod" => self.cx.show_aod = true, "welcome" => self.cx.show_welcome = true, "light" => { self.cx.dark = false; self.redraw(); }
             // The overview with one program's windows only: for tests on the real screen.
@@ -575,6 +578,7 @@ impl Program {
                 let changed = { let _s = step(" list of windows"); self.cx.windows.refresh(&self.cx.apps) };
                 let _s = step(" looking around");
                 self.look_around();
+                crate::keep::seen(&mut self.cx);
                 if changed { self.redraw(); }
             }
         }

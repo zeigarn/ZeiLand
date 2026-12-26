@@ -8,7 +8,7 @@ use crate::{cx::{Action, At, Cx, Panel, Room, View}, host::KeyPress, ui::{Ui, id
 type Run = Box<dyn FnOnce(&mut Cx)>;
 
 pub enum Line {
-    /** `file`: the file whose icon stands before it. */
+    /** `file`: the file or, with "app:", the program whose icon stands before it. */
     Item { text: String, icon: Option<char>, file: Option<String>, checked: bool, red: bool, run: Option<Run> },
     Head(String),
     Rule,
@@ -27,6 +27,7 @@ impl Menu {
         self.lines.push(Line::Item { text: text.into(), icon: None, file: Some(path.into()), checked: false, red: false, run: Some(Box::new(run)) });
         self
     }
+    pub fn app(self, app: String, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu { self.file(format!("app:{app}"), text, run) }
     pub fn check(mut self, on: bool, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
         self.lines.push(Line::Item { text: text.into(), icon: None, file: None, checked: on, red: false, run: Some(Box::new(run)) });
         self
@@ -87,7 +88,7 @@ impl View for MenuView {
                     let ink = base.mix(WHITE, on);
                     let glyph = if *checked { Some(zei_gfx::icon::CHECK) } else { *icon };
                     if let Some(g) = glyph { ui.icon(g, vec2(r.x + 18.0, r.cy()), 15.0, ink, if *checked { Face::IconBold } else { Face::Icon }); }
-                    if let Some(img) = file.as_ref().and_then(|f| cx.file_icon(f)) { ui.image(&img, Rect::centered(vec2(r.x + 18.0, r.cy()), 18.0, 18.0), 1.0, 0.0); }
+                    if let Some(img) = file.as_ref().and_then(|f| match f.strip_prefix("app:") { Some(a) => cx.icon(a), None => cx.file_icon(f) }) { ui.image(&img, Rect::centered(vec2(r.x + 18.0, r.cy()), 18.0, 18.0), 1.0, 0.0); }
                     ui.text(text, rect(r.x + 34.0, r.y, r.w - 44.0, r.h), &TextStyle::new(13.5, 480).color(ink));
                     if t.click { run = job.take(); }
                 }

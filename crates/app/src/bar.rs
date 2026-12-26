@@ -185,6 +185,13 @@ pub fn app_menu(cx: &mut Cx, app: &str, front: Option<isize>, at: crate::cx::At,
         m = m.item(icon::MINUS, tr("Simge durumuna küçült", "Minimise"), move |cx| cx.act(Action::Minimize(h)))
             .item(icon::CORNERS_OUT, tr("Büyüt / eski boyut", "Maximise / restore"), move |cx| cx.act(Action::Maximize(h)));
     }
+    if let Some(h) = front.or(windows.first().map(|w| w.0)) { m = m.item(icon::ALARM, tr("Sonra hatırlat…", "Remind me later…"), move |cx| later_menu(cx, h, at, up)); }
+    let a = app.clone();
+    m = m.item(icon::SLIDERS, tr("Bu programa özel…", "For this program…"), move |cx| {
+        cx.settings.programs.entry(a.clone()).or_default();
+        cx.settings_program = Some(a);
+        crate::settings_ui::open_at(cx, crate::settings_ui::Page::Windows);
+    });
     if let Some(p) = program {
         let q = p.clone();
         m = m.item(icon::SHIELD, tr("Yönetici olarak aç", "Open as administrator"), move |cx| cx.act(Action::OpenAsAdmin(p)))
@@ -208,6 +215,16 @@ pub fn app_menu(cx: &mut Cx, app: &str, front: Option<isize>, at: crate::cx::At,
     if again { cx.ask_jumps(&app); }
 }
 
+fn later_menu(cx: &mut Cx, h: isize, at: crate::cx::At, up: bool) {
+    let mut m = Menu::new(up).head(tr("Pencereyi kaldır ve hatırlat", "Put away and remind"));
+    let now = crate::time::now();
+    let morning = (33 * 60 - (now.hour * 60 + now.minute) as u64 - 1) % 1440 + 1;
+    for (minutes, turkish, english) in [(15, "15 dakika sonra", "In 15 minutes"), (60, "1 saat sonra", "In an hour"), (180, "3 saat sonra", "In 3 hours"), (morning, "Sabah 9'da", "At 9 in the morning")] {
+        m = m.item(icon::CLOCK, tr(turkish, english), move |cx| crate::keep::put_off(cx, h, minutes));
+    }
+    m.open(cx, at);
+}
+
 /// Its own tasks, and the files opened with it last.
 fn offers(cx: &Cx, mut m: Menu, app: &str) -> Menu {
     let Some((own, files)) = cx.jumps.get(app) else { return m };
@@ -222,9 +239,11 @@ fn offers(cx: &Cx, mut m: Menu, app: &str) -> Menu {
             });
         }
     }
+    // Ours has that already.
+    let own: Vec<_> = own.iter().filter(|j| !j.title.eq_ignore_ascii_case(tr("Yeni pencere", "New window"))).cloned().collect();
     if !own.is_empty() {
         m = m.head(tr("Görevler", "Tasks"));
-        for j in own.iter().cloned() { m = m.item(None, j.title, move |cx| if !crate::host::on_stage() { zei_shell::apps::start(&j.target, &j.arguments, cx.elevated) }); }
+        for j in own { m = m.item(None, j.title, move |cx| if !crate::host::on_stage() { zei_shell::apps::start(&j.target, &j.arguments, cx.elevated) }); }
     }
     m
 }

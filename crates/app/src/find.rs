@@ -20,6 +20,8 @@ pub enum Run {
     Sound(u8), Light(u8),
     /// A page of our own settings, or a search in them.
     Page(crate::settings_ui::Page), Setting(String),
+    /// Windows that belong together: brings them back, or keeps those that are open now.
+    Set(String), KeepSet(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -129,6 +131,16 @@ fn told(cx: &Cx, q: &str, hits: &mut Vec<Hit>) {
             hits.push(Hit { title: app, sub, face: Face::App(w.app.clone()), group: Group::Best, score: 150.0 + s, run: Run::Quit { app: w.app.clone(), force } });
         }
     }
+    let set = |title: String, sub: &str, score: f32, run: Run| Hit { title, sub: sub.into(), face: Face::Glyph(icon::LAYOUT, rgb(0x0A84FF)), group: Group::Actions, score, run };
+    for s in &cx.settings.sets {
+        let named = words.first().filter(|w| ["duzen", "layout"].contains(w)).map(|_| words[1..].join(" "));
+        if let Some(k) = score(named.as_deref().filter(|n| !n.is_empty()).unwrap_or(q), &s.name).or((named.as_deref() == Some("")).then_some(150.0)) { hits.push(set(s.name.clone(), tr("Pencere düzenini aç", "Open this set of windows"), k * 1.02, Run::Set(s.name.clone()))); }
+    }
+    // "düzen kaydet iş"
+    if let [a, b, _, ..] = words.as_slice() && (["duzen", "layout"].contains(a) && ["kaydet", "save"].contains(b) || ["kaydet", "save"].contains(a) && ["duzen", "layout"].contains(b)) {
+        let name = q.split_whitespace().skip(2).collect::<Vec<_>>().join(" ");
+        hits.push(set(name.clone(), tr("Açık pencereleri bu adla kaydet", "Keep the open windows under this name"), 330.0, Run::KeepSet(name)));
+    }
     for (page, glyph, color, turkish, english) in crate::settings_ui::PAGES {
         if let Some(s) = [turkish, english].iter().filter_map(|n| score(q, n)).reduce(f32::max) {
             hits.push(Hit { title: tr(turkish, english).into(), sub: tr("ZeiLand ayarı", "ZeiLand setting").into(), face: Face::Glyph(glyph, rgb(color)), group: Group::Settings, score: s * 0.62, run: Run::Page(page) });
@@ -185,6 +197,9 @@ pub const COMMANDS: &[Command] = &[
     ("restart", icon::ARROW_CLOCKWISE, 0xFF9F0A, "Yeniden başlat", "Restart", "reboot restart"),
     ("off", icon::POWER, 0xFF453A, "Bilgisayarı kapat", "Shut down", "shutdown kapat off"),
     ("sign-out", icon::SIGN_OUT, 0x8E8E93, "Oturumu kapat", "Sign out", "logout cikis"),
+    ("drawer", icon::ARROW_LINE_DOWN, 0x5E5CE6, "Çekmece", "Drawer", "terminal quake asagi"),
+    ("arrange", icon::LAYOUT, 0x0A84FF, "Pencereleri yan yana diz", "Windows side by side", "duzenle tile sirala yerlestir"),
+    ("reopen", icon::CLOCK_COUNTER_CLOCKWISE, 0x5E5CE6, "Son kapananı aç", "Open what was closed last", "geri kapanan undo"),
     ("dark", icon::CIRCLE_HALF, 0x3A3A3C, "Koyu / açık görünüm", "Dark / light mode", "tema theme dark light karanlik"),
     ("night", icon::SUN_HORIZON, 0xFF9F0A, "Gece ışığı", "Night light", "mavi blue"),
     ("work", icon::BRIEFCASE, 0x0A84FF, "Çalışma modu", "Work scene", "is mod odak focus"),
@@ -219,6 +234,8 @@ pub fn run(cx: &mut Cx, hit: &Run, other: bool) {
         Run::Sound(n) => cx.services.set_volume(*n as f32 / 100.0),
         Run::Light(n) => for m in cx.services.monitors.clone() { cx.services.set_brightness(&m.id, *n); },
         Run::Page(p) => crate::settings_ui::open_at(cx, *p),
+        Run::Set(n) => crate::keep::open_set(cx, n),
+        Run::KeepSet(n) => crate::keep::keep_set(cx, n),
         Run::Setting(q) => { cx.settings_find = Some(q.clone()); crate::services::open_settings(cx); }
     }
 }
