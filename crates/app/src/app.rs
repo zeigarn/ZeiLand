@@ -580,7 +580,7 @@ impl Program {
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
             if !self.cx.trying && !self.noted && self.started.elapsed().as_secs() >= 60 { self.noted = true; start::runs_well(&self.data); }
             let kept = crate::keep::tick(&mut self.cx);
-            let planned = crate::services::watch_plan(&mut self.cx).into_iter().chain(crate::walls::tick(&mut self.cx)).chain(crate::usage::tick(&mut self.cx)).min();
+            let planned = crate::services::watch_plan(&mut self.cx).into_iter().chain(crate::walls::tick(&mut self.cx)).chain(crate::usage::tick(&mut self.cx)).chain(crate::usage::rest(&mut self.cx)).min();
             let scenes = crate::scenes::tick(&mut self.cx);
             let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }

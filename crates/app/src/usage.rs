@@ -13,11 +13,42 @@ pub struct Counter {
     /// Who was in front since when; what was counted of it already lies before.
     front: Option<(String, Instant)>,
     unsaved: u32, told: Vec<(Date, String)>,
+    pub sitting: Sitting,
+}
+
+/// How long somebody has been at the PC without getting up.
+#[derive(Default)]
+pub struct Sitting { since: Option<Instant>, said: Option<Instant> }
+
+impl Sitting {
+    /// Whether it is time to say so: after `most`, and again a while later if nobody got up. Not into a game or a film.
+    fn due(&mut self, now: Instant, still: Duration, most: Duration, busy: bool) -> Option<Duration> {
+        if still >= REST { *self = Sitting::default(); return None; }
+        let long = now.duration_since(*self.since.get_or_insert(now - still));
+        if busy || long < most || self.said.is_some_and(|t| now.duration_since(t) < AGAIN) { return None; }
+        self.said = Some(now);
+        Some(long)
+    }
 }
 
 const EVERY: Duration = Duration::from_secs(60);
 /// So long without a key or a move and nothing running that is watched: nobody is there.
 const AWAY: u32 = 5 * 60;
+
+/// So long without touching the PC is a rest.
+const REST: Duration = Duration::from_secs(4 * 60);
+const AGAIN: Duration = Duration::from_secs(15 * 60);
+
+/// Reminds of a rest, if the user wants that.
+pub fn rest(cx: &mut Cx) -> Option<Instant> {
+    if cx.settings.break_after == 0 || cx.services.stage { cx.usage.sitting = Sitting::default(); return None; }
+    let still = Duration::from_secs(zei_machine::idle::still_for() as u64);
+    if let Some(long) = cx.usage.sitting.due(Instant::now(), still, EVERY * cx.settings.break_after, cx.full) {
+        let long = length(long.as_secs() as u32);
+        cx.island.tell(Notice::long("rest", Face::Glyph(zei_gfx::icon::COFFEE, crate::widgets::ORANGE), if crate::english() { format!("{long} without a break") } else { format!("{long} ara vermeden") }).sub(tr("Kalk, biraz uzağa bak", "Get up and look into the distance")).seconds(12.0));
+    }
+    Some(Instant::now() + EVERY / 2)
+}
 
 /// Whether someone sees what is in front.
 fn seen(cx: &Cx) -> bool {
@@ -78,4 +109,20 @@ pub fn length(s: u32) -> String {
 pub fn pretend(cx: &mut Cx) {
     let today = now().date;
     for d in 0..7i64 { for (i, a) in ["Brave", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Microsoft.Windows.Explorer"].iter().enumerate() { cx.usage.all.add(today.plus(-d), a, (5400 / (i as u32 + 1)) + 1700 * ((d as u32 * 5 + i as u32) % 4)); } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rest_is_due() {
+        let (start, min) = (Instant::now(), Duration::from_secs(60));
+        let mut s = Sitting::default();
+        let mut ask = |m: u32, still: u32, busy| s.due(start + min * m, min * still, min * 45, busy).is_some();
+        assert!(!ask(0, 0, false) && !ask(44, 0, false) && !ask(45, 0, true));
+        assert!(ask(46, 0, false) && !ask(47, 0, false) && !ask(60, 1, false) && ask(61, 0, false));
+        // Got up: it starts anew.
+        assert!(!ask(70, 5, false) && !ask(75, 0, false) && !ask(110, 0, false) && ask(120, 0, false));
+    }
 }

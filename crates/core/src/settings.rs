@@ -134,6 +134,8 @@ pub struct Settings {
     pub github: String,
     /// Counts how long each program is in front.
     pub screen_time: bool,
+    /// Minutes at the PC without a rest after which the island says so; 0 for never.
+    pub break_after: u32,
     /// A folder of wallpapers, whether another one comes every day, and the day it last did.
     pub wall_folder: Option<String>, pub wall_daily: bool, pub wall_day: i64,
     pub animations: bool,
@@ -214,7 +216,7 @@ impl Default for Settings {
             shortcuts: vec![], auto_update: true, welcome_shown: false, last_run_version: None,
 
             shell: false, look: Look::System, accent: Accent::Blue, glass_strength: 0.4, wall_folder: None, wall_daily: false, wall_day: 0,
-            plans_codex: true, plans_from: vec![], plans_warn: true, programs_speak: true, github: String::new(), screen_time: false, animations: true, speed: 1.0,
+            plans_codex: true, plans_from: vec![], plans_warn: true, programs_speak: true, github: String::new(), screen_time: false, break_after: 0, animations: true, speed: 1.0,
             dock_size: 52.0, dock_magnify: 0.45, dock_hide: Hide::Never, dock_pins: None, dock_all_screens: false,
             dock_tiles: true, dock_badges: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true, middle_closes: false, start_pins: vec![],
             bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true, bar_graphics: false, bar_memory: false, bar_disk: false, bar_speed: false, bar_next: true, bar_limits: true, bar_github: false, bar_desktop: false, bar_order: vec![],

@@ -59,28 +59,30 @@ impl Form<'_, '_, '_> {
     fn end(&mut self) { if self.card.take().is_some() { self.r.cut_top(16.0); } }
 
     /// One line; gives back the place for its control.
-    fn line(&mut self, title: &str, sub: &str) -> Rect {
+    fn line(&mut self, title: &str, sub: &str) -> Rect { self.line_with(title, sub, 220.0) }
+    /// The words have all the room that a control of this width leaves them.
+    fn line_with(&mut self, title: &str, sub: &str, control: f32) -> Rect {
+        let w = self.r.w - 14.0 - control - 14.0 - 14.0;
         // Among what was found the group is part of the name: three scenes have a night light.
         let whole = if self.finding() && !self.title.is_empty() && self.title != title { format!("{} · {title}", self.title) } else { String::new() };
         let title = if whole.is_empty() { title } else { &whole };
-        let lines = if sub.is_empty() { 0.0 } else { (self.ui.measure(sub, &TextStyle::new(11.5, 480)).x / (self.r.w - 260.0)).ceil().clamp(1.0, 3.0) };
+        let lines = if sub.is_empty() { 0.0 } else { (self.ui.measure(sub, &TextStyle::new(11.5, 480)).x / (w * 0.97)).ceil().clamp(1.0, 3.0) };
         let h = 46.0 + (lines * 15.0 - 5.0).max(0.0);
         let l = self.r.cut_top(h);
         let c = self.ui.fill_soft().fade(0.55);
         // Lines of a group stand on one card: round only at its ends.
         self.ui.round(l.inset_xy(0.0, 1.0), 13.0, c);
         let (ink, soft) = (self.ui.ink(), self.ui.soft());
-        let w = l.w - 250.0;
         if sub.is_empty() { self.ui.text(title, rect(l.x + 14.0, l.y, w, l.h), &TextStyle::new(13.5, 540).color(ink)); }
         else {
             self.ui.text(title, rect(l.x + 14.0, l.y + 8.0, w, 18.0), &TextStyle::new(13.5, 540).color(ink));
-            self.ui.text(sub, rect(l.x + 14.0, l.y + 27.0, w + 20.0, lines * 15.0 + 2.0), &TextStyle::new(11.5, 480).lines(lines as u8 + 1).color(soft));
+            self.ui.text(sub, rect(l.x + 14.0, l.y + 27.0, w, lines * 15.0 + 2.0), &TextStyle::new(11.5, 480).lines(lines as u8 + 1).color(soft));
         }
         rect(l.right() - 234.0, l.y, 220.0, l.h)
     }
     fn toggle(&mut self, title: &str, sub: &str, v: &mut bool) -> bool {
         if !self.shows(title, sub) { return false; }
-        let r = self.line(title, sub);
+        let r = self.line_with(title, sub, 44.0);
         let hit = switch(self.ui, id(("set", title, self.page, self.nth)), vec2(r.right() - 22.0, r.cy()), *v);
         if hit { *v = !*v; }
         hit
@@ -93,14 +95,14 @@ impl Form<'_, '_, '_> {
     }
     fn choose(&mut self, title: &str, sub: &str, options: &[&str], now: usize) -> Option<usize> {
         if !self.shows(title, sub) { return None; }
-        let r = self.line(title, sub);
         let w = options.iter().map(|o| self.ui.measure(o, &TextStyle::new(12.5, 600)).x + 22.0).fold(44.0, f32::max) * options.len() as f32;
+        let r = self.line_with(title, sub, w);
         segments(self.ui, id(("choose", title, self.page, self.nth)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), options, now)
     }
     fn button(&mut self, title: &str, sub: &str, text: &str, color: Option<Color>) -> bool {
         if !self.shows(title, sub) { return false; }
-        let r = self.line(title, sub);
         let w = self.ui.measure(text, &TextStyle::new(13.0, 600)).x + 30.0;
+        let r = self.line_with(title, sub, w);
         text_button(self.ui, id(("button", title, self.page, self.nth)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), text, color).click
     }
     /// Two times of the day: a quarter of an hour with each press, faster when dragged.
@@ -606,6 +608,7 @@ impl SettingsView {
         use crate::{plans, usage};
         let today = crate::agenda::now().date;
         f.group(tr("Ekran süresi", "Screen time"));
+        if let Some(n) = f.choose(tr("Mola hatırlat", "Remind of a break"), tr("Bu kadar süre hiç kalkmazsan ada haber verir; oyun ve filmde susar", "The island says so after that long without a rest; not in games and films"), &[tr("Kapalı", "Off"), "30", "45", "60", "90"], index(&[0, 30, 45, 60, 90], &s.break_after)) { s.break_after = [0, 30, 45, 60, 90][n]; }
         f.toggle(tr("Ekran süresini say", "Count screen time"), tr("Hangi program ne kadar önde kaldı. Yalnızca bu bilgisayarda durur.", "How long each program was in front. Kept on this PC only."), &mut s.screen_time);
         if s.screen_time || f.cx.services.stage {
             usage::read(f.cx);
