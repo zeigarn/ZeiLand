@@ -1,0 +1,164 @@
+//! The user's choices, in the same file and under the same names as ever (%LOCALAPPDATA%\ZeiLand\settings.json), so
+//! they carry over from the first ZeiLand. Names this version does not know are kept as they are.
+use std::{fs, io, path::{Path, PathBuf}};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Shortcut { pub kind: ShortcutKind, pub target: String, pub name: String }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShortcutKind { App, File, Folder, Website }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AodTrigger { #[default] Idle, Always }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Look { #[default] System, Dark, Light }
+
+/// When a bar gets out of the way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Hide { #[default] Never, Covered, Always }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Settings {
+    // The island
+    pub show_media: bool, pub animate_level_bars: bool, pub hidden_media_apps: Vec<String>, pub show_volume: bool, pub show_power: bool,
+    pub show_privacy_indicators: bool, pub show_clock: bool, pub show_stats: bool, pub show_cpu: bool, pub show_cpu_temperature: bool,
+    pub show_gpu: bool, pub show_gpu_temperature: bool, pub show_ram: bool, pub show_bluetooth: bool, pub show_wireless_devices: bool,
+    pub announce_wireless_connections: bool, pub hidden_wireless_devices: Vec<String>, pub show_screenshots: bool, pub show_downloads: bool,
+    pub show_drives: bool, pub show_lock_keys: bool, pub show_calls: bool, pub show_notifications: bool,
+    // Behaviour
+    pub language: Option<String>, pub hide_in_fullscreen: bool, pub yield_to_top_windows: bool, pub wheel_controls_volume: bool,
+    pub wheel_step_percent: u32, pub timer_sound: bool, pub hover_delay_ms: u32, pub mic_mute_hotkey: String,
+    pub skip_seconds: u32, pub show_timer_button: bool, pub show_sound_button: bool, pub show_mic_button: bool,
+    pub island_scale: f32, pub island_monitor: Option<String>, pub island_position: f32, pub gif_path: Option<String>,
+    // Always on display
+    pub aod_enabled: bool, pub aod_trigger: AodTrigger, pub aod_idle_minutes: u32, pub aod_screen: Option<String>, pub aod_clock: bool,
+    pub aod_date: bool, pub aod_media: bool, pub aod_battery: bool, pub aod_timer: bool, pub aod_privacy: bool,
+    pub shortcuts: Vec<Shortcut>,
+    pub auto_update: bool, pub welcome_shown: bool, pub last_run_version: Option<String>,
+
+    // The shell, since 1.0
+    /// Stand in for Windows' taskbar, Start and Alt+Tab. Off until the user says yes.
+    pub shell: bool,
+    pub look: Look,
+    /// 0 clear … 1 nearly solid.
+    pub glass_strength: f32,
+    pub animations: bool,
+    /// 1 normal; larger is faster.
+    pub speed: f32,
+
+    pub dock_size: f32, pub dock_magnify: f32, pub dock_hide: Hide, pub dock_pins: Option<Vec<String>>, pub dock_all_screens: bool,
+    pub dock_tiles: bool, pub dock_previews: bool, pub dock_bounce: bool, pub dock_downloads: bool, pub dock_bin: bool,
+    pub bar: bool, pub bar_all_screens: bool, pub bar_hide: Hide, pub bar_app_name: bool, pub bar_stats: bool, pub bar_weather: bool,
+    pub bar_language: bool, pub bar_seconds: bool, pub bar_date: bool, pub bar_glass: bool, pub tray_pinned: Vec<String>,
+
+    pub take_win_key: bool, pub take_alt_tab: bool, pub take_win_v: bool, pub take_win_a: bool, pub take_win_n: bool, pub take_win_numbers: bool,
+    pub search_files: bool, pub search_web: String,
+    pub clipboard: bool, pub clipboard_keep: u32, pub clipboard_pictures: bool,
+    pub weather_place: Option<Place>, pub calendars: Vec<String>,
+    /// How often each program was started from here, to sort what search finds.
+    pub launches: std::collections::BTreeMap<String, u32>,
+
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Place { pub name: String, pub latitude: f64, pub longitude: f64 }
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            show_media: true, animate_level_bars: true, hidden_media_apps: vec![], show_volume: true, show_power: true,
+            show_privacy_indicators: true, show_clock: true, show_stats: true, show_cpu: true, show_cpu_temperature: true,
+            show_gpu: true, show_gpu_temperature: true, show_ram: true, show_bluetooth: true, show_wireless_devices: true,
+            announce_wireless_connections: true, hidden_wireless_devices: vec![], show_screenshots: true, show_downloads: true,
+            show_drives: true, show_lock_keys: true, show_calls: true, show_notifications: false,
+            language: None, hide_in_fullscreen: true, yield_to_top_windows: false, wheel_controls_volume: true,
+            wheel_step_percent: 2, timer_sound: true, hover_delay_ms: 220, mic_mute_hotkey: "Ctrl+Alt+K".into(),
+            skip_seconds: 10, show_timer_button: true, show_sound_button: true, show_mic_button: true,
+            island_scale: 1.0, island_monitor: None, island_position: 0.5, gif_path: None,
+            aod_enabled: false, aod_trigger: AodTrigger::Idle, aod_idle_minutes: 5, aod_screen: None, aod_clock: true,
+            aod_date: true, aod_media: true, aod_battery: true, aod_timer: true, aod_privacy: true,
+            shortcuts: vec![], auto_update: true, welcome_shown: false, last_run_version: None,
+
+            shell: false, look: Look::System, glass_strength: 0.4, animations: true, speed: 1.0,
+            dock_size: 52.0, dock_magnify: 0.45, dock_hide: Hide::Never, dock_pins: None, dock_all_screens: false,
+            dock_tiles: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true,
+            bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true,
+            bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
+            take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
+            search_files: true, search_web: "https://www.google.com/search?q=".into(),
+            clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![],
+            launches: Default::default(), other: Map::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Every value where it can work with it, whatever stands in the file.
+    fn tidy(mut self) -> Settings {
+        self.wheel_step_percent = self.wheel_step_percent.clamp(1, 10);
+        self.hover_delay_ms = self.hover_delay_ms.min(1000);
+        if ![0, 5, 10, 15, 30].contains(&self.skip_seconds) { self.skip_seconds = 10; }
+        self.island_scale = if self.island_scale.is_finite() { self.island_scale.clamp(0.8, 1.5) } else { 1.0 };
+        self.island_position = self.island_position.clamp(0.0, 1.0);
+        self.aod_idle_minutes = self.aod_idle_minutes.clamp(1, 60);
+        self.glass_strength = self.glass_strength.clamp(0.0, 1.0);
+        self.speed = self.speed.clamp(0.5, 2.0);
+        self.dock_size = self.dock_size.clamp(32.0, 96.0);
+        self.dock_magnify = self.dock_magnify.clamp(0.0, 1.2);
+        self.clipboard_keep = self.clipboard_keep.clamp(10, 1000);
+        self
+    }
+
+    pub fn wants_cpu_temperature(&self) -> bool { self.show_stats && self.show_cpu && self.show_cpu_temperature }
+
+    /// A value of the wrong kind costs only itself, not the whole file.
+    pub fn parse(text: &str) -> Settings {
+        let Some(Value::Object(given)) = crate::json(text) else { return Settings::default() };
+        if let Ok(s) = serde_json::from_value::<Settings>(Value::Object(given.clone())) { return s.tidy(); }
+        let mut good = Map::new();
+        for (k, v) in given {
+            good.insert(k.clone(), v);
+            if serde_json::from_value::<Settings>(Value::Object(good.clone())).is_err() { good.remove(&k); }
+        }
+        serde_json::from_value::<Settings>(Value::Object(good)).unwrap_or_default().tidy()
+    }
+
+    pub fn load(path: &Path) -> Settings { fs::read_to_string(path).map(|t| Settings::parse(&t)).unwrap_or_default() }
+
+    /// Written beside and moved into place: a crash in the middle cannot leave half a file.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(folder) = path.parent() { fs::create_dir_all(folder)?; }
+        let new = PathBuf::from(format!("{}.new", path.display()));
+        fs::write(&new, serde_json::to_string_pretty(self).map_err(io::Error::other)?)?;
+        fs::rename(new, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_first_zeilands_file() {
+        let s = Settings::parse(r#"{ "ShowMedia": false, "IslandScale": 1, "AodTrigger": "Always", "Shortcuts": [{"Kind":"App","Target":"X","Name":"Y"}], "MicMuteHotkey": "Ctrl\u002BAlt\u002BK", "Later": 5 }"#);
+        assert!(!s.show_media && s.show_volume);
+        assert_eq!((s.aod_trigger, s.shortcuts[0].kind, s.mic_mute_hotkey.as_str()), (AodTrigger::Always, ShortcutKind::App, "Ctrl+Alt+K"));
+        assert!(serde_json::to_string(&s).unwrap().contains("\"Later\":5"), "unknown names stay");
+    }
+
+    #[test]
+    fn one_bad_value_costs_only_itself() {
+        let s = Settings::parse(r#"{ "ShowMedia": false, "DockSize": "big", "SkipSeconds": 7 }"#);
+        assert_eq!((s.show_media, s.dock_size, s.skip_seconds), (false, 52.0, 10));
+        assert_eq!(Settings::parse("not json"), Settings::default());
+    }
+}

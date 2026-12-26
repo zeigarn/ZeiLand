@@ -218,6 +218,25 @@ name = "zei-audio"
 version = "1.0.0-dev"
 dependencies = [
  "windows",
+ "windows-collections",
+ "windows-core",
+ "zei-core",
+]
+
+[[package]]
+name = "zei-brain"
+version = "1.0.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zei-core",
+]
+
+[[package]]
+name = "zei-content"
+version = "1.0.0-dev"
+dependencies = [
+ "windows",
  "windows-core",
  "zei-core",
 ]
@@ -234,7 +253,9 @@ dependencies = [
 name = "zei-devices"
 version = "1.0.0-dev"
 dependencies = [
+ "serde_json",
  "windows",
+ "windows-collections",
  "windows-core",
  "zei-core",
 ]
@@ -253,6 +274,7 @@ dependencies = [
 name = "zei-machine"
 version = "1.0.0-dev"
 dependencies = [
+ "serde_json",
  "windows",
  "windows-core",
  "zei-core",
@@ -265,6 +287,17 @@ dependencies = [
  "windows",
  "windows-core",
  "zei-core",
+]
+
+[[package]]
+name = "zeiland"
+version = "1.0.0-dev"
+dependencies = [
+ "windows",
+ "windows-core",
+ "zei-core",
+ "zei-gfx",
+ "zei-shell",
 ]
 
 [[package]]

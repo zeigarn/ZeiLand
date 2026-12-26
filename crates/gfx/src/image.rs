@@ -9,33 +9,9 @@ use windows::{
     core::{HSTRING, Interface, Result},
 };
 
+use zei_core::Pixels;
+
 use crate::Gpu;
-
-/// Premultiplied BGRA, rows top to bottom. Can be made on any thread and handed over.
-#[derive(Clone, Default)]
-pub struct Pixels { pub w: u32, pub h: u32, pub data: Vec<u8> }
-
-impl Pixels {
-    pub fn new(w: u32, h: u32) -> Pixels { Pixels { w, h, data: vec![0; (w * h * 4) as usize] } }
-    pub fn at(&self, x: u32, y: u32) -> [u8; 4] { let i = ((y * self.w + x) * 4) as usize; self.data[i..i + 4].try_into().unwrap() }
-
-    /// The average of the coloured parts, for tints taken from a cover or an icon.
-    pub fn accent(&self) -> zei_core::Color {
-        let (mut sum, mut weight) = ([0f32; 3], 0f32);
-        let step = (self.w * self.h / 4096).max(1) as usize;
-        for p in self.data.as_chunks::<4>().0.iter().step_by(step) {
-            let a = p[3] as f32 / 255.0;
-            if a < 0.5 { continue; }
-            let c = [p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0];
-            let (max, min) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
-            let w = (max - min) * (max - min) * 4.0 + 0.002;
-            for i in 0..3 { sum[i] += c[i] * w; }
-            weight += w;
-        }
-        if weight <= 0.0 { return zei_core::rgb(0x8E8E93); }
-        zei_core::Color { r: sum[0] / weight, g: sum[1] / weight, b: sum[2] / weight, a: 1.0 }
-    }
-}
 
 /// A picture on the card, for `Painter::image`.
 #[derive(Clone)]

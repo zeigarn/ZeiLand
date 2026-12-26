@@ -1,0 +1,273 @@
+//! Our windows and the loop that feeds them. Windows' messages are only noted down here; the program works through
+//! them afterwards, so nothing of ours ever runs in the middle of something else.
+use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, time::{Duration, Instant}};
+
+use windows::{
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::DwmFlush, Gdi::*},
+        System::{LibraryLoader::*, Threading::*},
+        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::{PCWSTR, Result, s, w},
+};
+use zei_core::{Rect, vec2};
+use zei_gfx::{Gpu, Surface};
+
+use crate::ui::{Button, Pointer, UiState};
+
+#[derive(Clone, Copy, Debug)]
+pub enum Raw {
+    Pointer(isize, Pointer),
+    Key(isize, u16, bool),
+    Char(isize, char),
+    Focus(isize, bool),
+    /// Everything else a window gets that someone may want: message, wparam, lparam.
+    Other(isize, u32, usize, isize),
+}
+
+thread_local! {
+    static QUEUE: RefCell<VecDeque<Raw>> = const { RefCell::new(VecDeque::new()) };
+    static HIGH: Cell<u16> = const { Cell::new(0) };
+    /// Answers messages that need one at once (another program is waiting): the tray host.
+    pub static ANSWER: RefCell<Option<Box<dyn Fn(u32, usize, isize) -> Option<isize>>>> = const { RefCell::new(None) };
+}
+
+/// Set while a script plays: then only its pretended pointer counts, marked with `PRETENDED`, not the real one.
+pub static PRETEND: AtomicBool = AtomicBool::new(false);
+pub const PRETENDED: usize = 0x5A5A_0000;
+
+pub fn next() -> Option<Raw> { QUEUE.with_borrow_mut(|q| q.pop_front()) }
+fn push(r: Raw) {
+    QUEUE.with_borrow_mut(|q| {
+        // Only the last of several moves in a row matters.
+        if let (Raw::Pointer(h, Pointer::Move(_)), Some(Raw::Pointer(g, Pointer::Move(_)))) = (&r, q.back()) && h == g { q.pop_back(); }
+        q.push_back(r);
+    })
+}
+
+unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let id = h.0 as isize;
+    let at = || vec2((lp.0 & 0xFFFF) as i16 as f32, (lp.0 >> 16 & 0xFFFF) as i16 as f32);
+    let pointer = |p: Pointer| push(Raw::Pointer(id, p));
+    let pretend = PRETEND.load(Ordering::Relaxed);
+    if pretend && (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&m) | (m == WM_MOUSELEAVE) && wp.0 & PRETENDED != PRETENDED { return LRESULT(0); }
+    unsafe {
+        match m {
+            WM_MOUSEMOVE if pretend => pointer(Pointer::Move(at())),
+            WM_MOUSEMOVE => {
+                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                let _ = TrackMouseEvent(&mut t);
+                pointer(Pointer::Move(at()));
+            }
+            WM_MOUSELEAVE => pointer(Pointer::Leave),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                SetCapture(h);
+                pointer(Pointer::Down(if m == WM_LBUTTONDOWN { Button::Left } else if m == WM_RBUTTONDOWN { Button::Right } else { Button::Middle }, at()));
+            }
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
+                let _ = ReleaseCapture();
+                pointer(Pointer::Up(if m == WM_LBUTTONUP { Button::Left } else if m == WM_RBUTTONUP { Button::Right } else { Button::Middle }, at()));
+            }
+            WM_MOUSEWHEEL => {
+                let mut p = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: (lp.0 >> 16 & 0xFFFF) as i16 as i32 };
+                let _ = ScreenToClient(h, &mut p);
+                pointer(Pointer::Wheel(vec2(p.x as f32, p.y as f32), (wp.0 >> 16) as i16 as f32 / 120.0));
+            }
+            WM_MOUSEACTIVATE => {
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+                return LRESULT(if ex & WS_EX_NOACTIVATE.0 != 0 { MA_NOACTIVATE } else { MA_ACTIVATE } as isize);
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => { push(Raw::Key(id, wp.0 as u16, true)); if m == WM_KEYDOWN { return LRESULT(0); } }
+            WM_KEYUP | WM_SYSKEYUP => push(Raw::Key(id, wp.0 as u16, false)),
+            WM_CHAR => {
+                let unit = wp.0 as u16;
+                if (0xD800..0xDC00).contains(&unit) { HIGH.set(unit); return LRESULT(0); }
+                let units = if (0xDC00..0xE000).contains(&unit) { vec![HIGH.take(), unit] } else { vec![unit] };
+                for c in char::decode_utf16(units).flatten() { push(Raw::Char(id, c)); }
+                return LRESULT(0);
+            }
+            WM_ACTIVATE => push(Raw::Focus(id, wp.0 & 0xFFFF != 0)),
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => { let _ = ValidateRect(Some(h), None); return LRESULT(0); }
+            WM_CLOSE => { push(Raw::Other(id, m, wp.0, lp.0)); return LRESULT(0); }
+            _ => {
+                if let Some(answer) = ANSWER.try_with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().and_then(|f| f(m, wp.0, lp.0)))).ok().flatten() { return LRESULT(answer); }
+                if m >= WM_APP || matches!(m, WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DEVICECHANGE | WM_POWERBROADCAST | WM_INPUT | WM_HOTKEY | WM_CLIPBOARDUPDATE
+                    | WM_THEMECHANGED | WM_DPICHANGED | WM_DWMCOLORIZATIONCOLORCHANGED | WM_WTSSESSION_CHANGE | WM_ENDSESSION | WM_INPUTLANGCHANGE | WM_TIMER) {
+                    push(Raw::Other(id, m, wp.0, lp.0));
+                }
+            }
+        }
+        DefWindowProcW(h, m, wp, lp)
+    }
+}
+
+const CLASS: PCWSTR = w!("ZeiLand");
+
+pub fn register() -> Result<()> {
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: CLASS,
+            hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default()
+        };
+        RegisterClassExW(&class);
+        Ok(())
+    }
+}
+
+/// A window drawn by the card and put on screen by the compositor, transparent where nothing is drawn.
+pub struct Window {
+    pub hwnd: isize,
+    pub surface: Surface,
+    /// Where it stands, in pixels of the desktop.
+    pub area: Rect,
+    pub scale: f32,
+    pub ui: UiState,
+    pub visible: bool,
+    pub dirty: bool,
+    pub last: Option<Instant>,
+    region: Option<Rect>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind { /** Never takes the keyboard. */ Passive, /** Can be typed into. */ Active }
+
+impl Window {
+    pub fn new(gpu: &Gpu, title: &str, area: Rect, scale: f32, kind: Kind, topmost: bool) -> Result<Window> {
+        unsafe {
+            let mut ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW;
+            if topmost { ex |= WS_EX_TOPMOST; }
+            if kind == Kind::Passive { ex |= WS_EX_NOACTIVATE; }
+            let title = windows::core::HSTRING::from(title);
+            let h = CreateWindowExW(ex, CLASS, &title, WS_POPUP, area.x as i32, area.y as i32, area.w as i32, area.h as i32, None, None,
+                Some(GetModuleHandleW(None)?.into()), None)?;
+            let surface = Surface::window(gpu, h.0 as isize, area.w as u32, area.h as u32)?;
+            Ok(Window { hwnd: h.0 as isize, surface, area, scale, ui: UiState::default(), visible: false, dirty: true, last: None, region: None })
+        }
+    }
+
+    fn h(&self) -> HWND { HWND(self.hwnd as _) }
+
+    pub fn place(&mut self, area: Rect) {
+        if area == self.area { return; }
+        let resized = (area.w, area.h) != (self.area.w, self.area.h);
+        self.area = area;
+        unsafe { let _ = SetWindowPos(self.h(), None, area.x as i32, area.y as i32, area.w as i32, area.h as i32, SWP_NOZORDER | SWP_NOACTIVATE); }
+        if resized { let _ = self.surface.resize(area.w as u32, area.h as u32); self.dirty = true; }
+    }
+
+    pub fn show(&mut self) {
+        if self.visible { return; }
+        self.visible = true;
+        self.dirty = true;
+        self.last = None;
+        unsafe { let _ = SetWindowPos(self.h(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+    }
+    pub fn hide(&mut self) {
+        if !self.visible { return; }
+        self.visible = false;
+        self.ui.pointer(Pointer::Leave);
+        self.ui.cancel();
+        unsafe { let _ = ShowWindow(self.h(), SW_HIDE); }
+    }
+    pub fn to_top(&self) { unsafe { let _ = SetWindowPos(self.h(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
+    pub fn take_focus(&self) {
+        unsafe {
+            let _ = SetForegroundWindow(self.h());
+            let _ = SetFocus(Some(self.h()));
+        }
+    }
+
+    /// The part that takes the pointer and is seen, in window pixels; outside of it clicks go to what is behind.
+    pub fn set_region(&mut self, r: Option<Rect>) {
+        let r = r.map(|r| { let (x, y) = (r.x.floor(), r.y.floor()); zei_core::rect(x, y, r.right().ceil() - x, r.bottom().ceil() - y) });
+        if r == self.region { return; }
+        self.region = r;
+        unsafe {
+            let region = r.map(|r| CreateRectRgn(r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32));
+            SetWindowRgn(self.h(), region, false);
+        }
+    }
+
+    /// Leaves it out of pictures taken of the screen, so the glass does not see itself.
+    pub fn hide_from_capture(&self, on: bool) {
+        unsafe { let _ = SetWindowDisplayAffinity(self.h(), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }); }
+    }
+}
+
+impl Drop for Window { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.h()); } } }
+
+/// How other threads wake this one: a message in the channel and a flag Windows can wait for.
+pub struct Mail<T> { sender: mpsc::Sender<T>, receiver: mpsc::Receiver<T>, wake: Wake }
+
+#[derive(Clone)]
+pub struct Wake(Arc<OwnedEvent>);
+struct OwnedEvent(HANDLE);
+unsafe impl Send for OwnedEvent {}
+unsafe impl Sync for OwnedEvent {}
+impl Drop for OwnedEvent { fn drop(&mut self) { unsafe { let _ = CloseHandle(self.0); } } }
+impl Wake { pub fn ring(&self) { unsafe { let _ = SetEvent(self.0.0); } } }
+
+impl<T: Send + 'static> Mail<T> {
+    pub fn new() -> Result<Mail<T>> {
+        let (sender, receiver) = mpsc::channel();
+        let event = unsafe { CreateEventW(None, false, false, None)? };
+        Ok(Mail { sender, receiver, wake: Wake(Arc::new(OwnedEvent(event))) })
+    }
+    pub fn wake(&self) -> Wake { self.wake.clone() }
+    pub fn take(&self) -> Option<T> { self.receiver.try_recv().ok() }
+    /// A sender that also wakes us.
+    pub fn post(&self) -> impl Fn(T) + Send + Sync + Clone + 'static {
+        let (sender, wake) = (self.sender.clone(), self.wake.clone());
+        move |t| { let _ = sender.send(t); wake.ring(); }
+    }
+
+    /// Sleeps until something happens, or until `until`.
+    pub fn sleep(&self, until: Option<Instant>) {
+        let ms = until.map_or(INFINITE, |t| t.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000).min(1 << 30) as u32);
+        unsafe { MsgWaitForMultipleObjectsEx(Some(&[self.wake.0.0]), ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
+    }
+}
+
+/// Handles what Windows has for this thread. False: the program should end.
+pub fn pump() -> bool {
+    unsafe {
+        let mut m = MSG::default();
+        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+            if m.message == WM_QUIT { return false; }
+            let _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        true
+    }
+}
+
+/// Waits for the screen's next picture, so animations take exactly the steps it can show.
+pub fn wait_for_picture() {
+    type WaitForClock = unsafe extern "system" fn(u32, *const HANDLE, u32) -> u32;
+    thread_local! {
+        static CLOCK: Option<WaitForClock> = unsafe {
+            let module = GetModuleHandleW(w!("dcomp.dll")).ok();
+            module.and_then(|m| GetProcAddress(m, s!("DCompositionWaitForCompositorClock"))).map(|f| std::mem::transmute(f))
+        };
+    }
+    CLOCK.with(|c| unsafe {
+        match c {
+            Some(wait) => { wait(0, std::ptr::null(), 50); }
+            None => { let _ = DwmFlush(); }
+        }
+    });
+}
+
+/// Seconds since the last frame, for the springs; a pause counts as one ordinary frame.
+pub fn frame_time(last: &mut Option<Instant>, hz: u32) -> f32 {
+    let now = Instant::now();
+    let usual = 1.0 / hz.max(30) as f32;
+    let dt = last.map_or(usual, |l| (now - l).as_secs_f32());
+    *last = Some(now);
+    if dt > 0.1 { usual } else { dt.max(0.0005) }
+}
+
+pub fn soon(d: u64) -> Instant { Instant::now() + Duration::from_millis(d) }

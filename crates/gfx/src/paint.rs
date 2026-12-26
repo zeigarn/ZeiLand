@@ -91,6 +91,8 @@ impl Painter<'_> {
     /// Pixels per design unit, with every scaling in effect.
     pub fn scale(&self) -> f32 { self.state.scale }
     pub fn alpha(&self) -> f32 { self.state.alpha }
+    pub fn to_px(&self, r: Rect) -> Rect { r.times(self.state.scale).offset(self.state.dx, self.state.dy) }
+    pub fn from_px(&self, p: Vec2) -> Vec2 { vec2((p.x - self.state.dx) / self.state.scale, (p.y - self.state.dy) / self.state.scale) }
 
     // ---- Groups ----
 

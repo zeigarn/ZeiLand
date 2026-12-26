@@ -16,7 +16,8 @@ pub use font::{Align, Face, TextStyle};
 pub use glass::{Glass, Shape};
 pub use gpu::Gpu;
 pub use icons::*;
-pub use image::{Image, Pixels, decode, decode_bytes, save_png};
+pub use image::{Image, decode, decode_bytes, save_png};
+pub use zei_core::Pixels;
 pub use paint::{Painter, Seg};
 pub use surface::{Frame, Surface};
 

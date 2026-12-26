@@ -1,0 +1,265 @@
+use zei_core::{motion::Feel, *};
+use zei_gfx::{Glass, Shape, TextStyle};
+
+use crate::{cx::{Action, Cx, Room, View}, ui::{Ui, id}};
+
+#[derive(Clone, PartialEq, Debug)]
+enum Item { Own(&'static str), App(String), Line(u8) }
+
+impl Item {
+    fn key(&self) -> String {
+        match self { Item::Own(k) => (*k).into(), Item::App(a) => a.to_lowercase(), Item::Line(n) => format!("line{n}") }
+    }
+}
+
+struct Shown { item: Item, gone: bool }
+
+#[derive(Default)]
+pub struct Dock {
+    shown: Vec<Shown>,
+    /// The item being carried and where its middle is.
+    carried: Option<(String, Vec2)>,
+    started: bool,
+}
+
+impl Dock {
+    /// What should stand in the dock now, in order.
+    fn wanted(cx: &Cx, screen: usize) -> Vec<Item> {
+        let mut items = vec![Item::Own("own:apps")];
+        let pins = cx.settings.dock_pins.clone().unwrap_or_default();
+        items.extend(pins.iter().map(|p| Item::App(p.clone())));
+        let here = cx.screens.get(screen).map_or(0, |s| s.info.handle);
+        let mut open: Vec<Item> = vec![];
+        for w in &cx.windows.list {
+            if cx.settings.dock_all_screens && w.screen != here { continue; }
+            let item = Item::App(w.app.clone());
+            if !pins.iter().any(|p| p.eq_ignore_ascii_case(&w.app)) && !open.contains(&item) { open.push(item); }
+        }
+        if !open.is_empty() { items.push(Item::Line(0)); items.extend(open); }
+        if cx.settings.dock_downloads || cx.settings.dock_bin { items.push(Item::Line(1)); }
+        if cx.settings.dock_downloads { items.push(Item::Own("own:downloads")); }
+        if cx.settings.dock_bin { items.push(Item::Own("own:bin")); }
+        items
+    }
+
+    /// Takes over the wanted order; what left stays a moment longer, to shrink away.
+    fn update(&mut self, wanted: Vec<Item>) {
+        let mut old = std::mem::take(&mut self.shown);
+        let mut next: Vec<Shown> = wanted.into_iter().map(|item| Shown { item, gone: false }).collect();
+        for (i, s) in old.drain(..).enumerate() {
+            if !next.iter().any(|n| n.item == s.item) { let at = i.min(next.len()); next.insert(at, Shown { gone: true, ..s }); }
+        }
+        self.shown = next;
+    }
+}
+
+impl View for Dock {
+    fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
+        let size = cx.settings.dock_size;
+        let (gap, pad, margin) = ((size * 0.13).round(), (size * 0.17).round(), 8.0);
+        let height = size + pad * 2.0;
+        let floor = room.h - margin - pad; // where the icons stand
+        if self.carried.is_none() { self.update(Self::wanted(cx, room.screen)); }
+
+        // At rest: how wide everything is, and where it stands.
+        let still_opening = !self.started;
+        self.started = true;
+        let widths: Vec<f32> = self.shown.iter().map(|s| {
+            let full = if matches!(s.item, Item::Line(_)) { gap * 2.0 + 1.0 } else { size + gap };
+            let from = if still_opening { 1.0 } else { 0.0 };
+            full * ui.spring_from(id(("dock w", s.item.key())), from, if s.gone { 0.0 } else { 1.0 }, Feel::SMOOTH).max(0.0)
+        }).collect();
+        let total: f32 = widths.iter().sum();
+        let start = (room.w - total) / 2.0;
+
+        // Icons near the pointer grow, and push the others aside so that the one under it stays under it.
+        let mouse = ui.mouse();
+        let bed = rect(start - pad, room.h - margin - height, total + pad * 2.0, height + margin);
+        let near = ui.inside() && mouse.x > bed.x - size * 0.5 && mouse.x < bed.right() + size * 0.5 && mouse.y > bed.y - if ui.s.hot.is_some() { size * 0.6 } else { 0.0 };
+        let swell = ui.spring(id("dock swell"), near as u8 as f32, Feel::new(0.26, 0.92)) * cx.settings.dock_magnify;
+        let at = if near { mouse.x } else { ui.spring(id("dock at"), mouse.x, Feel::FOLLOW) };
+        let at = ui.spring(id("dock at"), at, Feel::new(0.07, 1.0));
+        let reach = size * 2.7;
+        let mut left = start;
+        let mut grown: Vec<f32> = vec![];
+        let mut push = 0.0;
+        for (s, w) in self.shown.iter().zip(&widths) {
+            let d = ((at - (left + w / 2.0)).abs() / reach).min(1.0);
+            let k = if matches!(s.item, Item::Line(_)) { 1.0 } else { 1.0 + swell * 0.5 * (1.0 + (d * std::f32::consts::PI).cos()) };
+            push += w * (k - 1.0) * ((at - left) / w.max(0.01)).clamp(0.0, 1.0);
+            grown.push(k);
+            left += w;
+        }
+        let wide: f32 = widths.iter().zip(&grown).map(|(w, k)| w * k).sum();
+        let x0 = start - push;
+
+        let body = rect(x0 - pad + gap * 0.0, room.h - margin - height, wide + pad * 2.0, height);
+        let mut glass = Glass::bar(Shape::new(body, height * 0.33), ui.dark);
+        glass.tint = glass.tint.alpha(lerp(0.12, 0.72, cx.settings.glass_strength));
+        if ui.inside() && swell > 0.01 { glass.glow = Some((mouse, 130.0, 0.055 * (swell / cx.settings.dock_magnify.max(0.01)))); }
+        ui.glass(&glass);
+
+        let mut x = x0;
+        let mut label: Option<(String, f32, f32)> = None;
+        let (ink, line) = (ui.ink(), ui.line_soft());
+        let count = self.shown.len();
+        for i in 0..count {
+            let (w, k) = (widths[i], grown[i]);
+            let cell = w * k;
+            let item = self.shown[i].item.clone();
+            let present = (w / (size + gap)).clamp(0.0, 1.0);
+            if let Item::Line(_) = item {
+                ui.round(rect(x + cell / 2.0 - 0.5, floor - size * 0.88, 1.0, size * 0.76), 0.5, line.fade((w / (gap * 2.0 + 1.0)).min(1.0)));
+                x += cell;
+                continue;
+            }
+            let key = item.key();
+            let big = size * k * present;
+            let mut r = rect(x + (cell - big) / 2.0, floor - big, big, big);
+            let hit = rect(x, floor - big - pad, cell, big + pad * 2.0 + margin);
+            let t = if self.shown[i].gone { Default::default() } else { ui.touch(id(("dock", &key)), hit) };
+
+            let app = if let Item::App(a) = &item { Some(a.clone()) } else { None };
+            let open: Vec<isize> = app.as_deref().map(|a| cx.windows.of(a).map(|w| w.hwnd).collect()).unwrap_or_default();
+            let active = open.contains(&cx.windows.active);
+            let calls = open.iter().any(|h| cx.windows.flashing.contains(h));
+
+            // Hopping while it starts, or once when it wants attention.
+            if let Some(app) = &app && let Some(since) = cx.launching.get(app).copied() {
+                let t = since.elapsed().as_secs_f32();
+                if t > 6.0 || (!open.is_empty() && t > 0.35) && (t / 0.42).fract() > 0.9 { cx.launching.remove(app); }
+                else if cx.settings.dock_bounce && !ui.still { r.y -= (t / 0.42 * std::f32::consts::PI).sin().abs() * size * 0.34 * (1.0 - t / 7.0); ui.moving = true; }
+            }
+            let sink = ui.spring(id(("dock sink", &key)), t.held as u8 as f32, Feel::QUICK);
+            let r = r.scaled(1.0 - 0.07 * sink);
+
+            // Carrying an icon: along the dock it finds a new place, far above it is let go of.
+            if let (Some(app), Some(_)) = (&app, t.drag) {
+                self.carried = Some((app.to_lowercase(), mouse));
+            }
+            let carried = self.carried.as_ref().is_some_and(|c| c.0 == key);
+            if !carried { draw_item(ui, cx, &item, r, 1.0 - 0.28 * sink); }
+
+            if !open.is_empty() || calls {
+                let on = ui.spring(id(("dock on", &key)), active as u8 as f32, Feel::SMOOTH).max(0.0);
+                let c = if calls { rgb(0xFF9F0A) } else { ink.alpha(lerp(0.62, 0.95, on)) };
+                let w = lerp(4.0, 14.0, on);
+                ui.round(rect(x + cell / 2.0 - w / 2.0, floor + pad / 2.0 - 1.5, w, 4.0), 2.0, c.fade(present));
+            }
+
+            if t.hot && self.carried.is_none() {
+                let name = match &item { Item::App(a) => cx.app_name(a), Item::Own("own:apps") => crate::tr("Uygulamalar", "Apps").into(), Item::Own("own:downloads") => crate::tr("İndirilenler", "Downloads").into(), _ => crate::tr("Geri Dönüşüm Kutusu", "Recycle Bin").into() };
+                label = Some((name, x + cell / 2.0, r.y.min(floor - big)));
+            }
+            if t.click { self.click(&item, &open, cx); }
+            if t.middle && let Some(a) = &app { cx.launch(a); }
+            if t.wheel != 0.0 && open.len() > 1 {
+                let now = open.iter().position(|h| *h == cx.windows.active).unwrap_or(0) as i32;
+                let next = (now + if t.wheel > 0.0 { -1 } else { 1 }).rem_euclid(open.len() as i32);
+                cx.act(Action::Activate(open[next as usize]));
+            }
+            if t.dropped { self.drop(&key, mouse, body, x0, &widths, &grown, cx); }
+            x += cell;
+        }
+        self.shown.retain(|s| !s.gone || ui.spring(id(("dock w", s.item.key())), 0.0, Feel::SMOOTH) > 0.01);
+
+        if let Some((key, _)) = &self.carried {
+            let item = self.shown.iter().find(|s| &s.item.key() == key).map(|s| s.item.clone());
+            if let Some(item) = item {
+                let r = Rect::centered(mouse, size * 1.12, size * 1.12);
+                let away = body.y - mouse.y > size;
+                draw_item(ui, cx, &item, r, 1.0);
+                if away { label = Some((crate::tr("Kaldır", "Remove").into(), mouse.x, r.y)); }
+                self.make_room(key.clone(), mouse, x0, &widths, &grown);
+            }
+            if !ui.s.is_held() { self.carried = None; }
+            ui.moving = true;
+        }
+
+        // The name over the icon, on its own drop of glass.
+        let on = ui.spring_from(id("dock label"), 0.0, label.is_some() as u8 as f32, Feel::new(0.2, 1.0));
+        if let Some((name, cx_, top)) = label {
+            let style = TextStyle::new(13.0, 550).color(ink).center();
+            let w = ui.measure(&name, &style).x + 24.0;
+            let cx_ = ui.spring(id("dock label x"), cx_, Feel::new(0.12, 1.0)).clamp(w / 2.0 + 4.0, room.w - w / 2.0 - 4.0);
+            let top = ui.spring(id("dock label y"), top, Feel::new(0.12, 1.0));
+            let r = rect(cx_ - w / 2.0, top - 42.0, w, 28.0);
+            ui.save();
+            ui.fade(on);
+            let dark = ui.dark;
+            ui.glass(&Glass { shadow: 0.22, shadow_soft: 14.0, shadow_down: 4.0, ..Glass::panel(Shape::capsule(r), dark) });
+            ui.text(&name, r, &style);
+            ui.restore();
+        }
+
+        // Only the dock itself takes the pointer while it rests; more while it swells or something is carried.
+        let above = if near || swell > 0.01 || self.carried.is_some() { size * cx.settings.dock_magnify + 60.0 + if self.carried.is_some() { room.h } else { 0.0 } } else { 30.0 };
+        let r = body.inset_xy(-34.0, 0.0);
+        Some(rect(r.x, r.y - above, r.w, r.h + above + margin).intersect(&rect(0.0, 0.0, room.w, room.h)))
+    }
+}
+
+fn draw_item(ui: &mut Ui, cx: &mut Cx, item: &Item, r: Rect, light: f32) {
+    match item {
+        Item::Own(name) => { crate::icons::draw_own(ui, name, r); }
+        Item::App(app) => match cx.icon(app) {
+            Some(image) => ui.image(&image, r, 1.0, 0.0),
+            None => ui.squircle(r, r.w * 0.225, WHITE.alpha(0.14)),
+        },
+        Item::Line(_) => {}
+    }
+    if light < 0.995 { ui.squircle(r, r.w * 0.225, BLACK.alpha(1.0 - light)); }
+}
+
+impl Dock {
+    fn click(&mut self, item: &Item, open: &[isize], cx: &mut Cx) {
+        match item {
+            Item::App(app) => match open {
+                [] => cx.launch(app),
+                [one] if *one == cx.windows.active => cx.act(Action::Minimize(*one)),
+                many => {
+                    // The window used last; when the program is already in front, the next one behind it.
+                    let recent: Vec<isize> = cx.windows.recent.iter().copied().filter(|h| many.contains(h)).collect();
+                    let pick = if recent.first() == Some(&cx.windows.active) { recent.last() } else { recent.first() };
+                    if let Some(h) = pick.or(many.first()) { cx.act(Action::Activate(*h)); }
+                }
+            },
+            Item::Own("own:downloads") => cx.act(Action::Open("shell:Downloads".into())),
+            Item::Own("own:bin") => cx.act(Action::Open("shell:RecycleBinFolder".into())),
+            _ => {}
+        }
+    }
+
+    /// While carried, the icon's place in the row follows the pointer.
+    fn make_room(&mut self, key: String, mouse: Vec2, x0: f32, widths: &[f32], grown: &[f32]) {
+        let Some(from) = self.shown.iter().position(|s| s.item.key() == key) else { return };
+        let mut x = x0;
+        for (i, (w, k)) in widths.iter().zip(grown).enumerate() {
+            let cell = w * k;
+            if mouse.x >= x && mouse.x < x + cell && i != from && i > 0 && matches!(self.shown.get(i).map(|s| &s.item), Some(Item::App(_) | Item::Line(0))) {
+                // Only once the pointer is past the middle, or the two would change places forever.
+                if (i > from && mouse.x > x + cell * 0.5) || (i < from && mouse.x < x + cell * 0.5) {
+                    let s = self.shown.remove(from);
+                    self.shown.insert(i, s);
+                }
+                break;
+            }
+            x += cell;
+        }
+    }
+
+    fn drop(&mut self, key: &str, mouse: Vec2, body: Rect, _: f32, _: &[f32], _: &[f32], cx: &mut Cx) {
+        self.carried = None;
+        let mut pins = vec![];
+        for s in &self.shown {
+            match &s.item {
+                Item::App(a) => if !s.gone { pins.push(a.clone()); },
+                Item::Line(_) => break,
+                _ => {}
+            }
+        }
+        if body.y - mouse.y > cx.settings.dock_size { pins.retain(|p| p.to_lowercase() != key); }
+        cx.settings.dock_pins = Some(pins);
+        cx.act(Action::Save);
+    }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "zeiland"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ZeiLand"
+path = "src/main.rs"
+
+[dependencies]
+zei-core.workspace = true
+zei-gfx.workspace = true
+zei-shell.workspace = true
+
+
+
+windows.workspace = true
+windows-core.workspace = true
