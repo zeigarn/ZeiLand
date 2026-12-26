@@ -56,6 +56,7 @@ pub struct Program {
     data: PathBuf,
     /// Our icon in Windows' own taskbar.
     icon: Option<Icon>,
+    end_on_input: Option<(Idle, Instant)>,
     /// Now would be a bad moment to be replaced by a newer version.
     busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The always-on display that any input ends is shown since then.
@@ -88,10 +89,11 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.wake(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, busy: Default::default(), aod_since: None,
+        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None,
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
+    TRACE.store(args.iter().any(|a| a == "--trace"), std::sync::atomic::Ordering::Relaxed);
     if args.iter().any(|a| a == "--light") { p.cx.dark = false; }
     if args.iter().any(|a| a == "--en") { crate::set_english(true); }
 
@@ -107,16 +109,25 @@ pub fn run(args: &[String]) -> Result<()> {
         p.cx.services.watch_updates(automatic, move || !busy.load(std::sync::atomic::Ordering::Relaxed));
         p.greet();
     }
+    // For a test of the real thing with nobody at the PC: takes the taskbar's place until somebody touches the PC.
+    if trying && !stage && args.iter().any(|a| a == "--stand-in") { if !args.iter().any(|a| a == "--stay") { p.end_on_input = Some((Idle::new(), Instant::now())); } p.take_over(); }
     p.make_screens()?;
     let post = p.mail.post();
     zei_shell::util::worker("programs", move || post(Event::Apps(apps::load())));
     if !stage { p.cx.windows.refresh(&p.cx.apps); }
     p.run_loop();
+    if args.iter().any(|a| a == "--stand-in") { eprintln!("icons of other programs: {}, programs: {}, windows: {}", p.cx.tray.len(), p.cx.apps.list.len(), p.cx.windows.list.len()); }
     if !stage { let _ = p.cx.settings.save(&p.settings_file); }
     Ok(())
 }
 
 pub fn windows_speaks_turkish() -> bool { unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3FF == 0x1F } }
+
+/// With `--trace`: says which step took long, to find what makes the program stutter.
+static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Step(&'static str, Instant);
+fn step(name: &'static str) -> Step { Step(name, Instant::now()) }
+impl Drop for Step { fn drop(&mut self) { let ms = self.1.elapsed().as_millis(); if ms >= 12 && TRACE.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("{:>5} ms  {}", ms, self.0); } } }
 
 impl Program {
     // ---- Taking the taskbar's place ----
@@ -202,7 +213,7 @@ impl Program {
             }
             if i == 0 || s.dock_all_screens {
                 let h = ((s.dock_size * 2.6 + 90.0) * k).round();
-                let bottom = if self.cx.trying && !host::on_stage() { info.work.bottom() } else { info.area.bottom() };
+                let bottom = if self.cx.trying && !standing && !host::on_stage() { info.work.bottom() } else { info.area.bottom() };
                 let strip = (s.dock_hide == settings::Hide::Never).then_some((false, s.dock_size * 1.34 + 12.0));
                 add(&mut self.slots, Role::Dock, "ZeiLand Dock", rect(info.area.x, bottom - h, info.area.w, h), Box::new(Dock::default()), strip)?;
             }
@@ -322,6 +333,7 @@ impl Program {
         if !matches!(panel, Panel::Menu | Panel::Preview) {
             for p in self.cx.open.clone() { if p != panel { self.hide(p); } }
         }
+        let _s = step(" show");
         let new = self.panel(panel).is_none();
         if new {
             let (view, kind) = Self::view_of(panel);
@@ -381,25 +393,27 @@ impl Program {
                 let windows: Vec<_> = self.slots.iter().filter(|s| s.window.visible && s.role != Role::Tip).map(|s| (s.window.hwnd, s.window.area)).collect();
                 if s.step(&windows) { break; }
             }
-            while let Some(raw) = host::next() { self.raw(raw); }
-            while let Some(e) = self.mail.take() { self.event(e); }
-            for (event, h) in wins::events() { self.window_event(event, h); }
-            self.tick();
+            { let _s = step("input"); while let Some(raw) = host::next() { self.raw(raw); } }
+            { let _s = step("news"); while let Some(e) = self.mail.take() { self.event(e); } }
+            { let _s = step("windows"); for (event, h) in wins::events() { self.window_event(event, h); } self.tick(); }
             if self.end_at.is_some_and(|t| t <= Instant::now()) { break; }
+            if self.end_on_input.as_ref().is_some_and(|(i, t)| i.since_input() + Duration::from_millis(300) < t.elapsed()) { break; }
 
-            let moving = self.draw();
+            let moving = { let _s = step("draw"); self.draw() };
             for (area, file) in self.script.as_mut().map(|s| std::mem::take(&mut s.shots)).unwrap_or_default() { self.shoot(area, &file); }
             for name in self.script.as_mut().map(|s| std::mem::take(&mut s.opens)).unwrap_or_default() { self.open_by_name(&name); }
-            for a in std::mem::take(&mut self.cx.actions) { self.act(a); }
-            self.tip();
+            { let _s = step("actions"); for a in std::mem::take(&mut self.cx.actions) { self.act(a); } self.tip(); }
             if moving { host::wait_for_picture(); continue; }
             if self.slots.iter().any(|s| s.window.visible && s.window.dirty) || !self.cx.actions.is_empty() { continue; }
             let again = self.slots.iter().filter(|s| s.window.visible).filter_map(|s| s.again).min();
+            let _s = step("waiting for nothing");
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
             let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }
-            let next = [self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
+            let next = [look, self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
+            drop(_s);
             self.mail.sleep(next);
         }
     }
@@ -490,6 +504,7 @@ impl Program {
             let opening = s.open.step(dt);
             if s.open.target == 0.0 && s.open.value < 0.015 { s.open.jump(0.0); s.window.hide(); continue; }
             let kept = self.cx.again.take();
+            let _s = step(match s.role { Role::Dock => " dock", Role::Bar => " bar", Role::Island => " island", Role::Tip => " tip", Role::Aod => " aod", Role::Panel(_) => " panel" });
             let (region, again) = Self::paint(&mut self.cx, s, None, &behind, info.area, dt);
             s.again = std::mem::replace(&mut self.cx.again, kept);
             let scale = s.window.scale;

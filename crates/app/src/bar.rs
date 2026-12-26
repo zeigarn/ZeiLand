@@ -8,7 +8,7 @@ use crate::{cx::{Action, Cx, Panel, Room, View}, menu::Menu, time, tr, ui::{Touc
 pub const HEIGHT: f32 = 30.0;
 
 #[derive(Default)]
-pub struct Bar { app: String, all_tray: bool }
+pub struct Bar { app: String, all_tray: bool, rest: Option<std::time::Instant> }
 
 struct Ink { main: Color, shade: Color }
 
@@ -39,6 +39,13 @@ impl View for Bar {
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !cx.settings.bar_glass;
         let ink = if bright { Ink { main: rgb(0x17171B), shade: WHITE.alpha(0.25) } } else { Ink { main: WHITE, shade: BLACK.alpha(0.38) } };
+        // Out of the way when the user wants it so; the highest line of the screen brings it back.
+        let busy = ui.inside() || [Panel::Menu, Panel::Control, Panel::Centre].iter().any(|p| cx.open.contains(p));
+        if busy || cx.settings.bar_hide == settings::Hide::Never { self.rest = None; }
+        let hidden = cx.settings.bar_hide != settings::Hide::Never && !busy && { let ms = self.rest.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() as u64; if ms < 600 { cx.redraw_in(610 - ms); } ms >= 600 };
+        let away = ui.spring(id("bar away"), hidden as u8 as f32, Feel::new(0.34, 1.0));
+        if away > 0.995 && hidden { return Some(rect(0.0, 0.0, room.w, 2.0)); }
+        if away > 0.001 { ui.translate(0.0, -away * (HEIGHT + 6.0)); }
         if cx.settings.bar_glass {
             let dark = ui.dark;
             ui.glass(&Glass { rim: 0.0, thickness: 0.0, shadow: 0.16, shadow_soft: 10.0, shadow_down: 2.0, blur: 4.0, ..Glass::panel(Shape { rect: rect(-60.0, -60.0, room.w + 120.0, HEIGHT + 60.0), radius: 1.0, exponent: 2.0 }, dark) });

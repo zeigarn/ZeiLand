@@ -423,8 +423,10 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             if let NotificationEvent::Arrived(n) = e && cx.settings.show_notifications && cx.services.quiet != Some(true) {
                 let face = if n.icon.is_some() { note_face(&n) } else { Face::App(n.app_id.clone()) };
                 let app = n.app_id.clone();
-                cx.island.tell(Notice::long("note", face, if n.title.is_empty() { n.app.clone() } else { n.title.clone() }).sub(n.body.first().cloned().unwrap_or_else(|| n.app.clone())).seconds(5.0)
-                    .button(tr("Aç", "Open"), move |cx| open_app(cx, &app)));
+                let code = zei_brain::codes::login_code(&format!("{} {}", n.title, n.body.join(" ")));
+                let mut notice = Notice::long("note", face, if n.title.is_empty() { n.app.clone() } else { n.title.clone() }).sub(n.body.first().cloned().unwrap_or_else(|| n.app.clone())).seconds(5.0);
+                if let Some(c) = code { notice = notice.seconds(12.0).button(format!("{} {c}", tr("Kopyala", "Copy")), move |_| crate::clip_text::set(&c)); }
+                cx.island.tell(notice.button(tr("Aç", "Open"), move |cx| open_app(cx, &app)));
             }
         }
         News::File(FilesEvent::Found { id, hits, .. }) => if cx.services.looking.1 == id { cx.services.found = hits; cx.services.news = true; } else { return false; },
