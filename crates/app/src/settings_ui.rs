@@ -195,13 +195,14 @@ impl SettingsView {
         if let Some(i) = f.choose(tr("Renk", "Colours"), "", &[tr("Windows", "Windows"), tr("Açık", "Light"), tr("Koyu", "Dark")], index(&looks, &s.look)) { s.look = looks[i]; }
         if f.shows(tr("Vurgu rengi", "Accent colour"), "") {
             let r = f.line(tr("Vurgu rengi", "Accent colour"), "");
-            let all: Vec<(Accent, Color)> = ACCENTS.iter().map(|a| (a.0, rgb(a.1))).chain([(Accent::Windows, zei_machine::appearance::look().accent)]).collect();
+            let all: Vec<(Accent, Color)> = ACCENTS.iter().map(|a| (a.0, rgb(a.1))).chain([(Accent::Windows, zei_machine::appearance::look().accent), (Accent::Picture, f.cx.lead.unwrap_or(crate::widgets::BLUE))]).collect();
             for (i, (a, c)) in all.iter().enumerate() {
                 let at = vec2(r.right() - 11.0 - (all.len() - 1 - i) as f32 * 24.0, r.cy());
                 let t = f.ui.touch(id(("accent", i)), Rect::centered(at, 24.0, 30.0));
                 let on = f.ui.spring(id(("accent", i)), (s.accent == *a) as u8 as f32, Feel::new(0.2, 0.8));
                 f.ui.circle(at, 8.5, *c);
                 if *a == Accent::Windows { f.ui.icon(icon::WINDOWS_LOGO, at, 9.0, WHITE, Face::IconFill); }
+                if *a == Accent::Picture { f.ui.icon(icon::IMAGE, at, 10.0, WHITE, Face::IconFill); }
                 if on > 0.02 { f.ui.ring(at, 11.5, 2.0, c.fade(on.clamp(0.0, 1.0))); }
                 if t.click { s.accent = *a; }
             }
@@ -220,6 +221,13 @@ impl SettingsView {
             }
         }
 
+        let folder = s.wall_folder.as_deref().and_then(|p| p.trim_end_matches('\\').rsplit('\\').next()).unwrap_or(tr("Seçilmedi", "None chosen")).to_owned();
+        if f.button(tr("Klasör", "Folder"), &folder, tr("Seç…", "Choose…"), None) { crate::walls::choose(f.cx, false); }
+        if s.wall_folder.is_some() {
+            f.toggle(tr("Her gün başka bir tane", "Another one every day"), "", &mut s.wall_daily);
+            self.walls(f);
+        }
+
         f.group(tr("Dil", "Language"));
         let all = [None, Some("tr".to_owned()), Some("en".to_owned())];
         if let Some(i) = f.choose(tr("Dil", "Language"), "", &["Windows", "Türkçe", "English"], index(&all, &s.language)) { s.language = all[i].clone(); }
@@ -230,6 +238,32 @@ impl SettingsView {
 
         f.group(tr("Davranış", "Behaviour"));
         f.toggle(tr("Tam ekranda gizlen", "Hide in full screen"), tr("Oyun ve videoda hiçbir şey görünmez, tuşların hepsi oyuna kalır.", "Nothing shows over games and videos, and every key belongs to the game."), &mut s.hide_in_fullscreen);
+    }
+
+    /// All pictures of the folder, small. A click puts one on the screen.
+    fn walls(&mut self, f: &mut Form) {
+        if f.finding() { return; }
+        crate::walls::want(f.cx);
+        let all = f.cx.services.walls.1.clone();
+        const N: usize = 4;
+        let w = (f.r.w - 8.0 * (N as f32 - 1.0)) / N as f32;
+        let h = (w * 0.5625).round();
+        f.r.cut_top(8.0);
+        for (row, pictures) in all.chunks(N).take(15).enumerate() {
+            let l = f.r.cut_top(h + 8.0);
+            for (i, p) in pictures.iter().enumerate() {
+                let r = rect(l.x + i as f32 * (w + 8.0), l.y, w, h);
+                let key = id(("wall", row * N + i));
+                let t = f.ui.touch(key, r);
+                let hot = f.ui.glow_of(key, t.hot);
+                let c = f.ui.fill_soft();
+                f.ui.round(r, 12.0, c);
+                // Only what is in sight is read.
+                if r.bottom() > 0.0 && r.y < 1200.0 && let Some(img) = f.cx.picture_file(&p.to_string_lossy(), 320) { f.ui.image_cover(&img, r, 1.0, 12.0); }
+                if hot > 0.01 { let c = accent(); f.ui.round_line(r.inset(1.0), 11.0, 2.0, c.fade(hot)); }
+                if t.click { crate::walls::show(f.cx, p.clone()); }
+            }
+        }
     }
 
     fn dock(&mut self, f: &mut Form, s: &mut Settings) {
@@ -263,7 +297,15 @@ impl SettingsView {
             f.toggle(tr("Saniye", "Seconds"), "", &mut s.bar_seconds);
             f.toggle(tr("Hava durumu", "Weather"), "", &mut s.bar_weather);
             f.toggle(tr("Klavye dili", "Keyboard language"), tr("Birden çok klavye varsa", "When there are several keyboards"), &mut s.bar_language);
+            f.toggle(tr("Sıradaki etkinlik", "The next event"), tr("Başlamasına üç saatten az kalınca", "In the three hours before it begins"), &mut s.bar_next);
+            f.toggle(tr("Masaüstünü göster", "Show desktop"), tr("Sağ köşede ince bir düğme", "A thin button in the right corner"), &mut s.bar_desktop);
+            f.group(tr("Bilgisayarın durumu", "How the PC is doing"));
             f.toggle(tr("İşlemci kullanımı", "Processor load"), "", &mut s.bar_stats);
+            f.toggle(tr("Ekran kartı kullanımı", "Graphics card load"), "", &mut s.bar_graphics);
+            f.toggle(tr("Bellek kullanımı", "Memory in use"), "", &mut s.bar_memory);
+            f.toggle(tr("Diskte boş yer", "Free space on the disk"), "", &mut s.bar_disk);
+            f.toggle(tr("Ağ hızı", "Network speed"), "", &mut s.bar_speed);
+            if !s.bar_order.is_empty() && f.button(tr("Sıra", "Order"), tr("Sağdaki simgeler sürüklenerek dizilir", "The signs on the right are put in order by dragging"), tr("Eski sıra", "Usual order"), None) { s.bar_order.clear(); }
         }
         let icons = f.cx.tray.clone();
         if !icons.is_empty() {

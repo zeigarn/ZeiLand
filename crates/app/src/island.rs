@@ -30,14 +30,17 @@ pub struct Notice {
     pub lines: u8,
     /// Its sign breathes: something is going on (listening, thinking).
     pub alive: bool,
+    /// A file that can be dragged out of it.
+    pub file: Option<std::path::PathBuf>,
 }
 
 impl Notice {
     pub fn short(kind: &'static str, face: Face, title: impl Into<String>) -> Notice {
-        Notice { kind, face, title: title.into(), sub: String::new(), level: None, battery: None, buttons: vec![], seconds: 1.8, long: false, lines: 1, alive: false }
+        Notice { kind, face, title: title.into(), sub: String::new(), level: None, battery: None, buttons: vec![], seconds: 1.8, long: false, lines: 1, alive: false, file: None }
     }
     pub fn long(kind: &'static str, face: Face, title: impl Into<String>) -> Notice { Notice { long: true, seconds: 3.5, ..Notice::short(kind, face, title) } }
     pub fn sub(self, s: impl Into<String>) -> Notice { Notice { sub: s.into(), ..self } }
+    pub fn file(self, f: impl Into<std::path::PathBuf>) -> Notice { Notice { file: Some(f.into()), ..self } }
     pub fn seconds(self, seconds: f32) -> Notice { Notice { seconds, ..self } }
     pub fn button(mut self, text: impl Into<String>, run: impl Fn(&mut Cx) + 'static) -> Notice { self.buttons.push((text.into(), Rc::new(run))); self }
 }
@@ -195,7 +198,7 @@ impl Island {
         (x, rows)
     }
 
-    fn notice(&mut self, ui: &mut Ui, cx: &mut Cx, n: &Notice, r: Rect) {
+    fn notice(&mut self, ui: &mut Ui, cx: &mut Cx, n: &Notice, r: Rect, window: isize) {
         if let Some(v) = n.level {
             self.face(ui, cx, &n.face, vec2(r.x + 21.0, r.cy()), 17.0, false);
             let bar = rect(r.x + 40.0, r.cy() - 3.0, r.w - 92.0, 6.0);
@@ -214,6 +217,15 @@ impl Island {
             return;
         }
         let back = ui.touch(id("notice"), r);
+        if let Some(f) = &n.file && back.held && back.drag.is_some_and(|d| d.x.hypot(d.y) > 12.0) && !crate::host::on_stage() {
+            let (f, kind) = (f.clone(), n.kind);
+            cx.act(Action::Do(Box::new(move |cx| {
+                let taken = zei_shell::carry::copy_out(window, &zei_shell::carry::Load::Files(vec![f]), false);
+                crate::host::push(crate::host::Raw::Pointer(window, crate::ui::Pointer::Cancel));
+                crate::host::push(crate::host::Raw::Pointer(window, crate::ui::Pointer::Leave));
+                if taken { cx.island.end(kind); }
+            })));
+        }
         self.face(ui, cx, &n.face, vec2(r.x + 32.0, r.y + 30.0), 38.0, n.alive);
         let beside = n.buttons.len() <= 2 && n.lines == 1;
         let (row_w, _) = self.button_rows(ui, n);
@@ -580,7 +592,7 @@ impl View for Island {
             // What leaves must not answer.
             if l != look { ui.clip_hits(Rect::ZERO); }
             match l {
-                Look::Notice => if let Some(n) = self.last.clone() { let s = self.measure(ui, &n); self.notice(ui, cx, &n, rect(mid - s.x / 2.0, body.y, s.x, s.y)); },
+                Look::Notice => if let Some(n) = self.last.clone() { let s = self.measure(ui, &n); self.notice(ui, cx, &n, rect(mid - s.x / 2.0, body.y, s.x, s.y), room.hwnd); },
                 Look::Open | Look::Heavy => { let wide = if l == Look::Open { self.width(cx) } else { 520.0 }; let tall = self.big(ui, cx, rect(mid - wide / 2.0, body.y, wide, 0.0), l, room); if l == look && (tall - self.size.y).abs() > 0.5 { self.size.y = tall; ui.moving = true; } }
                 _ => self.compact(ui, cx, l, rect(body.x, body.y, body.w - extra, body.h)),
             }

@@ -211,6 +211,7 @@ pub const COMMANDS: &[Command] = &[
     ("arrange", icon::LAYOUT, 0x0A84FF, "Pencereleri yan yana diz", "Windows side by side", "duzenle tile sirala yerlestir"),
     ("reopen", icon::CLOCK_COUNTER_CLOCKWISE, 0x5E5CE6, "Son kapananı aç", "Open what was closed last", "geri kapanan undo"),
     ("cards", icon::CARDS, 0xFFCC00, "Masaüstü kartları", "Desktop cards", "widget arac kart ekle not"),
+    ("wallpaper", icon::IMAGE, 0x64D2FF, "Sıradaki duvar kâğıdı", "Next wallpaper", "duvar kagidi arka plan resim background"),
     ("dark", icon::CIRCLE_HALF, 0x3A3A3C, "Koyu / açık görünüm", "Dark / light mode", "tema theme dark light karanlik"),
     ("night", icon::SUN_HORIZON, 0xFF9F0A, "Gece ışığı", "Night light", "mavi blue"),
     ("work", icon::BRIEFCASE, 0x0A84FF, "Çalışma modu", "Work scene", "is mod odak focus"),

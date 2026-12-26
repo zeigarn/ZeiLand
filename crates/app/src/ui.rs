@@ -188,6 +188,9 @@ impl<'a, 'b> Ui<'a, 'b> {
         if e.0.step(self.dt) { self.moving = true; }
         e.0.value
     }
+    /// Puts such a value where it is told, without a way there.
+    pub fn place(&mut self, id: Id, at: f32) { let frame = self.s.frame; self.s.springs.insert(id, (Spring::at(at), frame)); }
+    pub fn value(&self, id: Id) -> f32 { self.s.springs.get(&id).map_or(0.0, |e| e.0.value) }
     pub fn kick(&mut self, id: Id, velocity: f32) { if let Some(e) = self.s.springs.get_mut(&id) { e.0.velocity += velocity; self.moving = true; } }
 
     /// 0..1 for hover and press looks.

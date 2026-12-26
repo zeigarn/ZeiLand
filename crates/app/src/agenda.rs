@@ -32,6 +32,8 @@ pub struct Agenda {
     calendars: HashMap<String, Source>, order: Vec<String>,
     /// What lies between two days, worked out once.
     seen: RefCell<Option<((Date, Date), Arc<[Entry]>)>>,
+    /// What begins next, or began a moment ago. As of the last ring.
+    pub next: Option<Entry>,
     pub rates: Option<Rates>, asked_rates: Option<Instant>,
     /// Everything up to here has been rung for.
     rung: LocalTime,
@@ -55,7 +57,7 @@ impl Agenda {
         let book = text.and_then(|t| Book::load(&t).ok()).unwrap_or_default();
         Agenda {
             post: Arc::new(post), file, book, damaged, forecast: None, place: None, ask_weather: None, got_weather: None, towns: vec![], towns_for: String::new(), calendars: HashMap::new(), order: vec![],
-            seen: RefCell::default(), rates: None, asked_rates: None, rung: now(), look: Cell::new(None),
+            seen: RefCell::default(), next: None, rates: None, asked_rates: None, rung: now(), look: Cell::new(None),
         }
     }
 
@@ -158,6 +160,9 @@ pub fn on(all: &[Entry], day: Date) -> impl Iterator<Item = &Entry> {
     all.iter().filter(move |e| e.start < to && (e.end > from || e.start >= from))
 }
 
+/// What to have in mind now: from three hours before it begins until ten minutes after.
+fn next_up(all: &[Entry], now: LocalTime) -> Option<Entry> { all.iter().filter(|e| !e.all_day && e.end > now && e.start.plus(600) > now && e.start <= now.plus(3 * 3600)).min_by_key(|e| e.start).cloned() }
+
 /// Calendars are private: never without encryption.
 fn secure(url: &str) -> String {
     let bare = url.trim().split_once("://").map_or(url.trim(), |u| u.1);
@@ -184,6 +189,7 @@ pub fn ring(cx: &mut Cx) -> Option<Instant> {
             .button(tr("10 dk sonra", "In 10 min"), move |cx| { if let Some(t) = cx.agenda.book.task_mut(id) { t.due = Some(self::now().plus(600)); } cx.agenda.save(); crate::services::stop_ringing(cx); }));
     }
     let coming = cx.agenda.fresh(now.date, now.plus(before + 86_400).date);
+    cx.agenda.next = next_up(&coming, now);
     if cx.settings.remind_minutes.is_some() {
         for e in coming.iter().filter(|e| !e.all_day) {
             let bell = e.start.plus(-before);

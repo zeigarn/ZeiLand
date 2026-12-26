@@ -26,6 +26,33 @@ impl Pixels {
         Color { r: sum[0] / weight, g: sum[1] / weight, b: sum[2] / weight, a: 1.0 }
     }
 
+    /// The colour the picture lives on, bright enough to stand out and dark enough for white letters. None in a
+    /// picture without colours.
+    pub fn lead(&self) -> Option<Color> {
+        const N: usize = 36;
+        let mut bins = [(0f32, 0f32, 0f32); N];
+        let step = (self.w * self.h / 16384).max(1) as usize;
+        let (mut all, mut n) = (0f32, 0f32);
+        for p in self.data.as_chunks::<4>().0.iter().step_by(step) {
+            let (h, s, v) = Color { r: p[2] as f32 / 255.0, g: p[1] as f32 / 255.0, b: p[0] as f32 / 255.0, a: 1.0 }.hsv();
+            // Dark and pale points say little about it.
+            let w = (s * v).powi(2);
+            let b = &mut bins[((h * N as f32) as usize).min(N - 1)];
+            *b = (b.0 + w, b.1 + w * s, b.2 + w * ((h * N as f32).fract() - 0.5));
+            (all, n) = (all + w, n + 1.0);
+        }
+        if n == 0.0 || all / n < 0.004 { return None; }
+        let near = |i: usize| bins[(i + N - 1) % N].0 * 0.6 + bins[i].0 + bins[(i + 1) % N].0 * 0.6;
+        let best = (0..N).max_by(|a, b| near(*a).total_cmp(&near(*b)))?;
+        let (w, s, off) = bins[best];
+        if w <= 0.0 { return None; }
+        let h = ((best as f32 + 0.5 + off / w) / N as f32).rem_euclid(1.0);
+        let s = (s / w).clamp(0.55, 0.86);
+        let mut v = 0.95;
+        while v > 0.5 && Color::from_hsv(h, s, v).luminance() > 0.5 { v -= 0.02; }
+        Some(Color::from_hsv(h, s, v))
+    }
+
     /// Average with soft edges: a box filter when it gets smaller, bilinear when larger. `src` in source pixels.
     fn sample(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 4] {
         let (w, h) = (self.w as f32, self.h as f32);
@@ -136,6 +163,17 @@ pub fn tile(icon: &Pixels, n: u32) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_colour_a_picture_lives_on() {
+        let of = |f: &dyn Fn(u32, u32) -> [u8; 4]| { let mut p = Pixels::new(64, 64); for y in 0..64 { for x in 0..64 { p.set(x, y, f(x, y)); } } p.lead() };
+        // A night in blue with a few orange windows: blue, but bright enough to be seen.
+        let c = of(&|x, y| if x % 16 == 0 && y % 16 == 0 { [20, 140, 255, 255] } else { [110, 40, 15, 255] }).unwrap();
+        assert!(c.b > c.r && c.b > c.g && c.b > 0.8, "{c:?}");
+        // Yellow becomes dark enough for white letters.
+        assert!(of(&|_, _| [0, 230, 255, 255]).unwrap().luminance() < 0.56);
+        assert!(of(&|x, _| [x as u8 * 3; 4]).is_none());
+    }
 
     fn filled(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Pixels {
         let mut p = Pixels::new(w, h);

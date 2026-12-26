@@ -140,6 +140,7 @@ pub fn run(args: &[String]) -> Result<()> {
     p.ear = ear;
     let s = p.cx.settings.clone();
     p.cx.services.attach(ear, &s);
+    crate::services::bring_timer(&mut p.cx);
     let _watch = wins::watch();
     if !stage { p.flash = wins::hear_flashes(ear); host::hear_sessions(ear); }
     if !trying {
@@ -437,7 +438,8 @@ impl Program {
                 if host::on_stage() && let Some(f) = std::env::args().find_map(|a| a.strip_prefix("--wall=").map(PathBuf::from)) { w.picture = Some(f); }
                 // Nothing behind glass needs more points than the screen has.
                 let picture = w.picture.as_ref().and_then(|f| decode(f, (screen.area.w.max(screen.area.h) * 1.5) as u32).ok());
-                post(Event::Wallpaper(screen.device, w, picture));
+                let lead = if screen.primary { picture.as_ref().and_then(Pixels::lead) } else { None };
+                post(Event::Wallpaper(screen.device, w, picture, lead));
             });
         }
     }
@@ -552,7 +554,7 @@ impl Program {
             let _s = step("waiting for nothing");
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
             let kept = crate::keep::tick(&mut self.cx);
-            let planned = crate::services::watch_plan(&mut self.cx);
+            let planned = crate::services::watch_plan(&mut self.cx).into_iter().chain(crate::walls::tick(&mut self.cx)).min();
             let scenes = crate::scenes::tick(&mut self.cx);
             let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }
@@ -598,6 +600,13 @@ impl Program {
             "shelf" => { for f in [r"C:\Windows\win.ini", r"C:\Windows\notepad.exe", r"C:\Zeigarn\tools\samples\look-test\Manzara.jpg"] { self.cx.settings.shelf.push(f.into()); } self.redraw(); }
             "code" => { crate::shelf::code(&mut self.cx, "https://github.com/zeigarn/ZeiLand"); self.redraw(); }
             c if c.starts_with("copied:") => { let item = zei_content::Item::made_up(99, std::time::SystemTime::now(), "", false, zei_content::Kind::Text { text: c[7..].into(), styled: false }); crate::shelf::copied(&mut self.cx, &item); self.redraw(); }
+            // One value of the settings: "set:Accent=Picture", "set:BarSpeed=true".
+            c if c.starts_with("set:") => if let Some((k, v)) = c[4..].split_once('=') && let Ok(zei_core::Value::Object(mut all)) = self.cx.settings.text().parse() {
+                all.insert(k.into(), v.parse().unwrap_or_else(|_| v.into()));
+                let old = std::mem::replace(&mut self.cx.settings, zei_core::Settings::parse(&zei_core::Value::Object(all).to_string()));
+                self.cx.changed(&old);
+                self.redraw();
+            }
             c if c.starts_with("do:") => { crate::services::command(&mut self.cx, &c[3..]); self.redraw(); }
             // The program whose window is the drawer, by a part of its id.
             d if d.starts_with("drawer:") => self.cx.settings.drawer = self.cx.windows.list.iter().find(|w| w.app.to_lowercase().contains(&d[7..])).map(|w| w.app.clone()),
@@ -1141,7 +1150,7 @@ impl Program {
                 if host::on_stage() { crate::script::pretend_windows(&mut self.cx); } else { self.cx.windows.refresh(&self.cx.apps); self.look_around(); }
             }
             Event::Icon(key, px) => self.cx.got_icon(key, px),
-            Event::Wallpaper(device, w, picture) => {
+            Event::Wallpaper(device, w, picture, lead) => {
                 let all = self.cx.screens.iter().fold(Rect::ZERO, |r, s| r.union(&s.info.area));
                 if let Some(s) = self.cx.screens.iter_mut().find(|s| s.info.device == device) {
                     if let Some(px) = &picture {
@@ -1149,6 +1158,7 @@ impl Program {
                     } else { let _ = s.wall.paint(|p| p.fill(rect(0.0, 0.0, 1e5, 1e5), w.color)); }
                     s.small = s.wall.small().ok().and_then(|p| self.cx.gpu.image(&p).ok());
                     s.bright_top = s.wall.average(rect(0.0, 0.0, 1.0, 0.03)).is_ok_and(|c| c.luminance() > 0.62);
+                    if s.info.primary { self.cx.lead = lead; self.cx.pick_theme_again(); }
                 }
             }
         }

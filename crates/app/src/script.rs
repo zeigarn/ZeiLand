@@ -145,7 +145,7 @@ pub fn pretend_services(s: &mut crate::services::Services) {
         note(1, "Brave", "Brave", 120, tr("Ayşe", "Alice"), tr("Akşam yemeği için saat yedide buluşalım mı? Yeni açılan yere gidebiliriz.", "Shall we meet at seven for dinner? We could try the new place.")), note(2, "Brave", "Brave", 900, tr("Ayşe", "Alice"), tr("Bir de fotoğrafları gönderir misin?", "And could you send me the photos?")),
         note(3, "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", tr("Not Defteri", "Notepad"), 4000, tr("Dosya kaydedildi", "File saved"), ""), note(4, "Microsoft.Windows.Explorer", tr("Dosya Gezgini", "File Explorer"), 7300, tr("Kopyalama tamamlandı", "Copy finished"), tr("128 dosya Belgeler klasörüne kopyalandı.", "128 files were copied to Documents.")),
     ]);
-    s.stats = Some(zei_machine::stats::Stats { cpu: 0.23, cpu_temperature: Some(zei_machine::cpu_temp::Reading::Value(52.0)), memory: zei_machine::stats::Memory { used: 14 << 30, total: 32 << 30 }, gpu: Some(0.41), gpu_temperature: Some(48.0), network: None, disk: None });
+    s.stats = Some(zei_machine::stats::Stats { cpu: 0.23, cpu_temperature: Some(zei_machine::cpu_temp::Reading::Value(52.0)), memory: zei_machine::stats::Memory { used: 14 << 30, total: 32 << 30 }, gpu: Some(0.41), gpu_temperature: Some(48.0), network: Some(zei_machine::stats::Traffic { down: 5_300_000, up: 84_000 }), disk: Some(zei_machine::stats::Space { free: 412 << 30, total: 1000 << 30 }) });
 }
 
 pub fn pretend_agenda(a: &mut crate::agenda::Agenda) {
@@ -164,6 +164,12 @@ pub fn pretend_agenda(a: &mut crate::agenda::Agenda) {
     a.book.add(tr("Ekmek al", "Buy bread"), None, false);
     a.book.add(tr("Kitabı geri ver", "Return the book"), Some(now.plus(-86400)), true);
     if let Some(i) = a.book.add(tr("Faturayı öde", "Pay the bill"), None, false) { a.book.toggle(i, now); }
+}
+
+/// What comes next in the calendar, whatever the hour the picture is taken.
+pub fn pretend_next() -> Option<crate::agenda::Entry> {
+    let start = crate::agenda::now().plus(25 * 60);
+    Some(crate::agenda::Entry { title: tr("Toplantı", "Meeting").into(), place: String::new(), link: String::new(), start, end: start.plus(3600), all_day: false, own: None, from: 0 })
 }
 
 /// A cover: a small bitmap file with a sunset in it.

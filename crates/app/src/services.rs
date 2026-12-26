@@ -1,6 +1,6 @@
 //! Everything ZeiLand listens to (sound, network, devices, the machine) and what it can do about it. The parts keep a
 //! plain picture of the state here; what has been turned off in the settings is not started at all.
-use std::{cell::RefCell, rc::Rc, sync::Arc, time::{Duration, Instant}};
+use std::{path::PathBuf, cell::RefCell, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
 use windows::Win32::{Foundation::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 use zei_audio::{Audio, AudioEvent, Device, Microphone, MixerApp, Player, PlayerCommand, PrivacyState, Volume};
@@ -19,9 +19,11 @@ pub enum News {
     Download(downloads::Finished), Drive(drives::Event), Key(lock_keys::Pressed),
     Clip(ClipboardEvent), Shot(ScreenshotEvent), Note(NotificationEvent), File(FilesEvent), Bin(BinState),
     Update(update::Status), Zei(assistant::Event), Night(bool), Quiet(bool), Words(Option<String>),
+    /// The pictures in the folder of wallpapers; the folder the user chose, and whether to show the first at once.
+    Walls(String, Arc<[PathBuf]>), WallFolder(PathBuf, bool),
 }
 
-type Post = Arc<dyn Fn(News) + Send + Sync>;
+pub type Post = Arc<dyn Fn(News) + Send + Sync>;
 
 /// What wants the messages of the hidden window while they are being told: some point at things that are gone afterwards.
 #[derive(Default)]
@@ -49,6 +51,20 @@ impl Timer {
     pub fn over(&self) -> bool { self.left() == Some(Duration::ZERO) }
     pub fn pause(&mut self) { self.before = self.run(); self.since = Instant::now(); self.paused = !self.paused; }
     pub fn add(&mut self, d: Duration) { if let Some(l) = &mut self.length { *l += d; } }
+    /// For the disk: how long, and when it began by the clock, or how far it was if it stands still.
+    fn line(&self, now: u128) -> String {
+        let run = self.run().as_millis();
+        format!("{} {}", self.length.map_or("-".into(), |l| l.as_millis().to_string()), if self.paused { format!("at {run}") } else { format!("since {}", now.saturating_sub(run)) })
+    }
+    /// Goes on as if we had been there all along. One that ran out long ago is no news any more.
+    fn read(line: &str, now: u128) -> Option<Timer> {
+        let [length, how, n] = line.split_whitespace().collect::<Vec<_>>()[..] else { return None };
+        let length = if length == "-" { None } else { Some(Duration::from_millis(length.parse().ok()?)) };
+        let (n, paused) = (n.parse::<u128>().ok()?, how == "at");
+        let run = Duration::from_millis(if paused { n } else { now.saturating_sub(n) } as u64);
+        if length.is_some_and(|l| run > l + Duration::from_secs(3600)) || run > Duration::from_secs(7 * 86_400) { return None; }
+        Some(Timer { length, since: Instant::now(), before: run, paused })
+    }
     pub fn text(&self) -> String {
         // A countdown shows the second it is in: five minutes begin with 5:00.
         let s = match self.left() { Some(l) => l.as_secs_f64().ceil() as u64, None => self.run().as_secs() };
@@ -91,7 +107,8 @@ pub struct Services {
     data: std::path::PathBuf,
     zei: Option<assistant::Link>,
     pub updater: Option<update::Updater>,
-    pub timer: Option<Timer>, pub rung: Option<Instant>,
+    pub walls: (String, Arc<[PathBuf]>),
+    pub timer: Option<Timer>, /** As it stands on the disk. */ timer_kept: Option<Timer>, pub rung: Option<Instant>,
     /// The microphone key as registered now.
     mic_key: String,
     /// Asked for by a password: the network's name, and that the last one was wrong.
@@ -107,7 +124,7 @@ impl Services {
             power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
             heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
             downloads: None, clipboard: None, clips: Arc::new([]), shots: None, shot: None, planned: None, notes: None, notifications: Arc::new([]), notes_access: Access::Unknown,
-            files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, timer: None, rung: None, mic_key: String::new(), password: None,
+            files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, walls: (String::new(), Arc::new([])), timer: None, timer_kept: None, rung: None, mic_key: String::new(), password: None,
         };
         if stage { crate::script::pretend_services(&mut s); return s; }
         s.audio = Some(Audio::start(s.sink(News::Sound)));
@@ -123,6 +140,7 @@ impl Services {
         s
     }
 
+    pub fn mail(&self) -> Post { self.post.clone() }
     fn sink<E: 'static>(&self, make: impl Fn(E) -> News + Send + Sync + 'static) -> zei_core::Sink<E> { let post = self.post.clone(); Arc::new(move |e| post(make(e))) }
 
     /// The hidden window stands: what needs its messages can start.
@@ -165,7 +183,7 @@ impl Services {
         if s.show_screenshots != self.shots.is_some() { self.shots = s.show_screenshots.then(|| Screenshots::start(self.sink(News::Shot))); }
         if !s.search_files { self.files = None; }
         if let Some(w) = &self.wireless { w.watch_connections(s.announce_wireless_connections); }
-        let parts = stats::Parts { gpu: s.show_gpu, cpu_temperature: s.wants_cpu_temperature(), network: true, disk: true };
+        let parts = stats::Parts { gpu: s.show_gpu || s.bar_graphics, cpu_temperature: s.wants_cpu_temperature(), network: true, disk: true };
         match &self.sampler { Some(p) => p.set_parts(parts), None => self.sampler = Some(stats::Sampler::new(parts, self.sink(News::Stats))) }
         if let Some(u) = &self.updater { u.set_automatic(s.auto_update); }
     }
@@ -290,6 +308,8 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             appearance::Event::NightLight(n) => cx.services.night = n,
             appearance::Event::DoNotDisturb(q) => cx.services.quiet = q,
         },
+        News::Walls(f, all) => crate::walls::heard(cx, f, all),
+        News::WallFolder(f, then_next) => { cx.settings.wall_folder = Some(f.to_string_lossy().into_owned()); cx.save(); if then_next { crate::walls::next(cx); } else { crate::walls::want(cx); } }
         News::Night(ok) => if !ok { cx.services.night = None; },
         News::Quiet(ok) => if !ok { cx.services.quiet = None; },
         News::Power(e) => {
@@ -345,7 +365,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
         News::Download(f) => {
             let name = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let (open, show) = (f.path.clone(), f.path.clone());
-            cx.island.tell(Notice::long("file", Face::File(f.path.to_string_lossy().into_owned()), name).sub(format!("{} · {}", tr("İndirildi", "Downloaded"), bytes(f.size)))
+            cx.island.tell(Notice::long("file", Face::File(f.path.to_string_lossy().into_owned()), name).sub(format!("{} · {}", tr("İndirildi", "Downloaded"), bytes(f.size))).file(&f.path)
                 .button(tr("Aç", "Open"), move |cx| cx.act(Action::Open(open.to_string_lossy().into_owned()))).button(tr("Klasör", "Folder"), move |cx| cx.act(Action::Reveal(show.clone()))).seconds(6.0));
         }
         News::Drive(e) => match e {
@@ -388,7 +408,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
         News::Shot(ScreenshotEvent::Taken(s)) => {
             let (open, name) = (s.file.clone(), format!("shot:{:?}", s.at));
             cx.forget_pictures("shot:");
-            cx.island.tell(Notice::long("shot", Face::Picture(s.picture.clone(), name), tr("Ekran görüntüsü", "Screenshot")).sub(format!("{} × {}", s.w, s.h)).seconds(6.0)
+            cx.island.tell(Notice::long("shot", Face::Picture(s.picture.clone(), name), tr("Ekran görüntüsü", "Screenshot")).sub(format!("{} × {}", s.w, s.h)).seconds(6.0).file(&s.file)
                 .button(tr("Aç", "Open"), move |cx| cx.act(Action::Open(open.to_string_lossy().into_owned())))
                 .button(tr("Kaydet", "Save"), |cx| if let (Some(p), Some(s)) = (&cx.services.shots, &cx.services.shot) { p.save(s, tr("Ekran görüntüsü", "Screenshot")); }));
             cx.services.shot = Some(s);
@@ -396,7 +416,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
         News::Shot(ScreenshotEvent::Saved(to)) => {
             let ok = to.is_some();
             let mut n = Notice::long("shot", Face::Glyph(if ok { icon::CHECK_CIRCLE } else { icon::WARNING_CIRCLE }, if ok { GREEN } else { RED }), if ok { tr("Kaydedildi", "Saved") } else { tr("Kaydedilemedi", "Could not be saved") });
-            if let Some(p) = to { n = n.sub(tr("Resimler › Ekran Görüntüleri", "Pictures › Screenshots")).button(tr("Klasör", "Folder"), move |cx| cx.act(Action::Reveal(p.clone()))); }
+            if let Some(p) = to { n = n.file(&p).sub(tr("Resimler › Ekran Görüntüleri", "Pictures › Screenshots")).button(tr("Klasör", "Folder"), move |cx| cx.act(Action::Reveal(p.clone()))); }
             cx.island.tell(n);
         }
         News::Note(e) => {
@@ -502,11 +522,33 @@ pub fn network(cx: &Cx) -> (char, String, bool) {
 // ---- The signs on the bar ----
 
 /// One sign on the bar.
-pub struct Status { pub key: &'static str, pub glyph: Option<char>, pub text: String }
+pub struct Status { pub key: &'static str, pub glyph: Option<char>, pub text: String, /** Two small lines in place of the text. */ pub two: Option<[String; 2]> }
+
+/// The signs in the order they come in, from the clock inwards.
+const ORDER: [&str; 13] = ["battery", "network", "sound", "mic", "quiet", "next", "weather", "language", "stats", "graphics", "memory", "disk", "speed"];
+
+/// All of them in the user's order. One that was never moved stands behind the one it usually follows.
+pub fn order(kept: &[String]) -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = vec![];
+    for k in kept { if let Some(o) = ORDER.iter().find(|o| *o == k) && !all.contains(o) { all.push(o); } }
+    for (i, k) in ORDER.iter().enumerate() {
+        if all.contains(k) { continue; }
+        let at = ORDER[..i].iter().rev().find_map(|b| all.iter().position(|a| a == b)).map_or(0, |p| p + 1);
+        all.insert(at, k);
+    }
+    all
+}
+
+/// The signs in sight now stand like `seen`; those out of sight keep their places between them.
+pub fn reorder(all: &mut [&'static str], seen: &[&'static str]) {
+    let mut next = seen.iter();
+    for a in all.iter_mut().filter(|a| seen.contains(a)) { if let Some(n) = next.next() { *a = n; } }
+}
 
 pub fn status(cx: &Cx) -> Vec<Status> {
     let (s, set) = (&cx.services, &cx.settings);
-    let sign = |key, glyph, text: String| Status { key, glyph: Some(glyph), text };
+    let sign = |key, glyph, text: String| Status { key, glyph: Some(glyph), text, two: None };
+    let share = |v: f32| format!("%{:.0}", v * 100.0);
     let mut all = vec![];
     if s.power.battery { all.push(sign("battery", if s.power.mains { icon::BATTERY_CHARGING } else { icon::LIGHTNING }, format!("%{}", s.power.percent))); }
     all.push(sign("network", network(cx).0, String::new()));
@@ -514,10 +556,20 @@ pub fn status(cx: &Cx) -> Vec<Status> {
     if s.mic.available && s.mic.muted { all.push(sign("mic", icon::MICROPHONE_SLASH, String::new())); }
     if s.quiet == Some(true) { all.push(sign("quiet", icon::MOON, String::new())); }
     if set.bar_weather && let Some((g, t, _)) = weather(cx) { all.push(sign("weather", g, t)); }
-    if set.bar_language && let Some(l) = layout() { all.push(Status { key: "language", glyph: None, text: l }); }
-    if set.bar_stats && let Some(t) = &s.stats {
-        all.push(sign("stats", icon::CPU, format!("%{:.0}", t.cpu * 100.0)));
+    if set.bar_language && let Some(l) = layout() { all.push(Status { key: "language", glyph: None, text: l, two: None }); }
+    if set.bar_next && let Some(e) = &cx.agenda.next {
+        let title: String = if e.title.chars().count() > 24 { e.title.chars().take(23).chain(['…']).collect() } else { e.title.clone() };
+        all.push(sign("next", icon::CALENDAR_DOTS, format!("{title} · {}", e.start.from_now(crate::agenda::now(), !crate::english()))));
     }
+    if let Some(t) = &s.stats {
+        if set.bar_stats { all.push(sign("stats", icon::CPU, share(t.cpu))); }
+        if set.bar_graphics && let Some(g) = t.gpu { all.push(sign("graphics", icon::GRAPHICS_CARD, share(g))); }
+        if set.bar_memory { all.push(sign("memory", icon::MEMORY, share(t.memory.share()))); }
+        if set.bar_disk && let Some(d) = t.disk { all.push(sign("disk", icon::HARD_DRIVE, format!("{} {}", bytes(d.free), tr("boş", "free")))); }
+        if set.bar_speed && let Some(n) = t.network { all.push(Status { key: "speed", glyph: None, text: String::new(), two: Some([format!("↑ {}/{}", bytes(n.up), tr("sn", "s")), format!("↓ {}/{}", bytes(n.down), tr("sn", "s"))]) }); }
+    }
+    let order = order(&set.bar_order);
+    all.sort_by_key(|s| order.iter().position(|o| *o == s.key));
     all
 }
 
@@ -547,8 +599,10 @@ pub fn pressed(cx: &mut Cx, key: &str, t: Touch, at: At) {
         ("mic", _) => cx.services.toggle_mic(),
         ("quiet", _) => toggle_quiet(cx),
         ("language", _) => languages(cx, at),
-        ("weather", _) => cx.act(Action::Toggle(Panel::Centre, at)),
-        ("stats", _) => cx.act(Action::Open("taskmgr.exe".into())),
+        ("weather" | "next", _) => cx.act(Action::Toggle(Panel::Centre, at)),
+        ("stats" | "graphics" | "memory", _) => cx.act(Action::Open("taskmgr.exe".into())),
+        ("disk", _) => cx.act(Action::Open("shell:MyComputerFolder".into())),
+        ("speed", _) => settings(cx, "datausage"),
         (k, _) => { cx.control_page = match k { "sound" => crate::control::Page::Sound, "network" => crate::control::Page::Network, "battery" => crate::control::Page::Power, _ => crate::control::Page::None }; cx.act(Action::Toggle(Panel::Control, at)); }
     }
 }
@@ -652,6 +706,7 @@ pub fn command(cx: &mut Cx, key: &str) {
         }
         "tray" => crate::bar::tray_menu(cx),
         "drawer" => crate::keep::drawer(cx),
+        "wallpaper" => crate::walls::next(cx),
         "cards" => crate::settings_ui::open_at(cx, crate::settings_ui::Page::Cards),
         "arrange" => crate::keep::arrange(cx),
         "reopen" => crate::keep::reopen(cx),
@@ -686,14 +741,29 @@ pub fn watch_plan(cx: &mut Cx) -> Option<Instant> {
     Some(p.at)
 }
 
+fn clock_ms() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) }
+/// A timer outlives us: an update, a new start of the PC.
+pub fn bring_timer(cx: &mut Cx) {
+    if cx.services.stage || cx.trying { return; }
+    let t = std::fs::read_to_string(cx.data.join("timer.txt")).ok().and_then(|l| Timer::read(&l, clock_ms()));
+    (cx.services.timer, cx.services.timer_kept) = (t, t);
+}
+fn keep_timer(cx: &mut Cx) {
+    if cx.services.timer == cx.services.timer_kept || cx.services.stage || cx.trying { return; }
+    cx.services.timer_kept = cx.services.timer;
+    zei_core::write_later(&cx.data.join("timer.txt"), cx.services.timer.map_or(String::new(), |t| t.line(clock_ms())));
+}
+
 /// The time is up: rings until someone says it is good.
 pub fn watch_timer(cx: &mut Cx) -> Option<Instant> {
     // Nobody there: the words stay, the noise ends.
     const LONG: Duration = Duration::from_secs(180);
     if let Some(t) = cx.services.rung { if t.elapsed() < LONG { return Some(t + LONG); } cx.services.rung = None; ring(false); }
+    keep_timer(cx);
     let t = cx.services.timer?;
     if !t.over() { return t.left().filter(|_| !t.paused).map(|l| Instant::now() + l); }
     cx.services.timer = None;
+    keep_timer(cx);
     let ok = |cx: &mut Cx| stop_ringing(cx);
     cx.island.tell(Notice::long("ring", Face::Glyph(icon::BELL, ORANGE), tr("Süre doldu", "Time's up")).sub(span(t.length.unwrap_or_default().as_secs())).seconds(3600.0).button(tr("Tamam", "OK"), ok));
     if !cx.settings.timer_sound || cx.services.stage { return None; }
@@ -756,5 +826,32 @@ mod tests {
     fn timers() {
         let t = Timer::new(Some(Duration::from_secs(300)));
         assert_eq!((t.text().as_str(), t.over(), span(3725)), ("5:00", false, "1:02:05".into()));
+    }
+    #[test]
+    fn a_timer_outlives_us() {
+        let far = |t: &Timer| t.run().as_millis() as i64;
+        let mut t = Timer::new(Some(Duration::from_secs(300)));
+        t.before = Duration::from_secs(60);
+        let line = t.line(1_000_000);
+        let on = Timer::read(&line, 1_030_000).unwrap();
+        assert!((far(&on) - 90_000).abs() < 50 && on.length == t.length && !on.paused, "{line}");
+        t.pause();
+        let line = t.line(1_000_000);
+        assert!((far(&Timer::read(&line, 9_000_000).unwrap()) - 60_000).abs() < 50, "{line}");
+        assert!(Timer::read("300000 since 0", 400_000).unwrap().over() && Timer::read("300000 since 0", 4_000_000).is_none());
+        assert!(Timer::read("- since 0", 400_000).unwrap().length.is_none() && Timer::read("", 0).is_none() && Timer::read("a b c", 0).is_none());
+    }
+    #[test]
+    fn signs_in_the_users_order() {
+        let first = order(&[]);
+        assert_eq!(first, ORDER);
+        let mut all = first.clone();
+        // Sound goes behind the weather; the microphone, out of sight, keeps its place.
+        reorder(&mut all, &["network", "weather", "sound"]);
+        assert_eq!((all[1], all[2], all[3], all[6]), ("network", "weather", "mic", "sound"));
+        let kept: Vec<String> = ["weather", "gone", "network", "weather"].map(Into::into).to_vec();
+        let all = order(&kept);
+        assert_eq!((all.len(), &all[..2]), (ORDER.len(), &["battery", "weather"][..]));
+        assert!(all.iter().position(|k| *k == "sound") > all.iter().position(|k| *k == "network"));
     }
 }

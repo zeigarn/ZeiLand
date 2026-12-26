@@ -13,15 +13,31 @@ const CARD: f32 = 206.0;
 const GAP: f32 = 12.0;
 
 #[derive(Default)]
-pub struct Shelf { field: Field, list: Vec<Arc<Item>>, chosen: usize, scroll: f32, mouse: Option<Vec2>, follow: bool }
+pub struct Shelf { only: Only, field: Field, list: Vec<Arc<Item>>, chosen: usize, scroll: f32, mouse: Option<Vec2>, follow: bool, /** Something of it is being carried out. */ out: bool }
+
+/// What is shown of it. Ctrl+Tab goes on to the next.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Only { #[default] All, Text, Link, Picture, File }
+const KINDS: [Only; 5] = [Only::All, Only::Text, Only::Link, Only::Picture, Only::File];
+
+impl Only {
+    fn name(self) -> &'static str { match self { Only::All => tr("Hepsi", "All"), Only::Text => tr("Yazı", "Text"), Only::Link => tr("Bağlantı", "Links"), Only::Picture => tr("Resim", "Pictures"), Only::File => tr("Dosya", "Files") } }
+    fn fits(self, i: &Item) -> bool {
+        match (self, &i.kind) { (Only::All, _) | (Only::Picture, Kind::Picture { .. }) | (Only::File, Kind::Files(_)) => true, (Only::Text, Kind::Text { text, .. }) => !web(text), (Only::Link, Kind::Text { text, .. }) => web(text), _ => false }
+    }
+}
+
+fn web(t: &str) -> bool { let t = t.trim(); t.starts_with("http") && !t.contains(char::is_whitespace) }
 
 impl Shelf {
+    fn show_only(&mut self, k: Only, cx: &Cx) { self.only = k; (self.chosen, self.scroll) = (0, 0.0); self.look(cx); self.follow = true; }
     fn look(&mut self, cx: &Cx) {
         let q = fold(&self.field.text());
         let words: Vec<&str> = q.split_whitespace().collect();
         let all = &cx.services.clips;
         // Pinned things first, then the newest.
-        let fits = |i: &&Arc<Item>| words.is_empty() || { let t = searched(i); words.iter().all(|w| t.contains(w)) };
+        let only = self.only;
+        let fits = |i: &&Arc<Item>| only.fits(i) && (words.is_empty() || { let t = searched(i); words.iter().all(|w| t.contains(w)) });
         self.list = all.iter().filter(|i| i.pinned).filter(fits).chain(all.iter().filter(|i| !i.pinned).filter(fits)).cloned().collect();
         self.chosen = self.chosen.min(self.list.len().saturating_sub(1));
     }
@@ -59,6 +75,8 @@ impl View for Shelf {
         match k.code {
             0x27 if !k.ctrl => self.chosen = (self.chosen + 1).min(n.saturating_sub(1)),
             0x25 if !k.ctrl => self.chosen = self.chosen.saturating_sub(1),
+            0x0D if k.ctrl => if let Some(i) = self.list.get(self.chosen) { cx.services.copy_clip(i.id); cx.act(Action::Hide(Panel::Clipboard)); },
+            0x09 if k.ctrl => { let at = KINDS.iter().position(|o| *o == self.only).unwrap_or(0); self.show_only(KINDS[(at + if k.shift { 4 } else { 1 }) % 5], cx); }
             0x0D => self.paste(cx, self.chosen, k.shift),
             0x31..=0x39 if k.ctrl => self.paste(cx, (k.code - 0x31) as usize, k.shift),
             0x2E => if let Some(i) = self.list.get(self.chosen) { cx.services.forget_clip(i.id); },
@@ -84,8 +102,24 @@ impl View for Shelf {
         ui.round(find, 19.0, c);
         ui.icon(icon::MAGNIFYING_GLASS, vec2(find.x + 20.0, find.cy()), 16.0, soft, Face::IconBold);
         self.field.draw(ui, cx, id("find"), rect(find.x + 38.0, find.y, find.w - 52.0, find.h), &TextStyle::new(14.0, 500).color(ink), tr("Panoda ara", "Search the clipboard"), true);
+        let mut x = find.right() + 14.0;
+        if !cx.services.clips.is_empty() {
+            for k in KINDS {
+                let w = ui.measure(k.name(), &TextStyle::new(12.5, 560)).x + 24.0;
+                let r = rect(x, find.y + 4.0, w, 30.0);
+                let key = id(("only", k as u8));
+                let t = ui.touch(key, r);
+                let on = ui.spring(key, (self.only == k) as u8 as f32, Feel::new(0.22, 1.0));
+                let hot = ui.spring(key ^ 1, t.hot as u8 as f32, Feel::QUICK);
+                let c = ink.alpha(ink.a * (0.06 * hot + 0.13 * on));
+                ui.round(r, 15.0, c);
+                ui.text(k.name(), r, &TextStyle::new(12.5, 560).color(soft.mix(ink, on)).center());
+                if t.click { self.show_only(k, cx); }
+                x += w + 2.0;
+            }
+        }
         if !self.list.is_empty() {
-            ui.text(tr("Enter yapıştırır · Shift+Enter düz metin · Ctrl+P sabitler · Delete siler", "Enter pastes · Shift+Enter as plain text · Ctrl+P pins · Delete removes"), rect(find.right() + 20.0, find.y, all.right() - find.right() - 90.0, find.h), &TextStyle::new(12.0, 480).color(soft));
+            ui.text(tr("Enter yapıştırır · Shift+Enter düz metin · Ctrl+Enter kopyalar · Ctrl+Tab türü değiştirir · dışarı sürüklenebilir", "Enter pastes · Shift+Enter plain · Ctrl+Enter copies · Ctrl+Tab changes the kind · can be dragged out"), rect(x + 14.0, find.y, all.right() - x - 84.0, find.h), &TextStyle::new(12.0, 480).color(soft));
             if round_button(ui, id("clear"), vec2(all.right() - 38.0, find.cy()), 17.0, icon::TRASH, Face::IconFill, None).click {
                 let at = room.desktop(vec2(all.right() - 60.0, find.cy()));
                 Menu::new(true).danger(icon::TRASH, tr("Geçmişi temizle (sabitler kalır)", "Clear history (pinned ones stay)"), |cx| cx.services.clear_clips()).item(icon::ARROW_LEFT, tr("Vazgeç", "Cancel"), |_| {}).open(cx, at);
@@ -94,7 +128,7 @@ impl View for Shelf {
 
         let line = rect(all.x + 8.0, all.y + 64.0, all.w - 16.0, all.h - 76.0);
         if self.list.is_empty() {
-            let text = if !cx.settings.clipboard { tr("Pano geçmişi ayarlardan kapatılmış", "Clipboard history is turned off in the settings") } else if self.field.is_empty() { tr("Kopyaladıkların burada görünecek", "What you copy will show here") } else { tr("Bulunamadı", "Nothing found") };
+            let text = if !cx.settings.clipboard { tr("Pano geçmişi ayarlardan kapatılmış", "Clipboard history is turned off in the settings") } else if self.field.is_empty() && self.only == Only::All { tr("Kopyaladıkların burada görünecek", "What you copy will show here") } else { tr("Bulunamadı", "Nothing found") };
             ui.icon(icon::CLIPBOARD_TEXT, vec2(line.cx(), line.cy() - 22.0), 44.0, soft, Face::Icon);
             ui.text(text, rect(line.x, line.cy() + 10.0, line.w, 24.0), &TextStyle::new(14.0, 520).color(soft).center());
             return Some(room.all());
@@ -135,6 +169,7 @@ impl View for Shelf {
             self.card(ui, cx, &item, r, i);
             ui.restore();
             if t.click { self.paste(cx, i, false); }
+            if t.held && !self.out && t.drag.is_some_and(|d| d.x.hypot(d.y) > 12.0) { self.out = true; take_out(cx, room.hwnd, &item); break; }
             if t.right { self.chosen = i; clip_menu(cx, &item, room.desktop(vec2(r.cx(), r.y + 40.0))); }
         }
         ui.unclip_hits();
@@ -162,7 +197,7 @@ impl Shelf {
                     tr("Renk", "Colour").to_owned()
                 } else {
                     let shown: String = text.trim().chars().take(360).collect();
-                    let web = shown.starts_with("http") && !shown.contains(char::is_whitespace);
+                    let web = web(text);
                     ui.clip(body);
                     ui.text(&shown, body, &TextStyle::new(12.5, 480).lines(9).color(if web { link } else { ink }));
                     ui.unclip();
@@ -193,6 +228,19 @@ impl Shelf {
     }
 }
 
+/// Out over another program, as a copy: the card stays here.
+fn take_out(cx: &mut Cx, window: isize, item: &Item) {
+    use zei_shell::carry::Load;
+    let load = match &item.kind { Kind::Text { text, .. } => Load::Text(text.to_string()), Kind::Picture { file, .. } => Load::Files(vec![file.to_path_buf()]), Kind::Files(f) => Load::Files(f.to_vec()) };
+    cx.act(Action::Hide(Panel::Clipboard));
+    if crate::host::on_stage() { return; }
+    cx.act(Action::Do(Box::new(move |_| {
+        zei_shell::carry::copy_out(window, &load, true);
+        crate::host::push(crate::host::Raw::Pointer(window, crate::ui::Pointer::Cancel));
+        crate::host::push(crate::host::Raw::Pointer(window, crate::ui::Pointer::Leave));
+    })));
+}
+
 fn clip_menu(cx: &mut Cx, item: &Item, at: At) {
     let (i, pinned, before) = (item.id, item.pinned, cx.before);
     let paste = move |plain: bool| move |cx: &mut Cx| { cx.act(Action::Hide(Panel::Clipboard)); cx.act(Action::Do(Box::new(move |cx| cx.services.paste(i, before, plain)))); };
@@ -202,7 +250,7 @@ fn clip_menu(cx: &mut Cx, item: &Item, at: At) {
     match &item.kind {
         Kind::Picture { file, .. } => { let f = file.to_string_lossy().into_owned(); m = m.item(icon::IMAGE, tr("Aç", "Open"), move |cx| cx.act(Action::Open(f))); }
         Kind::Files(f) if f.len() == 1 => { let f = f[0].clone(); m = m.item(icon::FOLDER, tr("Dosya konumunu göster", "Show in folder"), move |cx| cx.act(Action::Reveal(f))); }
-        Kind::Text { text, .. } if text.trim().starts_with("http") && !text.trim().contains(char::is_whitespace) => { let t = text.trim().to_owned(); m = m.item(icon::GLOBE, tr("Aç", "Open"), move |cx| cx.act(Action::Open(t))); }
+        Kind::Text { text, .. } if web(text) => { let t = text.trim().to_owned(); m = m.item(icon::GLOBE, tr("Aç", "Open"), move |cx| cx.act(Action::Open(t))); }
         _ => {}
     }
     if let Kind::Text { text, .. } = &item.kind && zei_brain::qr::encode(text.trim()).is_some() { let t = text.clone(); m = m.item(icon::QR_CODE, tr("Telefona QR kodla ver", "To the phone as a QR code"), move |cx| { cx.act(Action::Hide(Panel::Clipboard)); crate::shelf::code(cx, &t); }); }

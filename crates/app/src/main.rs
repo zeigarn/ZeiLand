@@ -40,6 +40,7 @@ mod switcher;
 mod time;
 mod tip;
 mod ui;
+mod walls;
 mod welcome;
 mod widgets;
 

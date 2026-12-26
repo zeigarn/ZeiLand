@@ -12,7 +12,8 @@ use crate::{host::KeyPress, menu::Menu};
 pub enum Event {
     Apps(Vec<App>),
     Icon(String, Option<Pixels>),
-    Wallpaper(String, Wallpaper, Option<Pixels>),
+    /// With the colour it lives on.
+    Wallpaper(String, Wallpaper, Option<Pixels>, Option<zei_core::Color>),
     /// The live picture of a screen has news.
     Seen,
     /// A key that can be done at once, or None: look at what is pending.
@@ -104,6 +105,8 @@ pub struct ScreenState {
 pub struct Cx {
     pub gpu: Gpu,
     pub settings: Settings,
+    /// The colour the wallpaper of the main screen lives on.
+    pub lead: Option<zei_core::Color>,
     pub dark: bool,
     pub elevated: bool,
     /// Runs beside Windows' taskbar and changes nothing.
@@ -193,9 +196,9 @@ impl Cx {
         let (mail, own) = (post.clone(), post.clone());
         let services = crate::services::Services::start(&settings, crate::host::on_stage(), data.clone(), move |n| post(Event::Services(n)));
         let mut agenda = crate::agenda::Agenda::new(&data, move |n| mail(Event::Agenda(n)));
-        if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
+        if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); agenda.next = crate::script::pretend_next(); } else { agenda.apply(&settings); }
         let mut cx = Cx {
-            gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
+            gpu, settings, lead: None, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
             launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), keep: Default::default(), offered: None, settings_page: None, settings_program: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
@@ -203,9 +206,11 @@ impl Cx {
         cx
     }
 
+    pub fn pick_theme_again(&mut self) { let light = self.services.look.is_some_and(|l| !l.dark_system); self.pick_theme(light); }
     pub fn pick_theme(&mut self, windows_is_light: bool) {
         let own = match self.settings.accent {
             zei_core::settings::Accent::Windows => Some(zei_machine::appearance::look().accent),
+            zei_core::settings::Accent::Picture => self.lead,
             a => crate::widgets::ACCENTS.iter().find(|x| x.0 == a).map(|x| zei_core::rgb(x.1)),
         };
         crate::widgets::set_accent(own.unwrap_or(crate::widgets::BLUE));
@@ -356,7 +361,7 @@ impl Cx {
         let rebuild = shape(s) != shape(old);
         if s.dock_tiles != old.dock_tiles { self.icons.clear(); self.asked.clear(); }
         if self.settings.language != old.language { crate::set_english(match self.settings.language.as_deref() { Some(l) => l == "en", None => !crate::app::windows_speaks_turkish() }); }
-        if self.settings.look != old.look || self.settings.accent != old.accent { let light = self.services.look.is_some_and(|l| !l.dark_system); self.pick_theme(light); }
+        if self.settings.look != old.look || self.settings.accent != old.accent { self.pick_theme_again(); }
         if self.settings.scenes != old.scenes || self.settings.weather_place != old.weather_place { crate::scenes::changed(self); }
         if rebuild { self.act(Action::Rebuild); }
         self.save();

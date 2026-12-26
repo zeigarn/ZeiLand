@@ -6,9 +6,10 @@ use zei_shell::{tray::Press, windows as wins};
 use crate::{cx::{Action, Cx, Panel, Room, View}, menu::Menu, time, tr, ui::{Touch, Ui, id}};
 
 pub const HEIGHT: f32 = 30.0;
+const GLIDE: Feel = Feel::new(0.26, 0.95);
 
 #[derive(Default)]
-pub struct Bar { app: String, all_tray: bool, rest: Option<std::time::Instant> }
+pub struct Bar { /** The sign being moved along the bar, where its middle was, and how far it is from there. */ moved: Option<(&'static str, f32, f32)>, /** Where each sign stood last. */ homes: std::collections::HashMap<&'static str, f32>, app: String, all_tray: bool, rest: Option<std::time::Instant> }
 
 struct Ink { main: Color, shade: Color }
 
@@ -87,6 +88,13 @@ impl View for Bar {
         let now = time::now();
         cx.redraw_in(now.ms_to_next(cx.settings.bar_seconds));
         let mut x = room.w - 10.0;
+        if cx.settings.bar_desktop {
+            let r = line(room.w - 12.0, 12.0);
+            let t = spot(ui, "desktop", r, false);
+            ui.fill(rect(r.x, 8.0, 1.0, HEIGHT - 16.0), ink.main.fade(0.45));
+            if t.click { crate::services::command(cx, "desktop"); }
+            x -= 6.0;
+        }
         let clock = if cx.settings.bar_date { format!("{}  {}", now.date_short(), now.clock(cx.settings.bar_seconds)) } else { now.clock(cx.settings.bar_seconds) };
         let style = TextStyle::new(13.5, 600).tabular();
         let w = ui.measure(&clock, &style).x + 20.0;
@@ -102,14 +110,43 @@ impl View for Bar {
         if t.click { cx.act(Action::Toggle(Panel::Control, room.desktop(vec2(r.right(), HEIGHT)))); }
         x -= r.w + 2.0;
 
-        if cx.settings.bar_stats { cx.services.want_stats(); }
-        for s in crate::services::status(cx) {
-            let style = TextStyle::new(12.5, 600).tabular();
-            let w = if s.text.is_empty() { 30.0 } else { ui.measure(&s.text, &style).x + if s.glyph.is_some() { 36.0 } else { 16.0 } };
-            let r = line(x - w, w);
+        let b = &cx.settings;
+        if b.bar_stats || b.bar_graphics || b.bar_memory || b.bar_disk || b.bar_speed { cx.services.want_stats(); }
+        let style = TextStyle::new(12.5, 600).tabular();
+        let small = TextStyle::new(9.5, 640).tabular();
+        let mut signs: Vec<(crate::services::Status, f32)> = crate::services::status(cx).into_iter().map(|s| {
+            // Shares and speeds keep their width, or everything beside them would tremble.
+            let w = match &s.two {
+                Some(_) => ui.measure("↓ 88,8 MB/sn", &small).x + 12.0,
+                None if s.text.is_empty() => 30.0,
+                None => { let w = ui.measure(&s.text, &style).x; let w = if s.text.starts_with('%') { w.max(ui.measure("%88", &style).x) } else { w }; w + if s.glyph.is_some() { 36.0 } else { 16.0 } }
+            };
+            (s, w)
+        }).collect();
+        // One that is moved goes where its middle lies among the others.
+        if let Some((key, from, by)) = self.moved && let Some(i) = signs.iter().position(|s| s.0.key == key) {
+            let one = signs.remove(i);
+            let (mut at, mut to) = (x, 0);
+            for s in &signs { if at - s.1 / 2.0 > from + by { to += 1; } at -= s.1 + 1.0; }
+            signs.insert(to, one);
+            let mut all = crate::services::order(&cx.settings.bar_order);
+            crate::services::reorder(&mut all, &signs.iter().map(|s| s.0.key).collect::<Vec<_>>());
+            cx.settings.bar_order = all.iter().map(|s| s.to_string()).collect();
+        }
+        for (s, w) in signs {
+            let (slide, home) = (id(("bar slide", s.key)), x - w);
+            let mine = self.moved.filter(|m| m.0 == s.key);
+            // They glide only while one is moved and when it is let go; a wider text moves its neighbours at once.
+            let before = self.homes.insert(s.key, home).unwrap_or(home);
+            if let Some((_, from, by)) = mine { ui.place(slide, from + by - w / 2.0 - home); }
+            else if self.moved.is_some() && (before - home).abs() > 0.5 { let off = ui.spring(slide, 0.0, GLIDE); ui.place(slide, off + before - home); }
+            let r = line(home + if mine.is_some() { ui.value(slide) } else { ui.spring(slide, 0.0, GLIDE) }, w);
             let t = spot(ui, s.key, r, false);
             if let Some(g) = s.glyph { ink.icon(ui, g, vec2(r.x + 15.0, y), 16.0, Face::IconFill); }
-            if !s.text.is_empty() { ink.text(ui, &s.text, rect(r.x + if s.glyph.is_some() { 26.0 } else { 8.0 }, 0.0, w, HEIGHT), style); }
+            if let Some([up, down]) = &s.two { for (t, y) in [(up, 4.0), (down, 15.0)] { ink.text(ui, t, rect(r.x + 6.0, y, w - 12.0, 12.0), small.right()); } }
+            else if !s.text.is_empty() { ink.text(ui, &s.text, rect(r.x + if s.glyph.is_some() { 26.0 } else { 8.0 }, 0.0, w, HEIGHT), style); }
+            if let Some(d) = t.drag.filter(|d| mine.is_some() || d.x.abs() > 8.0) { self.moved = Some((s.key, mine.map_or(r.cx(), |m| m.1), d.x)); }
+            else if mine.is_some() { self.moved = None; cx.save(); }
             if t.click || t.right || t.wheel != 0.0 { crate::services::pressed(cx, s.key, t, room.desktop(vec2(r.right(), HEIGHT))); }
             x -= w + 1.0;
         }
