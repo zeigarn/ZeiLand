@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 zei-core.workspace = true
+zei-brain.workspace = true
 zei-gfx.workspace = true
 zei-shell.workspace = true
 zei-audio.workspace = true

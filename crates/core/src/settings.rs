@@ -61,6 +61,8 @@ pub struct Settings {
     pub search_files: bool, pub search_web: String,
     pub clipboard: bool, pub clipboard_keep: u32, pub clipboard_pictures: bool,
     pub weather_place: Option<Place>, pub calendars: Vec<String>,
+    /// Minutes before something in the calendar begins; None: no word.
+    pub remind_minutes: Option<u32>,
     /// How often each program was started from here, to sort what search finds.
     pub launches: std::collections::BTreeMap<String, u32>,
 
@@ -95,7 +97,7 @@ impl Default for Settings {
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
             search_files: true, search_web: "https://www.google.com/search?q=".into(),
-            clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![],
+            clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),
         }
     }

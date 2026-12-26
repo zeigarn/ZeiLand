@@ -11,7 +11,7 @@ pub enum Face { App(String), File(String), Glyph(char, Color) }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Run {
-    App(String), Window(isize), Open(String), Copy(String), Command(&'static str), Timer(u64),
+    App(String), Window(isize), Open(String), Copy(String), Command(&'static str), Timer(u64), Task(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,6 +61,7 @@ pub fn search(cx: &mut Cx, query: &str, mode: Mode) -> Vec<Hit> {
     }
     crate::services::find_more(cx, q, mode, &mut hits);
     if mode == Mode::All {
+        understood(cx, q, &mut hits);
         let address = q.contains('.') && !q.contains(' ') && q.rsplit('.').next().is_some_and(|t| (2..=12).contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphabetic())) || q.starts_with("http");
         if address { hits.push(Hit { title: q.into(), sub: tr("Siteyi aç", "Open website").into(), face: Face::Glyph(icon::GLOBE, rgb(0x0A84FF)), group: Group::Web, score: 78.0, run: Run::Open(if q.contains("://") { q.into() } else { format!("https://{q}") }) }); }
         hits.push(Hit { title: q.into(), sub: tr("Web'de ara", "Search the web").into(), face: Face::Glyph(icon::MAGNIFYING_GLASS, rgb(0x0A84FF)), group: Group::Web, score: 1.0, run: Run::Open(format!("{}{}", cx.settings.search_web, encode(q))) });
@@ -78,6 +79,41 @@ pub fn search(cx: &mut Cx, query: &str, mode: Mode) -> Vec<Hit> {
     kept[first..].sort_by_key(|h| h.group);
     kept
 }
+
+/// What is not looked up but worked out: sums, money, timers, tasks; and Windows' settings by their names.
+fn understood(cx: &mut Cx, q: &str, hits: &mut Vec<Hit>) {
+    use zei_brain::{calc, pages, when};
+    let turkish = !crate::english();
+    let answer = |a: calc::Answer, icon: char, score: f32| Hit { sub: a.note.map_or(q.to_owned(), |n| format!("{q} · {n}")), title: a.text, face: Face::Glyph(icon, rgb(0xFF9F0A)), group: Group::Best, score, run: Run::Copy(a.plain) };
+    let timer = when::timer(q);
+    if let Some(x) = calc::exchange(q, turkish) {
+        cx.agenda.want_rates();
+        match cx.agenda.rates.as_ref().and_then(|r| x.answer(r, turkish)) {
+            Some(a) => hits.push(answer(a, icon::CURRENCY_CIRCLE_DOLLAR, 300.0)),
+            None => hits.push(Hit { title: tr("Kurlar alınıyor…", "Getting the rates…").into(), sub: q.into(), face: Face::Glyph(icon::CURRENCY_CIRCLE_DOLLAR, rgb(0xFF9F0A)), group: Group::Best, score: 300.0, run: Run::Copy(q.into()) }),
+        }
+    } else if let Some(a) = calc::calculate(q, turkish) { hits.push(answer(a, icon::CALCULATOR, if timer.is_some() { 120.0 } else { 300.0 })); }
+    if let Some(t) = timer {
+        let s = t.as_secs();
+        hits.push(Hit { title: format!("{} · {}", tr("Zamanlayıcı", "Timer"), when::length(s as i64, turkish)), sub: tr("Başlat", "Start").into(), face: Face::Glyph(icon::TIMER, rgb(0xFF9F0A)), group: Group::Best, score: 290.0, run: Run::Timer(s) });
+    }
+    // "yarın 15'te dişçi": only when there is a day or an hour in it, so that plain words stay words.
+    if q.contains(' ') {
+        let now = crate::agenda::now();
+        let e = when::quick_add(q, now, turkish);
+        if let Some(s) = e.start && !e.title.is_empty() {
+            let day = s.date.near(now.date, turkish);
+            let time = if e.all_day { String::new() } else { format!(" {}", s.clock(true)) };
+            hits.push(Hit { title: e.title, sub: format!("{} · {day}{time}", if e.all_day { tr("Görev ekle", "Add task") } else { tr("Takvime ekle", "Add to calendar") }), face: Face::Glyph(icon::CALENDAR_DOTS, rgb(0xFF453A)), group: Group::Actions, score: 60.0, run: Run::Task(q.into()) });
+        }
+    }
+    for (s, p) in pages::find(q, turkish, 4) {
+        hits.push(Hit { title: p.title(turkish).into(), sub: tr("Windows ayarı", "Windows setting").into(), face: Face::Glyph(page_icon(p.icon), rgb(0x5E5CE6)), group: Group::Settings, score: s * 0.8, run: Run::Open(p.uri.into()) });
+    }
+}
+
+/// The brain names its icons; the font wants their places.
+fn page_icon(name: &str) -> char { icon::ALL.iter().find(|i| i.0 == name).map_or(icon::GEAR_SIX, |i| i.1) }
 
 /// For an address: letters, digits and a few signs as they are, everything else as %XX.
 pub fn encode(s: &str) -> String {
@@ -114,6 +150,7 @@ pub fn run(cx: &mut Cx, hit: &Run, other: bool) {
         Run::Copy(t) => crate::clip_text::set(t),
         Run::Command(c) => crate::services::command(cx, c),
         Run::Timer(s) => crate::services::start_timer(cx, *s),
+        Run::Task(line) => crate::agenda::add_line(cx, line),
     }
 }
 

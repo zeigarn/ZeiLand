@@ -43,11 +43,7 @@ pub fn ago(t: SystemTime) -> String {
 }
 
 /// "#1E90FF" and the like: shown as the colour it is.
-fn colour(t: &str) -> Option<Color> {
-    let h = t.trim().strip_prefix('#')?;
-    let long: String = match h.len() { 3 => h.chars().flat_map(|c| [c, c]).collect(), 6 => h.into(), _ => return None };
-    u32::from_str_radix(&long, 16).ok().map(rgb)
-}
+fn colour(t: &str) -> Option<Color> { if t.len() > 64 { return None; } zei_brain::kinds::colour(t.trim()).map(|c| Color { r: c[0] as f32 / 255.0, g: c[1] as f32 / 255.0, b: c[2] as f32 / 255.0, a: 1.0 }) }
 
 impl View for Shelf {
     fn area(&mut self, _: &mut Cx, screen: &Screen, _: At) -> Rect {

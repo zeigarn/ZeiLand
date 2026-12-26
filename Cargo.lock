@@ -298,6 +298,7 @@ dependencies = [
  "windows",
  "windows-core",
  "zei-audio",
+ "zei-brain",
  "zei-content",
  "zei-core",
  "zei-devices",

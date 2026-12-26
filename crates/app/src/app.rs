@@ -10,7 +10,7 @@ use zei_machine::idle::{Idle, Watch};
 use zei_shell::{Apps, apps, keys::{Key, Keys, Wanted}, screens, taskbar, tray::Tray, wallpaper, windows as wins};
 
 use crate::{
-    aod::{self, Aod}, bar::{self, Bar}, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, notify::{self, Icon}, settings_ui::SettingsView, start, welcome::Welcome,
+    agenda, aod::{self, Aod}, bar::{self, Bar}, centre::Centre, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, notify::{self, Icon}, settings_ui::SettingsView, start, welcome::Welcome,
     menu::MenuView, preview::PreviewView, switcher::{Switch, Switcher}, tip::Tip, ui::{Pointer, Ui},
 };
 
@@ -310,7 +310,7 @@ impl Program {
             Panel::Settings => (Box::new(SettingsView::default()), Kind::Active),
             Panel::Clipboard => (Box::new(Shelf::default()), Kind::Active),
             Panel::Welcome => (Box::new(Welcome::default()), Kind::Active),
-            Panel::Centre => (Box::new(Launcher::default()), Kind::Active),
+            Panel::Centre => (Box::new(Centre::default()), Kind::Active),
         }
     }
 
@@ -396,8 +396,9 @@ impl Program {
             if self.slots.iter().any(|s| s.window.visible && s.window.dirty) || !self.cx.actions.is_empty() { continue; }
             let again = self.slots.iter().filter(|s| s.window.visible).filter_map(|s| s.again).min();
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
+            let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }
-            let next = [self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             self.mail.sleep(next);
         }
@@ -407,7 +408,7 @@ impl Program {
     fn open_by_name(&mut self, name: &str) {
         let at = self.cx.middle_of(0);
         match name {
-            "settings" => self.act(Action::Show(Panel::Settings, at)), "clipboard" => self.act(Action::Show(Panel::Clipboard, at)), "launcher" => self.act(Action::Show(Panel::Launcher, at)),
+            "settings" => self.act(Action::Show(Panel::Settings, at)), "clipboard" => self.act(Action::Show(Panel::Clipboard, at)), "launcher" => self.act(Action::Show(Panel::Launcher, at)), "centre" => self.act(Action::Show(Panel::Centre, at)),
             "switcher" => { self.cx.switch = Switch::begin(&self.cx); self.act(Action::Show(Panel::Switcher, at)); }
             "aod" => self.cx.show_aod = true, "welcome" => self.cx.show_welcome = true, "light" => { self.cx.dark = false; self.redraw(); }
             other => { crate::script::pretend_notice(&mut self.cx, other); self.redraw(); }
@@ -679,6 +680,7 @@ impl Program {
                 return;
             }
             Event::Keys => self.keys_pressed(),
+            Event::Agenda(n) => { self.cx.services.found_new(); self.cx.agenda.heard(n); }
             Event::Services(n) => if !crate::services::heard(&mut self.cx, n) { return; },
             Event::Apps(list) => {
                 self.cx.apps = Apps::new(list);
@@ -723,6 +725,7 @@ impl Program {
                 self.save_at = Some(Instant::now() + Duration::from_millis(500));
                 let s = self.cx.settings.clone();
                 self.cx.services.apply(&s);
+                if !host::on_stage() { self.cx.agenda.apply(&s); }
             }
             Action::MoveIsland => {
                 let p = host::pointer();

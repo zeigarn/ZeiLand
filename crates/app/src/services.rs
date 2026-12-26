@@ -252,6 +252,8 @@ impl Services {
     pub fn pin_clip(&self, id: u64, on: bool) { if let Some(c) = &self.clipboard { c.pin(id, on); } }
     pub fn forget_clip(&self, id: u64) { if let Some(c) = &self.clipboard { c.remove(id); } }
     pub fn clear_clips(&self) { if let Some(c) = &self.clipboard { c.clear(false); } }
+    /// An open search asks again.
+    pub fn found_new(&mut self) { self.news = true; }
     pub fn notes(&self) -> Option<&Notifications> { self.notes.as_ref() }
 
     // ---- The microphone key ----
@@ -517,6 +519,7 @@ pub fn status(cx: &Cx) -> Vec<Status> {
     if s.volume.available { all.push(sign("sound", sound_icon(s.volume.level, s.volume.muted), String::new())); }
     if s.mic.available && s.mic.muted { all.push(sign("mic", icon::MICROPHONE_SLASH, String::new())); }
     if s.quiet == Some(true) { all.push(sign("quiet", icon::MOON, String::new())); }
+    if set.bar_weather && let Some((g, t, _)) = weather(cx) { all.push(sign("weather", g, t)); }
     if set.bar_language && let Some(l) = layout() { all.push(Status { key: "language", glyph: None, text: l }); }
     if set.bar_stats && let Some(t) = &s.stats {
         all.push(sign("stats", icon::CPU, format!("%{:.0}", t.cpu * 100.0)));
@@ -550,6 +553,7 @@ pub fn pressed(cx: &mut Cx, key: &str, t: Touch, at: At) {
         ("mic", _) => cx.services.toggle_mic(),
         ("quiet", _) => toggle_quiet(cx),
         ("language", _) => languages(cx, at),
+        ("weather", _) => cx.act(Action::Toggle(Panel::Centre, at)),
         ("stats", _) => cx.act(Action::Open("taskmgr.exe".into())),
         (k, _) => { cx.control_page = match k { "sound" => crate::control::Page::Sound, "network" => crate::control::Page::Network, "battery" => crate::control::Page::Power, _ => crate::control::Page::None }; cx.act(Action::Toggle(Panel::Control, at)); }
     }
@@ -635,14 +639,20 @@ pub fn watch_timer(cx: &mut Cx) -> Option<Instant> {
     None
 }
 pub fn stop_ringing(cx: &mut Cx) { cx.services.rung = None; cx.island.end("ring"); ring(false); }
-fn ring(on: bool) {
+/// Once, softly: something on the list is due.
+pub fn chime() { sound_file("Alarm02.wav", false); }
+fn ring(on: bool) { if on { sound_file("Alarm01.wav", true); } else { unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(windows::core::PCWSTR::null(), None, Default::default()); } } }
+fn sound_file(name: &str, again: bool) {
     use windows::{Win32::Media::Audio::*, core::{HSTRING, PCWSTR}};
-    let file = HSTRING::from(format!(r"{}\Media\Alarm01.wav", std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into())));
-    unsafe { let _ = PlaySoundW(if on { PCWSTR(file.as_ptr()) } else { PCWSTR::null() }, None, SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT); }
+    let file = HSTRING::from(format!(r"{}\Media\{name}", std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into())));
+    unsafe { let _ = PlaySoundW(PCWSTR(file.as_ptr()), None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT | if again { SND_LOOP } else { Default::default() }); }
 }
 
 /// The weather now: its sign, the temperature, the place.
-pub fn weather(_: &Cx) -> Option<(char, String, String)> { None }
+pub fn weather(cx: &Cx) -> Option<(char, String, String)> {
+    let (f, p) = (cx.agenda.forecast.as_ref()?, cx.settings.weather_place.as_ref()?);
+    Some((crate::agenda::sky(f.now.code, f.now.day), format!("{:.0}°", f.now.temperature), p.name.clone()))
+}
 
 /// The picture a notification came with.
 pub fn note_face(n: &Notification) -> Face { match &n.icon { Some(i) => Face::Picture(i.clone(), format!("note:{}", n.app_id)), None => Face::App(n.app_id.clone()) } }

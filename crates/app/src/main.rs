@@ -1,9 +1,11 @@
 //! ZeiLand: a desktop shell for Windows with a Dynamic Island.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agenda;
 mod aod;
 mod app;
 mod bar;
+mod centre;
 mod clip_text;
 mod clipboard;
 mod control;

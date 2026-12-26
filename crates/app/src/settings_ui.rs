@@ -12,16 +12,16 @@ const H: f32 = 640.0;
 const LEFT: f32 = 216.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
-enum Page { #[default] General, Dock, Bar, Island, Player, Search, Shortcuts, Display, About }
+pub enum Page { #[default] General, Dock, Bar, Island, Player, Day, Search, Shortcuts, Display, About }
 
-const PAGES: [(Page, char, u32, &str, &str); 9] = [
+const PAGES: [(Page, char, u32, &str, &str); 10] = [
     (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
-    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar ve tuşlar", "Player and keys"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
+    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar ve tuşlar", "Player and keys"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
     (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
 ];
 
 #[derive(Default)]
-pub struct SettingsView { page: Page, content: f32, keys: bool, taken: bool, add: Field, adding: bool, starts: Option<bool>, sure: bool, moved: Vec2, from: Option<Vec2> }
+pub struct SettingsView { page: Page, content: f32, keys: bool, taken: bool, add: Field, adding: bool, enter: bool, starts: Option<bool>, sure: bool, moved: Vec2, from: Option<Vec2> }
 
 /// Lines of a page: a title, what it means, and something to set it with.
 struct Form<'x, 'a, 'b> { ui: &'x mut Ui<'a, 'b>, cx: &'x mut Cx, r: Rect, card: Option<Rect> }
@@ -100,9 +100,14 @@ pub fn segments(ui: &mut Ui, key: crate::ui::Id, r: Rect, options: &[&str], now:
     picked
 }
 
+/// Opens the settings on one page.
+pub fn open_at(cx: &mut Cx, page: Page) { cx.settings_page = Some(page); sv::open_settings(cx); }
+
 fn index<T: PartialEq>(all: &[T], v: &T) -> usize { all.iter().position(|a| a == v).unwrap_or(0) }
 
 impl SettingsView {
+    fn types(&self) -> bool { matches!(self.page, Page::Shortcuts | Page::Day) }
+
     fn general(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Masaüstü", "Desktop"));
         f.toggle(tr("Görev çubuğunun yerini al", "Take the taskbar's place"), tr("Dock, üst çubuk ve arama Windows'un görev çubuğunun, Başlat'ın ve Alt+Tab'ın yerine geçer. Kapatınca ya da ZeiLand kapanınca eskisi hemen geri gelir.", "Dock, menu bar and search stand in for Windows' taskbar, Start and Alt+Tab. Turned off, or when ZeiLand closes, they come straight back."), &mut s.shell);
@@ -252,6 +257,56 @@ impl SettingsView {
         }
     }
 
+    /// A line to type in, with a button at its end. True when it is to be taken.
+    fn asked(&mut self, f: &mut Form, hint: &str, button: &str) -> bool {
+        let l = f.r.cut_top(44.0);
+        let c = f.ui.fill_soft();
+        f.ui.round(l.inset_xy(0.0, 2.0), 20.0, c);
+        let ink = f.ui.ink();
+        self.add.draw(f.ui, f.cx, id("add"), rect(l.x + 18.0, l.y, l.w - 120.0, l.h), &TextStyle::new(13.5, 500).color(ink), hint, true);
+        let go = !self.add.is_empty() && text_button(f.ui, id("take"), rect(l.right() - 90.0, l.y + 6.0, 84.0, l.h - 12.0), button, Some(BLUE)).click;
+        go || std::mem::take(&mut self.enter) && !self.add.is_empty()
+    }
+
+    fn day(&mut self, f: &mut Form, s: &mut Settings) {
+        // One field for both: an address is a calendar, everything else a town.
+        f.group(tr("Ekle", "Add"));
+        let text = self.add.text().trim().to_owned();
+        let link = ["http://", "https://", "webcal://"].iter().any(|p| text.to_lowercase().starts_with(p));
+        if self.asked(f, tr("Şehir adı ya da takvim adresi (iCal)", "City name or calendar address (iCal)"), if link { tr("Ekle", "Add") } else { tr("Ara", "Search") }) {
+            if link { if !s.calendars.contains(&text) && s.calendars.len() < 12 { s.calendars.push(text.clone()); } self.add = Field::default(); } else { f.cx.agenda.find_town(&text); }
+        }
+        if !text.is_empty() && f.cx.agenda.towns_for == text {
+            let towns = f.cx.agenda.towns.clone();
+            if towns.is_empty() { f.note(tr("Böyle bir yer bulunamadı.", "No such place found.")); }
+            for (i, t) in towns.iter().enumerate().take(6) {
+                let l = f.r.cut_top(40.0);
+                let k = row(f.ui, id(("town", i)), l.inset_xy(0.0, 1.0), false);
+                let (ink, soft) = (f.ui.ink(), f.ui.soft());
+                f.ui.icon(icon::MAP_PIN, vec2(l.x + 26.0, l.cy()), 18.0, BLUE, Face::IconFill);
+                f.ui.text(&t.name, rect(l.x + 50.0, l.y, 220.0, l.h), &TextStyle::new(13.5, 560).color(ink));
+                let around = [t.region.as_str(), t.country.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
+                f.ui.text(&around, rect(l.x + 270.0, l.y, l.w - 284.0, l.h), &TextStyle::new(12.0, 480).color(soft).right());
+                if k.click { s.weather_place = Some(Place { name: t.name.clone(), latitude: t.latitude, longitude: t.longitude }); self.add = Field::default(); }
+            }
+        }
+        f.group(tr("Hava durumu", "Weather"));
+        match s.weather_place.clone() {
+            Some(p) => if f.button(&p.name, tr("open-meteo.com; yalnızca şehrin yaklaşık yeri sorulur", "open-meteo.com; only the city's rough place is asked for"), tr("Kaldır", "Remove"), None) { s.weather_place = None; },
+            None => f.note(tr("Yukarıya şehrinin adını yaz. Yerin kendiliğinden bulunmaz, sormadan hiçbir yere gitmez.", "Type your city above. Your place is never looked up by itself.")),
+        }
+        f.group(tr("Takvimler", "Calendars"));
+        for url in s.calendars.clone() {
+            let (name, ok) = f.cx.agenda.calendar(&url).unwrap_or((String::new(), true));
+            let host = url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or_default().to_owned();
+            let sub = if ok { host.clone() } else { tr("Okunamadı, yeniden denenecek", "Could not be read, will try again").into() };
+            if f.button(if name.is_empty() { &host } else { &name }, &sub, tr("Kaldır", "Remove"), None) { s.calendars.retain(|c| *c != url); }
+        }
+        f.note(tr("Google, Outlook ve iCloud takvimlerinin gizli iCal adresini yukarıya yapıştır. Adres yalnızca bu bilgisayarda durur; takvimler salt okunur.", "Paste the secret iCal address of a Google, Outlook or iCloud calendar above. It stays on this PC; calendars are read only."));
+        let all = [None, Some(0), Some(5), Some(10), Some(30)];
+        if let Some(i) = f.choose(tr("Etkinlikten önce haber ver", "Tell before an event"), "", &[tr("Yok", "Off"), tr("Anında", "At start"), "5", "10", "30"], index(&all, &s.remind_minutes)) { s.remind_minutes = all[i]; }
+    }
+
     fn shortcuts(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Adadaki kısayollar", "Shortcuts on the island"));
         let n = s.shortcuts.len();
@@ -373,10 +428,10 @@ impl View for SettingsView {
         let at = vec2(screen.area.cx() - w / 2.0 + self.moved.x, screen.area.cy() - h / 2.0 + self.moved.y);
         rect(at.x.round(), at.y.round(), w, h)
     }
-    fn opened(&mut self, _: &mut Cx) { (self.keys, self.taken, self.sure, self.starts) = (false, false, false, None); }
+    fn opened(&mut self, _: &mut Cx) { self.add = Field::default(); (self.keys, self.taken, self.sure, self.starts) = (false, false, false, None); }
     fn stays(&self) -> bool { true }
 
-    fn typed(&mut self, c: char, _: &mut Cx) { if self.page == Page::Shortcuts { self.add.typed(c); } }
+    fn typed(&mut self, c: char, _: &mut Cx) { if self.types() { self.add.typed(c); } }
     fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
         if self.keys {
             match k.code {
@@ -391,10 +446,12 @@ impl View for SettingsView {
             }
             return true;
         }
-        self.page == Page::Shortcuts && self.add.key(k)
+        if self.page == Page::Day && k.code == 0x0D { self.enter = true; return true; }
+        self.types() && self.add.key(k)
     }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
+        if let Some(p) = cx.settings_page.take() { self.page = p; }
         let all = room.all().inset(SIDE);
         ui.zoom(all.center(), 0.94 + 0.06 * room.open);
         let mut g = panel_glass(ui, cx, all, 28.0);
@@ -416,7 +473,7 @@ impl View for SettingsView {
             ui.icon(glyph, i.center(), 16.0, WHITE, Face::IconFill);
             let ink = ui.ink();
             ui.text(tr(turkish, english), rect(r.x + 44.0, r.y, r.w - 50.0, r.h), &TextStyle::new(13.5, 560).color(ink));
-            if t.click { self.page = page; self.content = 0.0; self.keys = false; self.sure = false; ui.s.scrolls.remove(&id(("settings", page))); }
+            if t.click { self.page = page; self.content = 0.0; self.keys = false; self.sure = false; self.add = Field::default(); ui.s.scrolls.remove(&id(("settings", page))); }
             y += 41.0;
         }
 
@@ -439,7 +496,7 @@ impl View for SettingsView {
         self.adding = false;
         match self.page {
             Page::General => self.general(&mut f, &mut s), Page::Dock => self.dock(&mut f, &mut s), Page::Bar => self.bar(&mut f, &mut s), Page::Island => self.island(&mut f, &mut s), Page::Player => self.player(&mut f, &mut s),
-            Page::Search => self.search(&mut f, &mut s), Page::Shortcuts => self.shortcuts(&mut f, &mut s), Page::Display => self.display(&mut f, &mut s), Page::About => self.about(&mut f, &mut s),
+            Page::Day => self.day(&mut f, &mut s), Page::Search => self.search(&mut f, &mut s), Page::Shortcuts => self.shortcuts(&mut f, &mut s), Page::Display => self.display(&mut f, &mut s), Page::About => self.about(&mut f, &mut s),
         }
         f.end();
         let content = f.r.y - top + 10.0;

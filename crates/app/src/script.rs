@@ -120,7 +120,31 @@ pub fn pretend_services(s: &mut crate::services::Services) {
         Arc::new(zei_content::Item::made_up(5, ago(9000), "Dosya Gezgini", false, zei_content::Kind::Files(Arc::new([r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()])))),
         text(6, 90000, "PowerShell", false, "git log --oneline --graph --all"),
     ]);
+    let note = |id, app: &str, name: &str, sec, title: &str, body: &str| Arc::new(zei_content::Notification { id, app_id: app.into(), app: name.into(), title: title.into(), body: if body.is_empty() { vec![] } else { vec![body.into()] }, at: ago(sec), icon: None });
+    s.notes_access = zei_content::Access::Allowed;
+    s.notifications = Arc::new([
+        note(1, "Brave", "Brave", 120, "Ayşe", "Akşam yemeği için saat yedide buluşalım mı? Yeni açılan yere gidebiliriz."), note(2, "Brave", "Brave", 900, "Ayşe", "Bir de fotoğrafları gönderir misin?"),
+        note(3, "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Not Defteri", 4000, "Dosya kaydedildi", ""), note(4, "Microsoft.Windows.Explorer", "Dosya Gezgini", 7300, "Kopyalama tamamlandı", "128 dosya Belgeler klasörüne kopyalandı."),
+    ]);
     s.stats = Some(zei_machine::stats::Stats { cpu: 0.23, cpu_temperature: Some(zei_machine::cpu_temp::Reading::Value(52.0)), memory: zei_machine::stats::Memory { used: 14 << 30, total: 32 << 30 }, gpu: Some(0.41), gpu_temperature: Some(48.0), network: None, disk: None });
+}
+
+pub fn pretend_agenda(a: &mut crate::agenda::Agenda) {
+    use zei_brain::{tasks::Book, weather::{Day, Forecast, Hour, Now}};
+    let now = crate::agenda::now();
+    a.book = Book::default();
+    let codes = [2u8, 2, 3, 61, 80, 3, 1, 0, 0, 71, 2, 3];
+    a.forecast = Some(Forecast {
+        now: Now { time: now, temperature: 9.0, feels_like: 7.0, humidity: 71.0, wind: 14.0, code: 2, day: true },
+        hours: (0..24).map(|i| Hour { time: now.plus(i * 3600), temperature: 9.0 - (i as f32 - 3.0).abs() * 0.4, rain: if (5..9).contains(&i) { 60.0 } else { 5.0 }, code: codes[i as usize / 2], day: (7..18).contains(&now.plus(i * 3600).hour()) }).collect(),
+        days: (0..7).map(|i| Day { date: now.date.plus(i), min: 3.0 + i as f32 * 0.6, max: 9.0 + (i % 3) as f32 * 1.4, rain: 20.0 * (i % 3) as f32, code: codes[i as usize + 3], sunrise: None, sunset: None }).collect(),
+        offset: 10800, zone: String::new(),
+    });
+    for line in ["bugün 23:30'da film gecesi 2 saat", "yarın 15'te dişçi 45 dk", "pazartesi 10:00'da toplantı 1 saat", "çarşamba 19'da akşam yemeği"] { let e = zei_brain::when::quick_add(line, now, true); a.book.add_event(&e); }
+    a.book.add("Sunumu bitir", Some(now.plus(86400)), true);
+    a.book.add("Ekmek al", None, false);
+    a.book.add("Kitabı geri ver", Some(now.plus(-86400)), true);
+    if let Some(i) = a.book.add("Faturayı öde", None, false) { a.book.toggle(i, now); }
 }
 
 /// A cover: a small bitmap file with a sunset in it.

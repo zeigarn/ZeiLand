@@ -17,6 +17,7 @@ pub enum Event {
     Seen,
     Keys,
     Services(crate::services::News),
+    Agenda(crate::agenda::News),
 }
 
 /// Windows that open over everything and close again.
@@ -89,6 +90,9 @@ pub struct Cx {
     /// The window it belongs to, and that it was asked for in this frame.
     pub tip_from: isize, pub tip_new: bool,
     pub services: crate::services::Services,
+    pub agenda: crate::agenda::Agenda,
+    /// The page the settings open on.
+    pub settings_page: Option<crate::settings_ui::Page>,
     pub island: crate::island::Live,
     /// The page the control centre opens on.
     pub control_page: crate::control::Page,
@@ -111,10 +115,15 @@ impl Cx {
         zei_shell::util::worker("icons", move || {
             while let Ok((key, source, tile)) = wanted.recv() { send(Event::Icon(key, crate::icons::load(&source, tile))); }
         });
+        let mut settings = settings;
+        if crate::host::on_stage() { settings.weather_place.get_or_insert(zei_core::settings::Place { name: "İstanbul".into(), latitude: 41.0, longitude: 29.0 }); }
+        let mail = post.clone();
         let services = crate::services::Services::start(&settings, crate::host::on_stage(), data.clone(), move |n| post(Event::Services(n)));
+        let mut agenda = crate::agenda::Agenda::new(&data, move |n| mail(Event::Agenda(n)));
+        if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake, again: None,
         };
         cx.pick_theme(false);
