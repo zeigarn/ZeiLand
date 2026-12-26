@@ -7,6 +7,7 @@ mod glass;
 mod gpu;
 mod icons;
 mod image;
+pub mod mark;
 mod paint;
 mod surface;
 

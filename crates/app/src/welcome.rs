@@ -59,7 +59,11 @@ impl View for Welcome {
             ui.save();
             ui.fade(a);
             match i {
-                0 => ui.text("Z", Rect::centered(at, 120.0, 120.0), &TextStyle::new(72.0, 850).center()),
+                0 => {
+                    let open = ui.spring_from(id("ring"), 0.0, 1.0, Feel::new(1.1, 0.95)).clamp(0.0, 1.0);
+                    ui.glow(vec2(at.x + 26.0, at.y - 26.0), 58.0, zei_gfx::mark::LIGHT.alpha(0.42 * open), Rect::centered(at, 118.0, 118.0), 29.0);
+                    ui.ring_sign(at, 60.0, zei_gfx::mark::LARGE, zei_gfx::mark::CREAM, zei_gfx::mark::LIGHT, open);
+                }
                 1 => for (j, own) in ["own:apps", "own:downloads", "own:settings", "own:bin"].into_iter().enumerate() { crate::icons::draw_own(ui, own, Rect::centered(vec2(at.x + (j as f32 - 1.5) * 72.0, at.y), 54.0, 54.0)); },
                 2 => {
                     ui.icon(icon::MUSIC_NOTES, vec2(at.x - 116.0, at.y), 26.0, rgb(0xFF375F), Face::IconFill);

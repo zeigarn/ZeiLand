@@ -283,7 +283,7 @@ impl Launcher {
                 find::Face::App(a) => if let Some(img) = cx.icon(a) { ui.image(&img, at, 1.0, 0.0); },
                 find::Face::File(f) => if let Some(img) = cx.file_icon(f) { ui.image(&img, at, 1.0, 0.0); },
                 find::Face::Sign(s) => { let ink = ui.ink(); ui.text(s, at.inset(-6.0), &TextStyle::new(size * 0.82, 480).color(ink).center()); }
-                find::Face::Glyph(g, c) => { ui.squircle(at, size * 0.24, *c); ui.icon(*g, at.center(), size * 0.58, WHITE, Face::IconFill); }
+                find::Face::Glyph(g, c) => ui.tile_of(at, *g, *c),
             }
             let left = r.x + size + if best { 22.0 } else { 26.0 };
             let (ink, soft) = (ui.ink(), ui.soft());

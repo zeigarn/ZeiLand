@@ -40,8 +40,7 @@ impl Form<'_, '_, '_> {
             self.r.cut_top(8.0);
             let l = self.r.cut_top(32.0);
             let i = Rect::centered(vec2(l.x + 24.0, l.cy()), 21.0, 21.0);
-            self.ui.squircle(i, 5.5, rgb(page.2));
-            self.ui.icon(page.1, i.center(), 13.5, WHITE, Face::IconFill);
+            self.ui.tile_of(i, page.1, rgb(page.2));
             let ink = self.ui.ink();
             self.ui.text(tr(page.3, page.4), rect(l.x + 42.0, l.y, l.w - 60.0, l.h), &TextStyle::new(13.5, 660).color(ink));
         }
@@ -495,8 +494,7 @@ impl SettingsView {
             let title = tr(turkish, english);
             if !f.shows(title, &there) { continue; }
             let r = f.line(title, &there);
-            f.ui.squircle(Rect::centered(vec2(r.right() - 108.0, r.cy()), 24.0, 24.0), 6.5, rgb(colour));
-            f.ui.icon(glyph, vec2(r.right() - 108.0, r.cy()), 15.0, WHITE, Face::IconFill);
+            f.ui.tile_of(Rect::centered(vec2(r.right() - 108.0, r.cy()), 24.0, 24.0), glyph, rgb(colour));
             if plain_button(f.ui, id(("card less", k as u8)), vec2(r.right() - 62.0, r.cy()), 14.0, icon::MINUS, Face::IconBold).click && let Some(c) = s.cards.iter().rev().find(|c| c.kind == k) { let n = c.id; f.cx.act(Action::Do(Box::new(move |cx| crate::cards::remove(cx, n)))); }
             if plain_button(f.ui, id(("card more", k as u8)), vec2(r.right() - 20.0, r.cy()), 16.0, icon::PLUS_CIRCLE, Face::IconFill).click { f.cx.act(Action::Do(Box::new(move |cx| crate::cards::add(cx, k)))); }
         }
@@ -822,8 +820,7 @@ impl SettingsView {
         f.r.cut_top(8.0);
         let l = f.r.cut_top(120.0);
         let at = Rect::centered(vec2(l.cx(), l.y + 40.0), 72.0, 72.0);
-        f.ui.squircle_gradient(at, 17.0, rgb(0x2C2C30), rgb(0x0A0A0C));
-        f.ui.text("Z", at, &TextStyle::new(42.0, 850).center());
+        f.ui.sign(at, false);
         let (ink, soft) = (f.ui.ink(), f.ui.soft());
         f.ui.text(&format!("ZeiLand {}", env!("CARGO_PKG_VERSION")), rect(l.x, l.y + 82.0, l.w, 22.0), &TextStyle::new(17.0, 680).color(ink).center());
         f.ui.text("ZEIGARN", rect(l.x, l.y + 104.0, l.w, 16.0), &TextStyle::new(11.5, 560).color(soft).center());
@@ -921,8 +918,7 @@ impl View for SettingsView {
             let r = rect(side.x + 8.0, y, side.w - 16.0, step - 3.0);
             let t = row(ui, id(("page", page)), r, page == self.page && !finding);
             let i = Rect::centered(vec2(r.x + 22.0, r.cy()), 25.0, 25.0);
-            ui.squircle(i, 6.5, rgb(color));
-            ui.icon(glyph, i.center(), 16.0, WHITE, Face::IconFill);
+            ui.tile_of(i, glyph, rgb(color));
             let ink = ui.ink();
             ui.text(tr(turkish, english), rect(r.x + 44.0, r.y, r.w - 50.0, r.h), &TextStyle::new(13.5, 560).color(ink));
             if t.click { (self.find, self.seeking) = (Field::default(), false); self.page = page; self.content = 0.0; self.keys = None; self.taken = None; zei_shell::keys::record(false); self.sure = false; self.add = Field::default(); ui.s.scrolls.remove(&id(("settings", page))); }

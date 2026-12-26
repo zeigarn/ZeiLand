@@ -1,6 +1,6 @@
 //! The bar along the top: the program in front on the left, the state of the machine on the right, the island between.
 use zei_core::{motion::Feel, *};
-use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
+use zei_gfx::{Face, Glass, Shape, TextStyle, icon, mark};
 use zei_shell::{tray::Press, windows as wins};
 
 use crate::{cx::{Action, Cx, Panel, Room, View}, menu::Menu, time, tr, ui::{Touch, Ui, id}};
@@ -62,7 +62,9 @@ impl View for Bar {
         let r = line(x, 38.0);
         let t = spot(ui, "zei", r, false);
         ui.call(id(("bar", "zei")), "ZeiLand");
-        ink.text(ui, "Z", r, TextStyle::new(17.0, 850).center());
+        let at = vec2(r.cx(), y);
+        ui.ring_sign(vec2(at.x, at.y + 0.7), 12.0, mark::SMALL, ink.shade, ink.shade, 1.0);
+        ui.ring_sign(at, 12.0, mark::SMALL, ink.main, mark::LIGHT, 1.0);
         if t.click || t.right { system_menu(cx, room.desktop(vec2(r.x + 110.0, HEIGHT + 4.0))); }
         x += r.w + 2.0;
 

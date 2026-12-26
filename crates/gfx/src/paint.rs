@@ -215,31 +215,40 @@ impl Painter<'_> {
         let point = |t: f32| { let (s, k) = (t * std::f32::consts::TAU).sin_cos(); vec2(at.x + s * radius, at.y - k * radius) };
         let _ = self.path(&[Seg::Move(point(from)), Seg::Arc(point(to), radius, sweep > 0.5)], false, Some(width), c);
     }
+    /// The colours of a light at `at` that ends at `reach`; every distance on the way there has its colour.
+    fn light(&mut self, at: Vec2, reach: f32, colours: &[(f32, Color)]) -> Option<ID2D1RadialGradientBrush> {
+        self.drawn = true;
+        let a = self.state.alpha;
+        let stops: Vec<D2D1_GRADIENT_STOP> = colours.iter().map(|(position, c)| D2D1_GRADIENT_STOP { position: *position, color: D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a * a } }).collect();
+        unsafe {
+            let d = self.gpu.0.d2d.clone();
+            let stops = windows::core::Interface::cast::<ID2D1RenderTarget>(&d).and_then(|t| t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)).ok()?;
+            d.CreateRadialGradientBrush(&D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: v(at), gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 }, radiusX: reach, radiusY: reach }, None, &stops).ok()
+        }
+    }
+    /// A soft light on a tile.
+    pub fn glow(&mut self, at: Vec2, reach: f32, c: Color, tile: Rect, radius: f32) {
+        let fall: Vec<(f32, Color)> = (0..=8).map(|i| { let k = i as f32 / 8.0; (k, c.fade((1.0 - k) * (1.0 - k) * (1.0 + 2.0 * k))) }).collect();
+        let Some(brush) = self.light(at, reach, &fall) else { return };
+        if let Ok(g) = self.geometry(&squircle(tile, radius), true, true) { unsafe { self.gpu.0.d2d.FillGeometry(&g, &brush, None) } }
+    }
+    /// A piece of a ring as `arc` draws it: `near` beside a light at `lamp`, and `c` from `reach` on.
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc_lit(&mut self, at: Vec2, radius: f32, width: f32, from: f32, to: f32, c: Color, near: Color, lamp: Vec2, reach: f32) {
+        let sweep = (to - from).clamp(0.0, 0.9995);
+        if sweep <= 0.0005 { return; }
+        let point = |t: f32| { let (s, k) = (t * std::f32::consts::TAU).sin_cos(); vec2(at.x + s * radius, at.y - k * radius) };
+        let fall: Vec<(f32, Color)> = (0..=6).map(|i| { let k = i as f32 / 6.0; (k, near.mix(c, k * k * (3.0 - 2.0 * k))) }).collect();
+        let Some(brush) = self.light(lamp, reach, &fall) else { return };
+        let segments = [Seg::Move(point(from)), Seg::Arc(point(to), radius, sweep > 0.5)];
+        if let Ok(g) = self.geometry(&segments, false, false) { unsafe { self.gpu.0.d2d.DrawGeometry(&g, &brush, width, &self.gpu.0.round_caps) } }
+    }
+
     /// A path of lines and curves, filled or drawn as a line of the given width.
     pub fn path(&mut self, segments: &[Seg], closed: bool, line: Option<f32>, c: Color) -> Result<()> {
+        let g = self.geometry(segments, closed, line.is_none())?;
+        let b = self.brush(c);
         unsafe {
-            let g = self.gpu.0.d2d_factory.CreatePathGeometry()?;
-            let sink = g.Open()?;
-            let mut open = false;
-            let end = if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN };
-            for s in segments {
-                match *s {
-                    Seg::Move(p) => {
-                        if open { sink.EndFigure(end); }
-                        sink.BeginFigure(v(p), if line.is_none() { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
-                        open = true;
-                    }
-                    Seg::Line(p) => sink.AddLine(v(p)),
-                    Seg::Curve(a, b, p) => sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(a), point2: v(b), point3: v(p) }),
-                    Seg::Arc(p, r, large) => sink.AddArc(&D2D1_ARC_SEGMENT {
-                        point: v(p), size: D2D_SIZE_F { width: r, height: r }, rotationAngle: 0.0, sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                        arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
-                    }),
-                }
-            }
-            if open { sink.EndFigure(end); }
-            sink.Close()?;
-            let b = self.brush(c);
             match line {
                 Some(w) => self.gpu.0.d2d.DrawGeometry(&g, &b, w, &self.gpu.0.round_caps),
                 None => self.gpu.0.d2d.FillGeometry(&g, &b, None),
@@ -270,23 +279,32 @@ impl Painter<'_> {
             }, None, &stops) else { return };
             match shape {
                 None => d.FillRoundedRectangle(&rounded(r, radius), &brush),
-                Some(path) => if let Ok(g) = self.geometry(&path) { d.FillGeometry(&g, &brush, None) },
+                Some(path) => if let Ok(g) = self.geometry(&path, true, true) { d.FillGeometry(&g, &brush, None) },
             }
         }
     }
-    fn geometry(&self, segments: &[Seg]) -> Result<ID2D1PathGeometry> {
+    fn geometry(&self, segments: &[Seg], closed: bool, filled: bool) -> Result<ID2D1PathGeometry> {
         unsafe {
             let g = self.gpu.0.d2d_factory.CreatePathGeometry()?;
             let sink = g.Open()?;
+            let mut open = false;
+            let end = if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN };
             for s in segments {
                 match *s {
-                    Seg::Move(p) => sink.BeginFigure(v(p), D2D1_FIGURE_BEGIN_FILLED),
+                    Seg::Move(p) => {
+                        if open { sink.EndFigure(end); }
+                        sink.BeginFigure(v(p), if filled { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+                        open = true;
+                    }
                     Seg::Line(p) => sink.AddLine(v(p)),
                     Seg::Curve(a, b, p) => sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(a), point2: v(b), point3: v(p) }),
-                    Seg::Arc(..) => {}
+                    Seg::Arc(p, r, large) => sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: v(p), size: D2D_SIZE_F { width: r, height: r }, rotationAngle: 0.0, sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                    }),
                 }
             }
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if open { sink.EndFigure(end); }
             sink.Close()?;
             Ok(windows::core::Interface::cast(&g)?)
         }
@@ -317,7 +335,7 @@ impl Painter<'_> {
             let Ok(brush) = d.CreateBitmapBrush(&img.bitmap, Some(&D2D1_BITMAP_BRUSH_PROPERTIES1 {
                 extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
             }), Some(&D2D1_BRUSH_PROPERTIES { opacity: a, transform })) else { return };
-            if let Ok(g) = self.geometry(&squircle(r, radius)) { d.FillGeometry(&g, &brush, None); }
+            if let Ok(g) = self.geometry(&squircle(r, radius), true, true) { d.FillGeometry(&g, &brush, None); }
         }
     }
 
