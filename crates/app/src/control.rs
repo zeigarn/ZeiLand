@@ -327,7 +327,7 @@ impl View for Control {
     fn area(&mut self, cx: &mut Cx, screen: &Screen, at: At) -> Rect {
         let k = screen.scale;
         let (w, h) = ((WIDE + SIDE * 2.0) * k, (720.0f32.min(screen.area.h / k - 60.0) + SIDE * 2.0) * k);
-        let x = (at.x - w + (SIDE + 6.0) * k).clamp(screen.area.x, screen.area.right() - w + (SIDE - 10.0) * k);
+        let x = within(at.x - w + (SIDE + 6.0) * k, screen.area.x, screen.area.right() - w + (SIDE - 10.0) * k);
         let y = screen.area.y + (if cx.settings.bar { bar::HEIGHT } else { 0.0 } + 10.0 - SIDE) * k;
         rect(x.round(), y.round(), w.round(), h.round())
     }
@@ -361,7 +361,7 @@ impl View for Control {
         }
         if grow > 0.01 {
             let most = room.h - SIDE * 2.0;
-            let tall = ui.spring(id(("page", self.last)), self.content.clamp(120.0, most), Feel::new(0.3, 0.95));
+            let tall = ui.spring(id(("page", self.last)), within(self.content, 120.0, most), Feel::new(0.3, 0.95));
             let to = rect(o.x, o.y, WIDE, tall);
             let k = grow.clamp(0.0, 1.06);
             let f = self.from;

@@ -83,6 +83,8 @@ pub fn pretend_windows(cx: &mut Cx) {
     cx.windows.list = titles.iter().enumerate().filter(|(_, t)| cx.apps.by_id(t.0).is_some()).map(|(i, t)| Win {
         hwnd: -(i as isize) - 10, title: t.1.into(), app: t.0.into(), program: None, pid: 0, minimized: false, screen,
     }).collect();
+    // `--many`: a program with more windows than fit beside each other.
+    if std::env::args().any(|a| a == "--many") { let w = cx.windows.list.iter().find(|w| w.app == "Brave").cloned(); cx.windows.list.extend(w.into_iter().flat_map(|w| (0..30).map(move |i| Win { hwnd: -100 - i, title: format!("{} {i}", w.title), ..w.clone() }))); }
     cx.windows.recent = cx.windows.list.iter().map(|w| w.hwnd).collect();
     cx.windows.active = cx.windows.recent.get(1).copied().unwrap_or(0);
 }

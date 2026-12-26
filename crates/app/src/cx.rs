@@ -6,7 +6,7 @@ use zei_core::{Pixels, Rect, Settings, Vec2, settings::Look};
 use zei_gfx::{Backdrop, Gpu, Image};
 use zei_shell::{App, Apps, Screen, Windows, tray::TrayIcon, wallpaper::Wallpaper};
 
-use crate::{host::{KeyPress, Wake}, menu::Menu};
+use crate::{host::KeyPress, menu::Menu};
 
 /// What other threads tell us.
 pub enum Event {
@@ -24,6 +24,8 @@ pub enum Event {
     Starts(bool),
     /// Another copy of the program is taking our place.
     Replaced,
+    /// The graphics card starts anew: nothing we made on it is left.
+    Lost,
     /// The user chose a GIF, or none.
     Picked(Option<PathBuf>),
 }
@@ -60,6 +62,8 @@ pub enum Action {
     MoveIsland,
     /// Starts again as administrator.
     Elevate,
+    /// Starts again: the graphics card did.
+    Renew,
     Quit,
     Do(Box<dyn FnOnce(&mut Cx)>),
 }
@@ -97,6 +101,10 @@ pub struct Cx {
     /// The preview has the pointer: it must not close.
     pub preview_held: bool,
     pub tray: Vec<TrayIcon>,
+    /// Where they stand on the desktop.
+    pub tray_place: Rect,
+    /// A game or a film fills a screen; nothing of ours can be seen there.
+    pub full: bool,
     pub switch: crate::switcher::Switch,
     /// The words under the pointer, and since when it rests there.
     pub tip: Option<(String, At, Instant)>,
@@ -122,13 +130,12 @@ pub struct Cx {
     icons: HashMap<String, Option<Image>>,
     asked: HashSet<String>,
     icon_thread: std::sync::mpsc::Sender<(String, String, bool)>,
-    pub wake: Wake,
     /// When the next frame is due even if nothing happens (a clock, a blinking cursor).
     pub again: Option<Instant>,
 }
 
 impl Cx {
-    pub fn new(gpu: Gpu, settings: Settings, trying: bool, data: PathBuf, wake: Wake, post: impl Fn(Event) + Send + Sync + Clone + 'static) -> Cx {
+    pub fn new(gpu: Gpu, settings: Settings, trying: bool, data: PathBuf, post: impl Fn(Event) + Send + Sync + Clone + 'static) -> Cx {
         let (icon_thread, wanted) = std::sync::mpsc::channel::<(String, String, bool)>();
         let send = post.clone();
         zei_shell::util::worker("icons", move || {
@@ -142,8 +149,8 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
-            icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake, again: None,
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);
         cx
@@ -184,7 +191,6 @@ impl Cx {
         let image = px.and_then(|p| self.gpu.image(&p).ok());
         self.icons.insert(key, image);
     }
-    pub fn forget_icons(&mut self) { self.icons.clear(); self.asked.clear(); }
 
     /// The picture of the GIF that stands now. Read only when it is first asked for.
     pub fn gif_now(&mut self) -> Option<Image> {

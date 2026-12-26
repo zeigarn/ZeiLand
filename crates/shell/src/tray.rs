@@ -31,12 +31,8 @@ pub struct TrayIcon {
     version: u32,
 }
 
-/// A balloon a program shows through its icon.
-#[derive(Clone, Debug)]
-pub struct Balloon { pub title: String, pub text: String, pub program: String }
-
 #[derive(Default)]
-struct State { icons: Vec<TrayIcon>, balloons: Vec<Balloon>, dirty: bool, place: Rect }
+struct State { icons: Vec<TrayIcon>, dirty: bool, place: Rect }
 
 thread_local! { static STATE: RefCell<State> = RefCell::default(); }
 
@@ -86,10 +82,8 @@ fn receive(s: &Sent) -> bool {
             None => {
                 if !unsafe { IsWindow(Some(hwnd(owner))) }.as_bool() { return false; }
                 let program = process_path(window_process(hwnd(owner))).and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())).unwrap_or_default();
-                // Windows' own icons (sound, network, power, location) are part of our bar already.
-                let hidden = false;
                 st.icons.push(TrayIcon {
-                    key: format!("{program}:{}", guid.map_or(s.id.to_string(), |g| format!("{g:?}"))), owner, id: s.id, guid, tip: String::new(), hidden,
+                    key: format!("{program}:{}", guid.map_or(s.id.to_string(), |g| format!("{g:?}"))), owner, id: s.id, guid, tip: String::new(), hidden: false,
                     picture: None, changed: 0, message: 0, version: 0,
                 });
                 st.icons.len() - 1
@@ -105,10 +99,11 @@ fn receive(s: &Sent) -> bool {
             i.picture = if s.icon == 0 { None } else { icon_pixels(HICON(s.icon as i32 as isize as _)) };
             i.changed += 1;
         }
-        let words = (s.flags & NIF_INFO.0 != 0 && s.info[0] != 0).then(|| Balloon { title: wide(&s.title), text: wide(&s.info), program: i.key.split(':').next().unwrap_or_default().into() });
-        st.balloons.extend(words);
+        // Changed before we ever heard of it: said to be unknown, a program adds it anew with all that belongs to it.
+        // (Balloons need nothing here: Windows' taskbar gets everything too and shows them as notifications.)
+        let whole = i.message != 0;
         st.dirty = true;
-        true
+        whole
     })
 }
 
@@ -188,7 +183,6 @@ impl Tray {
             Some(s.icons.iter().filter(|i| !i.hidden && i.picture.is_some()).cloned().collect())
         })
     }
-    pub fn balloons(&self) -> Vec<Balloon> { STATE.with_borrow_mut(|s| std::mem::take(&mut s.balloons)) }
     /// Where our icons stand on the desktop, for programs that open something next to theirs.
     pub fn set_place(&self, r: Rect) { STATE.with_borrow_mut(|s| s.place = r); }
 }

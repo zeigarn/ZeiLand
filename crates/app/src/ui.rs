@@ -12,7 +12,7 @@ pub fn id(of: impl Hash) -> Id { let mut h = DefaultHasher::new(); of.hash(&mut 
 pub enum Button { Left, Right, Middle }
 
 #[derive(Clone, Copy, Debug)]
-pub enum Pointer { Move(Vec2), Leave, Down(Button, Vec2), Up(Button, Vec2), Wheel(Vec2, f32) }
+pub enum Pointer { Move(Vec2), Leave, /** Taken away while a button was held. */ Cancel, Down(Button, Vec2), Up(Button, Vec2), Wheel(Vec2, f32) }
 
 /// What the pointer does to one place this frame.
 #[derive(Clone, Copy, Default, Debug)]
@@ -60,6 +60,7 @@ impl UiState {
                 true
             }
             Pointer::Leave => { self.inside = false; self.hot = None; true }
+            Pointer::Cancel => { let held = self.held.is_some(); self.cancel(); held }
             Pointer::Down(b, p) => {
                 self.mouse = p;
                 self.inside = true;

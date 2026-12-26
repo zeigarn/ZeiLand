@@ -123,7 +123,8 @@ impl Field {
     }
     pub fn insert(&mut self, s: &str) {
         self.cut();
-        for c in s.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()) { self.chars.insert(self.cursor, c); self.cursor += 1; }
+        // A field is no place for a whole document: measuring it for every frame would stop everything.
+        for c in s.chars().take(2000usize.saturating_sub(self.chars.len())).map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()) { self.chars.insert(self.cursor, c); self.cursor += 1; }
     }
     pub fn typed(&mut self, c: char) -> bool {
         if c.is_control() { return false; }

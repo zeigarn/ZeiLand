@@ -32,7 +32,6 @@ pub struct Hit { pub title: String, pub sub: String, pub face: Face, pub group: 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode { #[default] All, Apps, Files, Actions }
 
-const GREY: Color = rgb(0x8E8E93);
 
 pub fn search(cx: &mut Cx, query: &str, mode: Mode) -> Vec<Hit> {
     let q = query.trim();
@@ -154,7 +153,6 @@ pub fn run(cx: &mut Cx, hit: &Run, other: bool) {
     }
 }
 
-pub fn grey(g: char) -> Face { Face::Glyph(g, GREY) }
 
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use windows::{
     Win32::{
-        Foundation::HMODULE,
+        Foundation::{HANDLE, HMODULE, WAIT_OBJECT_0},
         Graphics::{
             Direct2D::{Common::*, *},
             Direct3D::*,
@@ -10,9 +10,8 @@ use windows::{
             DirectComposition::*,
             DirectWrite::*,
             Dxgi::*,
-            Imaging::*,
         },
-        System::Com::*,
+        System::{Com::*, Threading::*},
     },
     core::{Interface, Result},
 };
@@ -31,7 +30,8 @@ pub(crate) struct Inner {
     pub d2d_factory: ID2D1Factory1,
     pub d2d: ID2D1DeviceContext,
     pub comp: Option<IDCompositionDesktopDevice>,
-    pub wic: IWICImagingFactory,
+    /// Drawn by the processor, for want of a card.
+    pub soft: bool,
     pub fonts: RefCell<Fonts>,
     pub glass: GlassPipeline,
     pub brush: ID2D1SolidColorBrush,
@@ -57,7 +57,7 @@ impl Gpu {
 
             let write: IDWriteFactory6 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
             let comp = if on_screen { Some(DCompositionCreateDevice2(&dxgi)?) } else { None };
-            let wic = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let soft = dxgi.GetAdapter()?.cast::<IDXGIAdapter1>()?.GetDesc1().is_ok_and(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0);
             let brush = d2d.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, None)?;
             let round_caps = d2d_factory.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 {
                 startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND,
@@ -65,13 +65,23 @@ impl Gpu {
             }, None)?.cast()?;
             let glass = GlassPipeline::new(&d3d)?;
             Ok(Gpu(Rc::new(Inner {
-                fonts: RefCell::new(Fonts::new(write)?), d3d, ctx, dxgi, factory, d2d_factory, d2d, comp, wic, glass, brush, round_caps,
+                fonts: RefCell::new(Fonts::new(write)?), d3d, ctx, dxgi, factory, d2d_factory, d2d, comp, soft, glass, brush, round_caps,
             })))
         }
     }
 
     /// The device went away (driver update, card reset): everything has to be made anew.
-    pub fn is_lost(&self) -> bool { unsafe { self.0.d3d.GetDeviceRemovedReason().is_err() } }
+    pub fn is_lost(&self) -> bool { unsafe { self.0.d3d.GetDeviceRemovedReason().is_err() || self.0.soft && !self.0.factory.IsCurrent().as_bool() } }
+
+    /// Calls `then` from another thread the moment that happens, even while nothing is drawn.
+    pub fn when_lost(&self, then: impl FnOnce() + Send + 'static) {
+        unsafe {
+            let (Ok(d), Ok(gone)) = (self.0.d3d.cast::<ID3D11Device4>(), CreateEventW(None, true, false, None)) else { return };
+            if d.RegisterDeviceRemovedEvent(gone).is_err() { return; }
+            let gone = gone.0 as usize;
+            let _ = std::thread::Builder::new().name("card".into()).stack_size(64 << 10).spawn(move || { if WaitForSingleObject(HANDLE(gone as _), INFINITE) == WAIT_OBJECT_0 { then(); } });
+        }
+    }
 
     pub fn commit(&self) -> Result<()> {
         match &self.0.comp { Some(c) => unsafe { c.Commit() }, None => Ok(()) }

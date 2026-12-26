@@ -236,10 +236,32 @@ pub fn full_screen() -> Option<isize> {
     }
 }
 
-/// Ends a program without asking it; unsaved work is lost.
 /// A game has the screen for itself alone: nothing of ours can show over it, and trying may knock it out of full screen.
 pub fn holds_the_screen() -> bool { unsafe { ::windows::Win32::UI::Shell::SHQueryUserNotificationState() }.is_ok_and(|s| s == ::windows::Win32::UI::Shell::QUNS_RUNNING_D3D_FULL_SCREEN) }
 
+/// The process to end when a window's program hangs. None for Explorer, which is the desktop too, and for the frame
+/// that all Store apps share, unless the app inside it can be told apart.
+pub fn ending(h: isize) -> Option<u32> {
+    unsafe extern "system" fn inside(h: HWND, found: LPARAM) -> BOOL {
+        let (frame, other) = unsafe { &mut *(found.0 as *mut (u32, u32)) };
+        let pid = window_process(h);
+        if pid != *frame { *other = pid; }
+        BOOL::from(*other == 0)
+    }
+    let pid = window_process(hwnd(h));
+    let name = process_path(pid)?.file_name()?.to_string_lossy().to_lowercase();
+    match name.as_str() {
+        "explorer.exe" => None,
+        "applicationframehost.exe" => {
+            let mut found = (pid, 0u32);
+            let _ = unsafe { EnumChildWindows(Some(hwnd(h)), Some(inside), LPARAM(&raw mut found as isize)) };
+            (found.1 != 0).then_some(found.1)
+        }
+        _ => Some(pid),
+    }
+}
+
+/// Ends a program without asking it; unsaved work is lost.
 pub fn end_process(pid: u32) {
     if pid == 0 || pid == std::process::id() { return; }
     unsafe {

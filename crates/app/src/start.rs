@@ -48,12 +48,21 @@ impl Drop for Only { fn drop(&mut self) { unsafe { let _ = ReleaseMutex(self.0);
 
 pub fn only(args: &[String]) -> Option<Only> {
     unsafe {
-        let h = CreateMutexW(None, true, w!("Local\\ZeiLand")).ok()?;
-        if GetLastError() != ERROR_ALREADY_EXISTS { return Some(Only(h)); }
         // Started to take the place of one that is just leaving.
         let ms = if args.iter().any(|a| a == elevation::RESTART || a == "--after-crash") { 10_000 } else { 0 };
-        if matches!(WaitForSingleObject(h, ms), WAIT_OBJECT_0 | WAIT_ABANDONED) { return Some(Only(h)); }
-        let _ = CloseHandle(h);
+        let since = std::time::Instant::now();
+        loop {
+            match CreateMutexW(None, true, w!("Local\\ZeiLand")) {
+                Ok(h) => {
+                    if GetLastError() != ERROR_ALREADY_EXISTS || matches!(WaitForSingleObject(h, ms), WAIT_OBJECT_0 | WAIT_ABANDONED) { return Some(Only(h)); }
+                    let _ = CloseHandle(h);
+                    break;
+                }
+                // It runs as administrator and we do not.
+                Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => if since.elapsed().as_millis() > ms as u128 { break; } else { std::thread::sleep(Duration::from_millis(100)); },
+                Err(_) => return None,
+            }
+        }
         if let Some(h) = running() {
             // It may take the front: we were started by the user just now.
             let mut pid = 0;

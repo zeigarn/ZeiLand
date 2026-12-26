@@ -1,6 +1,6 @@
 //! Our windows and the loop that feeds them. Windows' messages are only noted down here; the program works through
 //! them afterwards, so nothing of ours ever runs in the middle of something else.
-use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, time::Instant};
 
 use windows::{
     Win32::{
@@ -35,6 +35,7 @@ pub enum Raw {
 thread_local! {
     static QUEUE: RefCell<VecDeque<Raw>> = const { RefCell::new(VecDeque::new()) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
+    static LETTING_GO: Cell<bool> = const { Cell::new(false) };
     /// Answers messages that need one at once (another program is waiting): the tray host.
     pub static ANSWER: RefCell<Option<Box<dyn Fn(u32, usize, isize) -> Option<isize>>>> = const { RefCell::new(None) };
 }
@@ -47,6 +48,8 @@ pub fn hear(window: isize, f: impl Fn(u32, usize, isize) + 'static) { HEAR.set(S
 /// Set while the program plays on a stage of its own (for tests and pictures): nothing appears on the real screen,
 /// nothing takes the keyboard, and the pointer is a pretended one.
 pub static STAGE: AtomicBool = AtomicBool::new(false);
+/// For tests that look at the real screen: nothing hides from pictures.
+pub static SEEN: AtomicBool = AtomicBool::new(false);
 pub fn on_stage() -> bool { STAGE.load(Ordering::Relaxed) }
 
 thread_local! { static DROPPED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(vec![]) }; }
@@ -78,9 +81,13 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 pointer(Pointer::Down(if m == WM_LBUTTONDOWN { Button::Left } else if m == WM_RBUTTONDOWN { Button::Right } else { Button::Middle }, at()));
             }
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
-                let _ = ReleaseCapture();
                 pointer(Pointer::Up(if m == WM_LBUTTONUP { Button::Left } else if m == WM_RBUTTONUP { Button::Right } else { Button::Middle }, at()));
+                LETTING_GO.set(true);
+                let _ = ReleaseCapture();
+                LETTING_GO.set(false);
             }
+            // Somebody else took the pointer while a button was held: the release will never come.
+            WM_CAPTURECHANGED => if !LETTING_GO.get() && lp.0 != h.0 as isize { pointer(Pointer::Cancel); },
             WM_MOUSEWHEEL => {
                 let mut p = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: (lp.0 >> 16 & 0xFFFF) as i16 as i32 };
                 let _ = ScreenToClient(h, &mut p);
@@ -125,7 +132,7 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 HEAR.with(|f| if let Ok(f) = f.try_borrow() && let Some((w, f)) = &*f && *w == id { f(m, wp.0, lp.0); });
                 if let Some(answer) = ANSWER.try_with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().and_then(|f| f(m, wp.0, lp.0)))).ok().flatten() { return LRESULT(answer); }
                 if m >= WM_APP || m == taskbar_created() || matches!(m, WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DEVICECHANGE | WM_POWERBROADCAST | WM_INPUT | WM_HOTKEY | WM_CLIPBOARDUPDATE
-                    | WM_THEMECHANGED | WM_DPICHANGED | WM_DWMCOLORIZATIONCOLORCHANGED | WM_WTSSESSION_CHANGE | WM_ENDSESSION | WM_INPUTLANGCHANGE | WM_TIMER) {
+                    | WM_THEMECHANGED | WM_DPICHANGED | WM_DWMCOLORIZATIONCOLORCHANGED | WM_DWMCOMPOSITIONCHANGED | WM_WTSSESSION_CHANGE | WM_ENDSESSION | WM_INPUTLANGCHANGE | WM_TIMER) {
                     push(Raw::Other(id, m, wp.0, lp.0));
                 }
             }
@@ -163,14 +170,15 @@ pub struct Window {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind { /** Never takes the keyboard. */ Passive, /** Can be typed into. */ Active }
+pub enum Kind { /** Never takes the keyboard. */ Passive, /** Can be typed into. */ Active, /** Nothing but a picture: the pointer goes through it. */ Ghost }
 
 impl Window {
     pub fn new(gpu: &Gpu, title: &str, area: Rect, scale: f32, kind: Kind, topmost: bool) -> Result<Window> {
         unsafe {
             let mut ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW;
             if topmost { ex |= WS_EX_TOPMOST; }
-            if kind == Kind::Passive { ex |= WS_EX_NOACTIVATE; }
+            if kind != Kind::Active { ex |= WS_EX_NOACTIVATE; }
+            if kind == Kind::Ghost { ex |= WS_EX_LAYERED | WS_EX_TRANSPARENT; }
             let title = windows::core::HSTRING::from(title);
             let h = CreateWindowExW(ex, CLASS, &title, WS_POPUP, area.x as i32, area.y as i32, area.w as i32, area.h as i32, None, None,
                 Some(GetModuleHandleW(None)?.into()), None)?;
@@ -233,6 +241,7 @@ impl Window {
 
     /// Leaves it out of pictures taken of the screen, so the glass does not see itself.
     pub fn hide_from_capture(&self, on: bool) {
+        if SEEN.load(std::sync::atomic::Ordering::Relaxed) { return; }
         unsafe { let _ = SetWindowDisplayAffinity(self.h(), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }); }
     }
 }
@@ -256,7 +265,6 @@ impl<T: Send + 'static> Mail<T> {
         let event = unsafe { CreateEventW(None, false, false, None)? };
         Ok(Mail { sender, receiver, wake: Wake(Arc::new(OwnedEvent(event))) })
     }
-    pub fn wake(&self) -> Wake { self.wake.clone() }
     pub fn take(&self) -> Option<T> { self.receiver.try_recv().ok() }
     /// A sender that also wakes us.
     pub fn post(&self) -> impl Fn(T) + Send + Sync + Clone + 'static {
@@ -319,13 +327,12 @@ pub fn frame_time(last: &mut Option<Instant>, hz: u32) -> f32 {
     if dt > 0.1 { usual } else { dt.max(0.0005) }
 }
 
-pub fn soon(d: u64) -> Instant { Instant::now() + Duration::from_millis(d) }
-
 /// A window nobody sees, for what Windows tells every program.
 pub fn listener() -> Result<isize> {
     unsafe {
         let h = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("ZeiLand Host"), WS_POPUP, 0, 0, 0, 0, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
-        let _ = ChangeWindowMessageFilterEx(h, taskbar_created(), MSGFLT_ALLOW, None);
+        // Also from programs with fewer rights than we may have.
+        for m in [taskbar_created(), crate::start::show_message()] { let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None); }
         Ok(h.0 as isize)
     }
 }

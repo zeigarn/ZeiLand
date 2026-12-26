@@ -100,6 +100,7 @@ impl View for Bar {
         if t.click { cx.act(Action::Toggle(Panel::Control, room.desktop(vec2(r.right(), HEIGHT)))); }
         x -= r.w + 2.0;
 
+        if cx.settings.bar_stats { cx.services.want_stats(); }
         for s in crate::services::status(cx) {
             let style = TextStyle::new(12.5, 600).tabular();
             let w = if s.text.is_empty() { 30.0 } else { ui.measure(&s.text, &style).x + if s.glyph.is_some() { 36.0 } else { 16.0 } };
@@ -121,6 +122,7 @@ impl View for Bar {
             ink.icon(ui, if self.all_tray { icon::CARET_RIGHT } else { icon::CARET_LEFT }, vec2(r.cx(), y), 11.0, Face::IconBold);
             if t.click { self.all_tray = !self.all_tray; }
             x -= 26.0;
+            let right = x;
             for i in icons.iter().rev() {
                 let kept = pinned.contains(&i.key);
                 let on = if kept { 1.0 } else { turn };
@@ -130,7 +132,9 @@ impl View for Bar {
                 let key = format!("tray {}", i.key);
                 let t = spot(ui, &key, r, false);
                 let picture = i.picture.clone();
-                if let Some(img) = cx.picture(&format!("tray:{}:{}", i.key, i.changed), move || picture) {
+                let name = format!("tray:{}:{}", i.key, i.changed);
+                if !cx.has_picture(&name) { cx.forget_pictures(&format!("tray:{}:", i.key)); }
+                if let Some(img) = cx.picture(&name, move || picture) {
                     ui.save();
                     ui.fade(on);
                     ui.image(&img, Rect::centered(vec2(r.cx(), y), 16.0, 16.0), 1.0, 0.0);
@@ -150,6 +154,9 @@ impl View for Bar {
                 if t.hot && !i.tip.is_empty() { cx.tip(&i.tip, at); }
                 x -= w;
             }
+            // Programs that open something at their icon ask where it is.
+            let (a, b) = (room.desktop(vec2(x.min(right - 28.0), 0.0)), room.desktop(vec2(right, HEIGHT)));
+            cx.tray_place = rect(a.x, a.y, b.x - a.x, b.y - a.y);
         }
         Some(rect(0.0, 0.0, room.w, HEIGHT + if cx.settings.bar_glass { 10.0 } else { 0.0 }))
     }
@@ -186,9 +193,9 @@ pub fn app_menu(cx: &mut Cx, app: &str, front: Option<isize>, at: crate::cx::At,
     });
     if !windows.is_empty() {
         let all: Vec<isize> = windows.iter().map(|w| w.0).collect();
-        let pid = cx.windows.get(all[0]).map_or(0, |w| w.pid);
-        m = m.rule().item(icon::X, if all.len() > 1 { tr("Tüm pencereleri kapat", "Close all windows") } else { tr("Kapat", "Close") }, move |_| for h in all { wins::close(h) })
-            .danger(icon::STOP, tr("Zorla kapat", "Force quit"), move |_| wins::end_process(pid));
+        let ending = wins::ending(all[0]);
+        m = m.rule().item(icon::X, if all.len() > 1 { tr("Tüm pencereleri kapat", "Close all windows") } else { tr("Kapat", "Close") }, move |_| for h in all { wins::close(h) });
+        if let Some(pid) = ending { m = m.danger(icon::STOP, tr("Zorla kapat", "Force quit"), move |_| wins::end_process(pid)); }
     }
     m.open(cx, at);
 }

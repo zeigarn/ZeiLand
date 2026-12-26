@@ -355,10 +355,11 @@ impl SettingsView {
         let q = q.trim();
         if q.is_empty() { return; }
         let mut found: Vec<(Shortcut, String)> = vec![];
+        // (A path on another computer is taken as it is: asking for it could take long.)
         let path = std::path::Path::new(q);
-        if q.contains(['\\', '/']) && path.is_absolute() && path.exists() {
+        if q.contains(['\\', '/']) && path.is_absolute() && (q.starts_with(r"\\") || path.exists()) {
             let name = path.file_stem().map_or(q.into(), |n| n.to_string_lossy().into_owned());
-            found.push((Shortcut { kind: if path.is_dir() { ShortcutKind::Folder } else { ShortcutKind::File }, target: q.into(), name }, tr("Dosya", "File").into()));
+            found.push((Shortcut { kind: if if q.starts_with(r"\\") { path.extension().is_none() } else { path.is_dir() } { ShortcutKind::Folder } else { ShortcutKind::File }, target: q.into(), name }, tr("Dosya", "File").into()));
         } else if q.contains('.') && !q.contains(' ') {
             let bare = q.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
             found.push((Shortcut { kind: ShortcutKind::Website, target: if q.contains("://") { q.into() } else { format!("https://{q}") }, name: bare.split('/').next().unwrap_or(bare).into() }, tr("Site", "Website").into()));

@@ -155,7 +155,7 @@ impl Services {
             if let Some(w) = &self.wireless { w.enable(true); }
             self.air.clear();
         }
-        let limits = Limits { count: s.clipboard_keep as usize, ..Limits::default() };
+        let limits = Limits { count: s.clipboard_keep as usize, pictures: s.clipboard_pictures, ..Limits::default() };
         if s.clipboard != self.clipboard.is_some() {
             self.clipboard = s.clipboard.then(|| Clipboard::start(self.data.join("clipboard"), limits, self.sink(News::Clip)));
             if self.clipboard.is_none() { self.clips = Arc::new([]); }
@@ -209,13 +209,11 @@ impl Services {
 
     pub fn set_volume(&mut self, v: f32) { self.volume.level = v; if v > 0.0 { self.volume.muted = false; } if let Some(a) = &self.audio { a.set_volume(v); } }
     pub fn nudge(&self, by: f32) { if let Some(a) = &self.audio { a.nudge(by); } }
-    pub fn toggle_sound(&mut self) { self.volume.muted ^= true; if let Some(a) = &self.audio { a.set_muted(self.volume.muted); } }
     pub fn toggle_mic(&self) { if let Some(a) = &self.audio { a.toggle_microphone(); } }
     pub fn use_device(&self, id: &str) { if let Some(a) = &self.audio { a.set_default(id); } }
     pub fn set_app_volume(&self, id: &str, v: f32) { if let Some(a) = &self.audio { a.set_app_volume(id, v); } }
     pub fn set_app_muted(&self, id: &str, m: bool) { if let Some(a) = &self.audio { a.set_app_muted(id, m); } }
     pub fn play(&self, c: PlayerCommand) { if let (Some(a), Some(p)) = (&self.audio, &self.player) { a.control(p.id, c); } }
-    pub fn play_on(&self, id: u32, c: PlayerCommand) { if let Some(a) = &self.audio { a.control(id, c); } }
 
     // ---- Network, Bluetooth, screens, drives ----
 
@@ -240,7 +238,6 @@ impl Services {
     pub fn refresh_air(&self) { if let Some(w) = &self.wireless { w.refresh_if_stale(); } }
     pub fn close_app(&self, app: &processes::App) { if let Some(m) = &self.monitor { if app.closing || !app.has_window { m.end_task(app); } else { m.close(app); } } }
     pub fn answer_zei(&self, r: assistant::Reply) { if let Some(z) = &self.zei { z.send(r); } }
-    pub fn zei_there(&self) -> bool { self.zei.as_ref().is_some_and(|z| z.connected()) }
 
     /// Percent of the default output if it is a Bluetooth device.
     pub fn output(&self) -> Option<&Device> { self.outputs.iter().find(|d| d.default) }
@@ -425,7 +422,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
                 let app = n.app_id.clone();
                 let code = zei_brain::codes::login_code(&format!("{} {}", n.title, n.body.join(" ")));
                 let mut notice = Notice::long("note", face, if n.title.is_empty() { n.app.clone() } else { n.title.clone() }).sub(n.body.first().cloned().unwrap_or_else(|| n.app.clone())).seconds(5.0);
-                if let Some(c) = code { notice = notice.seconds(12.0).button(format!("{} {c}", tr("Kopyala", "Copy")), move |_| crate::clip_text::set(&c)); }
+                if let Some(c) = code { notice = notice.seconds(12.0).button(format!("{} {c}", tr("Kopyala", "Copy")), move |_| crate::clip_text::set_private(&c)); }
                 cx.island.tell(notice.button(tr("Aç", "Open"), move |cx| open_app(cx, &app)));
             }
         }
@@ -635,20 +632,28 @@ pub fn command(cx: &mut Cx, key: &str) {
         _ => {}
     }
 }
-pub fn start_timer(cx: &mut Cx, seconds: u64) { cx.services.timer = Some(Timer::new((seconds > 0).then(|| Duration::from_secs(seconds)))); cx.services.rung = None; }
+pub fn start_timer(cx: &mut Cx, seconds: u64) { if cx.services.rung.is_some() { stop_ringing(cx); } cx.services.timer = Some(Timer::new((seconds > 0).then(|| Duration::from_secs(seconds)))); }
 
 /// The time is up: rings until someone says it is good.
 pub fn watch_timer(cx: &mut Cx) -> Option<Instant> {
+    // Nobody there: the words stay, the noise ends.
+    const LONG: Duration = Duration::from_secs(180);
+    if let Some(t) = cx.services.rung { if t.elapsed() < LONG { return Some(t + LONG); } cx.services.rung = None; ring(false); }
     let t = cx.services.timer?;
     if !t.over() { return t.left().filter(|_| !t.paused).map(|l| Instant::now() + l); }
     cx.services.timer = None;
-    cx.services.rung = Some(Instant::now());
     let ok = |cx: &mut Cx| stop_ringing(cx);
     cx.island.tell(Notice::long("ring", Face::Glyph(icon::BELL, ORANGE), tr("Süre doldu", "Time's up")).sub(span(t.length.unwrap_or_default().as_secs())).seconds(3600.0).button(tr("Tamam", "OK"), ok));
-    if cx.settings.timer_sound && !cx.services.stage { ring(true); }
-    None
+    if !cx.settings.timer_sound || cx.services.stage { return None; }
+    // Over a game there is nothing to press "OK" on: once has to do.
+    if cx.full { chime(); return None; }
+    ring(true);
+    cx.services.rung = Some(Instant::now());
+    Some(Instant::now() + LONG)
 }
-pub fn stop_ringing(cx: &mut Cx) { cx.services.rung = None; cx.island.end("ring"); ring(false); }
+pub fn stop_ringing(cx: &mut Cx) { hush(cx); cx.island.end("ring"); }
+/// Ends the noise; the words stay.
+pub fn hush(cx: &mut Cx) { if cx.services.rung.take().is_some() { ring(false); } }
 /// Once, softly: something on the list is due.
 pub fn chime() { sound_file("Alarm02.wav", false); }
 fn ring(on: bool) { if on { sound_file("Alarm01.wav", true); } else { unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(windows::core::PCWSTR::null(), None, Default::default()); } } }

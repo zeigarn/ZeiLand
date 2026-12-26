@@ -321,6 +321,17 @@ pub fn windows_pins(apps: &Apps) -> Vec<String> {
     pins.into_iter().map(|p| p.1).collect()
 }
 
+/// The program a link starts, unless the link says more than that (a web app of a browser, a game of a launcher).
+pub fn plain_link(link: &Path) -> Option<PathBuf> {
+    unsafe {
+        let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        shell.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(link), STGM_READ).ok()?;
+        let mut b = [0u16; 1024];
+        if shell.GetArguments(&mut b).is_ok() && b[0] != 0 { return None; }
+    }
+    link_target(link)
+}
+
 pub fn link_target(link: &Path) -> Option<PathBuf> {
     unsafe {
         let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;

@@ -1,6 +1,6 @@
 //! The user's choices, in the same file and under the same names as ever (%LOCALAPPDATA%\ZeiLand\settings.json), so
 //! they carry over from the first ZeiLand. Names this version does not know are kept as they are.
-use std::{fs, io, path::{Path, PathBuf}};
+use std::{io, path::Path};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -134,15 +134,9 @@ impl Settings {
         serde_json::from_value::<Settings>(Value::Object(good)).unwrap_or_default().tidy()
     }
 
-    pub fn load(path: &Path) -> Settings { fs::read_to_string(path).map(|t| Settings::parse(&t)).unwrap_or_default() }
+    pub fn load(path: &Path) -> Settings { crate::read_own(path, |t| crate::json(t).is_some_and(|v| v.is_object())).0.map(|t| Settings::parse(&t)).unwrap_or_default() }
 
-    /// Written beside and moved into place: a crash in the middle cannot leave half a file.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(folder) = path.parent() { fs::create_dir_all(folder)?; }
-        let new = PathBuf::from(format!("{}.new", path.display()));
-        fs::write(&new, serde_json::to_string_pretty(self).map_err(io::Error::other)?)?;
-        fs::rename(new, path)
-    }
+    pub fn save(&self, path: &Path) -> io::Result<()> { crate::write_own(path, &serde_json::to_string_pretty(self).map_err(io::Error::other)?) }
 }
 
 #[cfg(test)]
@@ -155,6 +149,19 @@ mod tests {
         assert!(!s.show_media && s.show_volume);
         assert_eq!((s.aod_trigger, s.shortcuts[0].kind, s.mic_mute_hotkey.as_str()), (AodTrigger::Always, ShortcutKind::App, "Ctrl+Alt+K"));
         assert!(serde_json::to_string(&s).unwrap().contains("\"Later\":5"), "unknown names stay");
+    }
+
+    #[test]
+    fn a_broken_file_is_laid_aside() {
+        let f = std::env::temp_dir().join(format!("zeiland settings {}", std::process::id())).join("settings.json");
+        assert_eq!(Settings::load(&f), Settings::default());
+        let mine = Settings { show_media: false, ..Settings::default() };
+        mine.save(&f).unwrap();
+        assert_eq!(Settings::load(&f), mine);
+        std::fs::write(&f, "\0\0\0\0").unwrap();
+        assert_eq!(Settings::load(&f), Settings::default());
+        assert!(!f.exists() && f.with_file_name("settings.json.bad").exists());
+        std::fs::remove_dir_all(f.parent().unwrap()).unwrap();
     }
 
     #[test]

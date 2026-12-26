@@ -56,7 +56,10 @@ fn tell(k: Key, then: &[(VIRTUAL_KEY, bool)]) {
     let mut typed = vec![key(SIGNAL, false), key(SIGNAL, true)];
     typed.extend(then.iter().map(|(k, up)| key(*k, *up)));
     unsafe { SendInput(&typed, size_of::<INPUT>() as i32); }
-    if !HOTKEY.load(Relaxed) && let Ok(s) = SINK.lock() && let Some(s) = &*s { s(()); }
+    // Held together with other keys it is no hotkey of ours.
+    let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
+    let odd = held(VK_CONTROL) || held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN));
+    if (odd || !HOTKEY.load(Relaxed)) && let Ok(s) = SINK.lock() && let Some(s) = &*s { s(()); }
 }
 
 /// What was pressed since the last call; asked for when the hotkey (or the sink) says so.
@@ -75,7 +78,8 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 
         if key == VK_LWIN || key == VK_RWIN {
             if !up {
-                if !WIN.swap(true, Relaxed) { WIN_USED.store(false, Relaxed); }
+                // Not down until now: a new press, even if the last release was missed (the lock screen).
+                if !WIN.swap(true, Relaxed) || !down(VK_LWIN) && !down(VK_RWIN) { WIN_USED.store(false, Relaxed); }
                 return next();
             }
             let alone = WIN.swap(false, Relaxed) && !WIN_USED.load(Relaxed);
@@ -94,7 +98,11 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     tell(Key::SwitchEnd, &[(key, true)]);
                     return stop;
                 }
-            } else if key == VK_ESCAPE && !up { tell(Key::SwitchCancel, &[]); return stop; }
+            } else if !down(VK_MENU) {
+                // The release was missed: Ctrl+Alt+Del or a question of Windows came in between.
+                SWITCHING.store(false, Relaxed);
+                tell(Key::SwitchCancel, &[]);
+            } else if key == VK_ESCAPE { if !up { tell(Key::SwitchCancel, &[]); } return stop; }
         }
         if key == VK_TAB && k.flags.0 & LLKHF_ALTDOWN.0 != 0 && wants(1) && !down(VK_CONTROL) && !WIN.load(Relaxed) {
             if !up { SWITCHING.store(true, Relaxed); tell(Key::Switch { back: down(VK_SHIFT) }, &[]); }
@@ -128,6 +136,7 @@ impl Keys {
     /// `sink` is only used when the hotkey could not be had.
     pub fn start(sink: Sink<()>) -> Keys {
         if let Ok(mut s) = SINK.lock() { *s = Some(sink); }
+        WANTED.store(0, Relaxed); // the first `set` has to hook anew
         let (ready, wait) = std::sync::mpsc::channel();
         crate::util::worker("keys", move || unsafe {
             let mut m = MSG::default();

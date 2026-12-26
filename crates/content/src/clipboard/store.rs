@@ -28,7 +28,7 @@ pub enum Content {
 }
 
 /// The newest first. What is in `items` is on disk too, unless the disk refused.
-pub struct Store { folder: PathBuf, pub items: Vec<Arc<Item>>, limits: Limits, last: u64 }
+pub struct Store { folder: PathBuf, pub items: Vec<Arc<Item>>, pub limits: Limits, last: u64 }
 
 /// An item as the index has it.
 #[derive(Serialize, Deserialize)]
@@ -322,7 +322,7 @@ mod tests {
     }
     impl Drop for Folder { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
-    const LIMITS: Limits = Limits { count: 5, bytes: 100_000 };
+    const LIMITS: Limits = Limits { count: 5, bytes: 100_000, pictures: true };
     fn new(content: Content, second: u64) -> New { New { content, source: "Tool".into(), program: Some(r"C:\tool.exe".into()), at: from_ms(1_700_000_000_000 + second * 1000) } }
     fn text(s: &str, second: u64) -> New { new(Content::Text { text: s.into(), html: None, rtf: None }, second) }
     fn picture_of(c: u8, second: u64) -> New {
@@ -382,7 +382,7 @@ mod tests {
         s.add(text(&"x".repeat(99_997), 20));
         assert_eq!(s.items.len(), 3, "one more, the newest and the pinned one: by bytes");
         assert!(s.add(text(&"y".repeat(100_001), 21)).is_none());
-        assert!(s.set_limits(Limits { count: 1, bytes: 100_000 }) && s.items.len() == 2);
+        assert!(s.set_limits(Limits { count: 1, bytes: 100_000, pictures: true }) && s.items.len() == 2);
         assert!(s.remove(|i| !i.pinned) && !s.remove(|i| !i.pinned));
         assert_eq!(texts(&s), ["kept"]);
         assert_eq!(f.names(), ["index.json"]);

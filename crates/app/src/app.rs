@@ -24,7 +24,7 @@ struct Slot {
     screen: usize,
     /// How far it is open; bars always are.
     open: Spring,
-    strip: Option<taskbar::Strip>,
+    _strip: Option<taskbar::Strip>,
     /// When it wants to be drawn again though nothing happened (a clock, a blinking cursor).
     again: Option<Instant>,
 }
@@ -61,6 +61,11 @@ pub struct Program {
     busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The always-on display that any input ends is shown since then.
     aod_since: Option<Instant>,
+    started: Instant, lost: bool,
+    /// When the calendar, the timers and the like were last looked after.
+    cared: Instant,
+    /// When the list of programs was last read, and when we last made sure to be the taskbar others find.
+    listed: Instant, in_front: Instant,
 }
 
 pub fn run(args: &[String]) -> Result<()> {
@@ -86,12 +91,16 @@ pub fn run(args: &[String]) -> Result<()> {
 
     if !trying && start::elevate(args, &settings) { return Ok(()); }
 
+    host::SEEN.store(args.iter().any(|a| a == "--seen"), std::sync::atomic::Ordering::Relaxed);
+
     let gpu = Gpu::new(true)?;
     let mail = Mail::new()?;
-    let cx = Cx::new(gpu, settings, trying, data.clone(), mail.wake(), mail.post());
+    let post = mail.post();
+    gpu.when_lost(move || post(Event::Lost));
+    let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None,
+        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -110,11 +119,11 @@ pub fn run(args: &[String]) -> Result<()> {
         p.cx.services.watch_updates(automatic, move || !busy.load(std::sync::atomic::Ordering::Relaxed));
         p.greet();
     }
+    if p.cx.agenda.damaged { p.cx.island.tell(island::Notice::long("file", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Görevler okunamadı", "The tasks could not be read")).sub(crate::tr("Eski dosya agenda.json.bad adıyla duruyor", "The old file is kept as agenda.json.bad")).seconds(12.0)); }
     // For a test of the real thing with nobody at the PC: takes the taskbar's place until somebody touches the PC.
     if trying && !stage && args.iter().any(|a| a == "--stand-in") { if !args.iter().any(|a| a == "--stay") { p.end_on_input = Some((Idle::new(), Instant::now())); } p.take_over(); }
     p.make_screens()?;
-    let post = p.mail.post();
-    zei_shell::util::worker("programs", move || post(Event::Apps(apps::load())));
+    p.list_programs();
     if !stage { p.cx.windows.refresh(&p.cx.apps); }
     p.run_loop();
     if args.iter().any(|a| a == "--stand-in") { eprintln!("icons of other programs: {}, programs: {}, windows: {}", p.cx.tray.len(), p.cx.apps.list.len(), p.cx.windows.list.len()); }
@@ -185,6 +194,35 @@ impl Program {
         });
     }
 
+    fn list_programs(&mut self) {
+        self.listed = Instant::now();
+        let post = self.mail.post();
+        zei_shell::util::worker("programs", move || post(Event::Apps(apps::load())));
+    }
+
+    /// The card or the compositor started anew and with it went everything we drew on. A fresh copy takes our place:
+    /// surer than making every single thing again.
+    fn renew(&mut self) {
+        self.lost = true;
+        // Not over and over while a driver is being installed.
+        let wait = Duration::from_secs(12).saturating_sub(self.started.elapsed());
+        if !wait.is_zero() { self.rebuild_at = Some(Instant::now() + wait); return; }
+        if self.quit || host::on_stage() { return; }
+        if !self.cx.trying { let _ = self.cx.settings.save(&self.settings_file); }
+        let args = std::env::args().skip(1).filter(|a| a != "--after-crash" && a != "--lose");
+        let Ok(program) = std::env::current_exe() else { return };
+        self.quit = std::process::Command::new(program).args(args).arg("--after-crash").spawn().is_ok();
+    }
+
+    /// The bars, made anew. What goes wrong is tried again.
+    fn screens_anew(&mut self) {
+        if self.lost || self.cx.gpu.is_lost() { return self.renew(); }
+        if let Err(e) = self.make_screens() {
+            eprintln!("screens: {e}");
+            self.rebuild_at = Some(Instant::now() + Duration::from_secs(1));
+        }
+    }
+
     // ---- Windows of ours ----
 
     /// One set of bars for each screen. Called again when screens come, go or change.
@@ -207,7 +245,7 @@ impl Program {
                     s.reserve(info.area, (h * k).round());
                     s
                 });
-                slots.push(Slot { role, window, view, screen: i, open: Spring::at(1.0), strip, again: None });
+                slots.push(Slot { role, window, view, screen: i, open: Spring::at(1.0), _strip: strip, again: None });
                 Ok(())
             };
             let s = &self.cx.settings;
@@ -227,10 +265,12 @@ impl Program {
         if let Some((screen, area)) = self.island_place() {
             let k = self.cx.screens[screen].info.scale;
             let window = Window::new(&self.cx.gpu, "ZeiLand Island", area, k, Kind::Passive, true)?;
-            self.slots.push(Slot { role: Role::Island, window, view: Box::new(Island::default()), screen, open: Spring::at(1.0), strip: None, again: None });
+            self.slots.push(Slot { role: Role::Island, window, view: Box::new(Island::default()), screen, open: Spring::at(1.0), _strip: None, again: None });
         }
         self.read_wallpapers();
-        for s in &mut self.slots { s.window.show(); }
+        // A game that just changed the screen keeps it for itself.
+        for s in &mut self.slots { if !self.cx.screens.get(s.screen).is_some_and(|c| self.cx.settings.hide_in_fullscreen && Some(c.info.handle) == self.full) { s.window.show(); } }
+        self.refresh_at.get_or_insert(Instant::now() + Duration::from_millis(100));
         for s in panels { s.window.to_top(); self.slots.push(s); }
         Ok(())
     }
@@ -295,7 +335,7 @@ impl Program {
         for i in all {
             let info = self.cx.screens[i].info.clone();
             let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Always On", info.area, info.scale, Kind::Passive, true) else { continue };
-            self.slots.push(Slot { role: Role::Aod, window, view: Box::new(Aod::new(by_input)), screen: i, open: Spring::at(1.0), strip: None, again: None });
+            self.slots.push(Slot { role: Role::Aod, window, view: Box::new(Aod::new(by_input)), screen: i, open: Spring::at(1.0), _strip: None, again: None });
             self.slots.last_mut().unwrap().window.show();
         }
         self.aod_since = by_input.then(Instant::now);
@@ -347,7 +387,7 @@ impl Program {
             let window = Window::new(&self.cx.gpu, "ZeiLand", rect(screen.area.x, screen.area.y, 16.0, 16.0), screen.scale, kind, true)?;
             window.hide_from_capture(true);
             let open = Spring { feel: Feel::new(0.24, 0.9), ..Spring::at(0.0) };
-            self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, strip: None, again: None });
+            self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, _strip: None, again: None });
         }
         let i = self.panel(panel).unwrap();
         let slot = &mut self.slots[i];
@@ -403,15 +443,16 @@ impl Program {
             { let _s = step("input"); while let Some(raw) = host::next() { self.raw(raw); } }
             { let _s = step("news"); while let Some(e) = self.mail.take() { self.event(e); } }
             { let _s = step("windows"); for (event, h) in wins::events() { self.window_event(event, h); } self.tick(); }
-            if self.end_at.is_some_and(|t| t <= Instant::now()) { break; }
+            if self.end_at.is_some_and(|t| t <= Instant::now()) { if std::env::args().any(|a| a == "--lose") { self.renew(); } break; }
             if self.end_on_input.as_ref().is_some_and(|(i, t)| i.since_input() + Duration::from_millis(300) < t.elapsed()) { break; }
 
             let moving = { let _s = step("draw"); self.draw() };
             for (area, file) in self.script.as_mut().map(|s| std::mem::take(&mut s.shots)).unwrap_or_default() { self.shoot(area, &file); }
             for name in self.script.as_mut().map(|s| std::mem::take(&mut s.opens)).unwrap_or_default() { self.open_by_name(&name); }
             { let _s = step("actions"); for a in std::mem::take(&mut self.cx.actions) { self.act(a); } self.tip(); }
-            if moving { host::wait_for_picture(); continue; }
-            if self.slots.iter().any(|s| s.window.visible && s.window.dirty) || !self.cx.actions.is_empty() { continue; }
+            if moving && self.cared.elapsed().as_millis() < 500 { host::wait_for_picture(); continue; }
+            self.cared = Instant::now();
+            if !moving && self.slots.iter().any(|s| s.window.visible && s.window.dirty) || !self.cx.actions.is_empty() { continue; }
             let again = self.slots.iter().filter(|s| s.window.visible).filter_map(|s| s.again).min();
             let _s = step("waiting for nothing");
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
@@ -421,6 +462,7 @@ impl Program {
             let next = [look, self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
+            if moving { host::wait_for_picture(); continue; }
             self.mail.sleep(next);
         }
     }
@@ -453,10 +495,14 @@ impl Program {
         }
         if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
         for s in &mut self.slots { if s.again.is_some_and(|t| t <= now) { s.again = None; s.window.dirty = true; } }
-        if self.rebuild_at.is_some_and(|t| t <= now) { self.rebuild_at = None; let _s = step(" rebuild"); self.stand(); let _ = self.make_screens(); }
+        if self.rebuild_at.is_some_and(|t| t <= now) { self.rebuild_at = None; let _s = step(" rebuild"); self.stand(); self.screens_anew(); }
         if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; let _s = step(" save"); let _ = self.cx.settings.save(&self.settings_file); }
         self.seeing.retain(|_, s| s.last_used.elapsed().as_millis() < 1500);
         let _s = step(" tray");
+        if let Some(t) = &self.tray {
+            t.set_place(self.cx.tray_place);
+            if self.in_front.elapsed().as_millis() > 1000 { self.in_front = Instant::now(); t.stay_in_front(); }
+        }
         if let Some(icons) = self.tray.as_ref().and_then(|t| t.take()) { self.cx.tray = icons; self.redraw(); }
     }
 
@@ -465,6 +511,7 @@ impl Program {
         let full = wins::full_screen();
         if full != self.full {
             self.full = full;
+            self.cx.full = full.is_some();
             self.set_keys();
             if full.is_some() { for p in self.cx.open.clone() { self.hide(p); } }
             for s in &mut self.slots {
@@ -472,7 +519,7 @@ impl Program {
                 let covered = self.cx.settings.hide_in_fullscreen && self.cx.screens.get(s.screen).is_some_and(|c| Some(c.info.handle) == full);
                 if covered { s.window.hide(); } else { s.window.show(); }
             }
-            if full.is_some() { self.seeing.clear(); self.cx.gpu.trim(); }
+            if full.is_some() { self.seeing.clear(); self.cx.gpu.trim(); crate::services::hush(&mut self.cx); }
         }
         let size = self.cx.settings.dock_size;
         for (i, s) in self.cx.screens.iter_mut().enumerate() {
@@ -544,7 +591,7 @@ impl Program {
             region = view.draw(&mut ui, cx, room);
             again = ui.finish();
         });
-        if let Err(e) = drawn { eprintln!("frame: {e:?}"); }
+        if let Err(e) = drawn { eprintln!("frame: {e:?}"); if cx.gpu.is_lost() { cx.act(Action::Renew); } }
         // What it explained is no longer under the pointer.
         if cx.tip_new { cx.tip_from = hwnd; } else if old.is_some() { cx.tip = None; }
         (region, again)
@@ -589,9 +636,9 @@ impl Program {
         let i = match at {
             Some(i) => i,
             None => {
-                let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Tip", area, self.cx.screens[screen].info.scale, Kind::Passive, true) else { return };
+                let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Tip", area, self.cx.screens[screen].info.scale, Kind::Ghost, true) else { return };
                 window.hide_from_capture(true);
-                self.slots.push(Slot { role: Role::Tip, window, view: Box::new(Tip), screen, open: Spring::at(1.0), strip: None, again: None });
+                self.slots.push(Slot { role: Role::Tip, window, view: Box::new(Tip), screen, open: Spring::at(1.0), _strip: None, again: None });
                 self.slots.len() - 1
             }
         };
@@ -640,12 +687,13 @@ impl Program {
                 _ => {}
             },
             WM_ENDSESSION if w != 0 => { let _ = self.cx.settings.save(&self.settings_file); self.quit = true; }
-            WM_DISPLAYCHANGE | WM_DPICHANGED => { let _ = self.make_screens(); }
+            WM_DISPLAYCHANGE | WM_DPICHANGED => self.screens_anew(),
+            WM_DWMCOMPOSITIONCHANGED => self.renew(),
             WM_SETTINGCHANGE if w == SPI_SETDESKWALLPAPER.0 as usize => self.read_wallpapers(),
             m if m == host::taskbar_created() => {
                 // Explorer started anew: its taskbar is back, and it has forgotten the strips we reserved.
                 if let Some(i) = &self.icon { i.add(); }
-                if let Some(t) = &self.taken { t.keep_hidden(); let _ = self.make_screens(); }
+                if let Some(t) = &self.taken { t.again(); self.screens_anew(); }
             }
             _ => {}
         }
@@ -711,7 +759,8 @@ impl Program {
             }
             Event::Keys => self.keys_pressed(),
             Event::Gif(file, frames) => if self.cx.gif.0.as_ref() == Some(&file) {
-                if frames.is_empty() { self.cx.settings.gif_path = None; self.cx.save(); self.cx.island.tell(island::Notice::long("gif", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Bu GIF okunamadı", "This GIF could not be read"))); }
+                // Only what is really no GIF is given up; a drive may just not be there yet.
+                if frames.is_empty() && std::fs::File::open(&file).is_ok() { self.cx.settings.gif_path = None; self.cx.save(); self.cx.island.tell(island::Notice::long("gif", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Bu GIF okunamadı", "This GIF could not be read"))); }
                 self.cx.gif.1 = frames.iter().filter_map(|(p, ms)| Some((self.cx.gpu.image(p).ok()?, *ms))).collect();
             },
             Event::Picked(file) => if let Some(file) = file {
@@ -725,6 +774,7 @@ impl Program {
                 }
             },
             Event::Replaced => self.quit = true,
+            Event::Lost => { self.renew(); return; }
             Event::Starts(on) => self.cx.autostart = Some(on),
             Event::Agenda(n) => { self.cx.services.found_new(); self.cx.agenda.heard(n); }
             Event::Services(n) => if !crate::services::heard(&mut self.cx, n) { return; },
@@ -765,13 +815,18 @@ impl Program {
             Action::Maximize(h) => wins::toggle_maximized(h),
             Action::Close(h) => wins::close(h),
             Action::Show(p, at) => { let _ = self.show(p, at); }
-            Action::Toggle(p, at) => if self.cx.open.contains(&p) { self.hide(p); } else { let _ = self.show(p, at); },
+            Action::Toggle(p, at) => if self.cx.open.contains(&p) { self.hide(p); } else {
+                let _ = self.show(p, at);
+                // Something may have been installed since.
+                if p == Panel::Launcher && !host::on_stage() && self.cx.apps_ready && self.listed.elapsed().as_secs() > 120 { self.list_programs(); }
+            },
             Action::Hide(p) => self.hide(p),
             Action::HideAll => for p in self.cx.open.clone() { self.hide(p); },
             Action::Save => {
                 self.save_at = Some(Instant::now() + Duration::from_millis(500));
                 let s = self.cx.settings.clone();
                 self.cx.services.apply(&s);
+                self.set_keys();
                 if !host::on_stage() { self.cx.agenda.apply(&s); }
             }
             Action::MoveIsland => {
@@ -784,6 +839,7 @@ impl Program {
                 let place = self.island_place();
                 if let (Some((screen, area)), Some(s)) = (place, self.slots.iter_mut().find(|s| s.role == Role::Island)) { s.screen = screen; s.window.scale = self.cx.screens[screen].info.scale; s.window.place(area); s.window.dirty = true; }
             }
+            Action::Renew => self.renew(),
             Action::Rebuild => self.rebuild_at = Some(Instant::now() + Duration::from_millis(250)),
             Action::Elevate => if !self.cx.trying {
                 let _ = self.cx.settings.save(&self.settings_file);

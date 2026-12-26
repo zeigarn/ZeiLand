@@ -1,5 +1,6 @@
 //! Plain text on the clipboard, for our own text fields.
 use windows::Win32::{Foundation::*, System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT}};
+use windows::core::w;
 
 struct Open;
 impl Open { fn new() -> Option<Open> { (0..5).find_map(|_| unsafe { OpenClipboard(None).ok().map(|_| Open).or_else(|| { std::thread::sleep(std::time::Duration::from_millis(4)); None }) }) } }
@@ -19,7 +20,11 @@ pub fn get() -> Option<String> {
     }
 }
 
-pub fn set(s: &str) {
+pub fn set(s: &str) { put(s, false); }
+/// A code or a password: no history of the clipboard keeps it, neither ours nor that of Windows.
+pub fn set_private(s: &str) { put(s, true); }
+
+fn put(s: &str, private: bool) {
     let Some(_open) = Open::new() else { return };
     unsafe {
         let wide: Vec<u16> = s.encode_utf16().chain([0]).collect();
@@ -29,6 +34,12 @@ pub fn set(s: &str) {
         std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
         let _ = GlobalUnlock(h);
         let _ = EmptyClipboard();
+        if private {
+            for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                // Four zero bytes: "no".
+                if let Ok(no) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4) { let _ = SetClipboardData(RegisterClipboardFormatW(name), Some(HANDLE(no.0))); }
+            }
+        }
         let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(h.0)));
     }
 }

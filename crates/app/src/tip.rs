@@ -16,7 +16,7 @@ impl Tip {
         let k = s.info.scale;
         let m = cx.gpu.measure(text, &STYLE, 320.0);
         let (w, h) = ((m.x.min(320.0) + 24.0 + SIDE * 2.0) * k, (m.y.min(72.0) + 12.0 + SIDE * 2.0) * k);
-        let x = (at.x - w / 2.0).clamp(s.info.area.x - SIDE * k + 6.0, (s.info.area.right() - w + SIDE * k - 6.0).max(s.info.area.x));
+        let x = within(at.x - w / 2.0, s.info.area.x - SIDE * k + 6.0, s.info.area.right() - w + SIDE * k - 6.0);
         // Below its thing in the upper half of the screen, above it in the lower.
         let y = if at.y < s.info.area.cy() { at.y - (SIDE - 6.0) * k } else { at.y - h + (SIDE - 6.0) * k };
         Some(rect(x.round(), y.round(), w.ceil(), h.ceil()))
@@ -31,6 +31,6 @@ impl View for Tip {
         ui.glass(&Glass { shadow: 0.22, shadow_soft: 14.0, shadow_down: 4.0, ..Glass::panel(Shape::new(r, 13.0), dark) });
         let ink = ui.ink();
         ui.text(&text, rect(r.x + 12.0, r.y + 5.5, r.w - 22.0, r.h - 8.0), &STYLE.color(ink));
-        Some(Rect::ZERO)
+        None
     }
 }

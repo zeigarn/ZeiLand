@@ -1,7 +1,7 @@
 //! What the day holds: the weather, calendars from the web, the user's own entries and tasks, and the bell for them.
 //! Asked for on the web are only the addresses the user gave (calendars), the place chosen (weather) and, once somebody
 //! turns money into another currency, the rates of the day.
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, collections::HashMap, path::PathBuf, sync::Arc, time::{Duration, Instant}};
 
 use windows::{Win32::{Foundation::SYSTEMTIME, Globalization::ucal_getWindowsTimeZoneID, System::Time::*}, core::PCWSTR};
 use zei_brain::{calc::Rates, ics::Calendar, tasks::Book, weather::{self, Forecast, Town}, when::{Date, LocalTime}};
@@ -28,14 +28,19 @@ pub struct Agenda {
     pub forecast: Option<Forecast>,
     place: Option<(f64, f64)>, ask_weather: Option<Instant>, got_weather: Option<Instant>,
     pub towns: Vec<Town>, pub towns_for: String,
-    /// By address, with whether the last asking worked.
-    calendars: HashMap<String, (Option<Arc<Calendar>>, bool)>, order: Vec<String>, ask_calendars: Option<Instant>,
+    /// By address.
+    calendars: HashMap<String, Source>, order: Vec<String>,
     /// What lies between two days, worked out once.
     seen: RefCell<Option<((Date, Date), Arc<[Entry]>)>>,
     pub rates: Option<Rates>, asked_rates: Option<Instant>,
     /// Everything up to here has been rung for.
     rung: LocalTime,
+    /// When the next bell is to be looked for, unless something changes before.
+    look: Cell<Option<Instant>>,
 }
+
+/// One calendar of the web.
+struct Source { calendar: Option<Arc<Calendar>>, /** The last asking worked. */ ok: bool, heard: bool, ask: Instant, failed: u32 }
 
 pub fn now() -> LocalTime { let n = crate::time::now(); LocalTime::new(Date::new(n.year, n.month, n.day).unwrap_or(Date::from_days(0)), n.hour, n.minute).with_second(n.second) }
 
@@ -46,21 +51,23 @@ const AGAIN: Duration = Duration::from_secs(4 * 60);
 impl Agenda {
     pub fn new(data: &std::path::Path, post: impl Fn(News) + Send + Sync + 'static) -> Agenda {
         let file = data.join("agenda.json");
-        let (book, damaged) = match std::fs::read_to_string(&file) { Ok(t) => Book::load(&t).map_or((Book::default(), true), |b| (b, false)), Err(e) => (Book::default(), e.kind() != std::io::ErrorKind::NotFound) };
+        let (text, damaged) = zei_core::read_own(&file, |t| Book::load(t).is_ok());
+        let book = text.and_then(|t| Book::load(&t).ok()).unwrap_or_default();
         Agenda {
             post: Arc::new(post), file, book, damaged, forecast: None, place: None, ask_weather: None, got_weather: None, towns: vec![], towns_for: String::new(), calendars: HashMap::new(), order: vec![],
-            ask_calendars: None, seen: RefCell::default(), rates: None, asked_rates: None, rung: now(),
+            seen: RefCell::default(), rates: None, asked_rates: None, rung: now(), look: Cell::new(None),
         }
     }
 
     /// The settings may name another place or other calendars.
     pub fn apply(&mut self, s: &Settings) {
+        self.look.set(None);
         let place = s.weather_place.as_ref().map(|p| (p.latitude, p.longitude));
         if place != self.place { self.place = place; self.forecast = None; self.ask_weather = place.map(|_| Instant::now()); }
         if s.calendars != self.order {
             self.order = s.calendars.clone();
             self.calendars.retain(|k, _| s.calendars.contains(k));
-            self.ask_calendars = (!self.order.is_empty()).then(Instant::now);
+            for c in &s.calendars { self.calendars.entry(c.clone()).or_insert_with(|| Source { calendar: None, ok: false, heard: false, ask: Instant::now(), failed: 0 }); }
             self.seen.take();
         }
     }
@@ -73,15 +80,13 @@ impl Agenda {
             let post = self.post.clone();
             http::fetch(http::Request::new(weather::forecast_url(lat, lon, false)), move |r| post(News::Weather(r.ok().and_then(|b| weather::parse(&String::from_utf8_lossy(&b)).ok()).ok_or(()))));
         }
-        if self.ask_calendars.is_some_and(|t| t <= now) {
-            self.ask_calendars = Some(now + CALENDARS);
-            for url in self.order.clone() {
-                let post = self.post.clone();
-                let request = http::Request { limit: 32 << 20, timeout: Duration::from_secs(60), ..http::Request::new(secure(&url)) };
-                http::fetch(request, move |r| post(News::Calendar(url, r.ok().filter(|b| b.windows(15).take(4096).any(|w| w.eq_ignore_ascii_case(b"BEGIN:VCALENDAR"))).map(|b| Calendar::parse(&b)))));
-            }
+        for (url, source) in self.calendars.iter_mut().filter(|s| s.1.ask <= now) {
+            source.ask = now + CALENDARS;
+            let (post, url) = (self.post.clone(), url.clone());
+            let request = http::Request { limit: 32 << 20, timeout: Duration::from_secs(60), ..http::Request::new(secure(&url)) };
+            http::fetch(request, move |r| post(News::Calendar(url, r.ok().filter(|b| b.windows(15).take(4096).any(|w| w.eq_ignore_ascii_case(b"BEGIN:VCALENDAR"))).map(|b| Calendar::parse(&b)))));
         }
-        [self.ask_weather, self.ask_calendars].into_iter().flatten().min()
+        self.calendars.values().map(|s| s.ask).chain(self.ask_weather).min()
     }
 
     pub fn heard(&mut self, n: News) {
@@ -93,13 +98,16 @@ impl Agenda {
                 if self.got_weather.is_none_or(|t| t.elapsed() > Duration::from_secs(3 * 3600)) { self.forecast = None; }
             }
             News::Towns(q, list) => { self.towns_for = q; self.towns = list; }
-            News::Calendar(url, c) if self.order.contains(&url) => {
-                let e = self.calendars.entry(url).or_default();
-                e.1 = c.is_some();
-                match c { Some(c) => e.0 = Some(Arc::new(c)), None => self.ask_calendars = Some(Instant::now() + AGAIN) }
+            News::Calendar(url, c) => if let Some(s) = self.calendars.get_mut(&url) {
+                (s.ok, s.heard) = (c.is_some(), true);
+                match c {
+                    Some(c) => { s.calendar = Some(Arc::new(c)); s.failed = 0; }
+                    // Longer and longer pauses: an address that is gone is not asked for all day.
+                    None => { s.ask = Instant::now() + (AGAIN * (1 << s.failed.min(5))).min(Duration::from_secs(2 * 3600)); s.failed += 1; }
+                }
                 self.seen.take();
-            }
-            News::Calendar(..) => {}
+                self.look.set(None);
+            },
             News::Rates(r) => if r.is_some() { self.rates = r; },
         }
     }
@@ -119,14 +127,12 @@ impl Agenda {
     }
 
     /// The name of a calendar, and whether it could be read the last time. None before the first answer.
-    pub fn calendar(&self, url: &str) -> Option<(String, bool)> { self.calendars.get(url).map(|c| (c.0.as_ref().map(|c| c.name.clone()).unwrap_or_default(), c.1)) }
+    pub fn calendar(&self, url: &str) -> Option<(String, bool)> { self.calendars.get(url).filter(|s| s.heard).map(|s| (s.calendar.as_ref().map(|c| c.name.clone()).unwrap_or_default(), s.ok)) }
 
     pub fn save(&self) {
         self.seen.take();
-        if self.damaged { return; }
-        let new = self.file.with_extension("new");
-        if let Some(f) = self.file.parent() { let _ = std::fs::create_dir_all(f); }
-        if std::fs::write(&new, self.book.save()).is_ok() { let _ = std::fs::rename(&new, &self.file); }
+        self.look.set(None);
+        let _ = zei_core::write_own(&self.file, &self.book.save());
     }
 
     /// Everything from the first to the last day, both with all of it.
@@ -135,7 +141,7 @@ impl Agenda {
         let (from, to) = (LocalTime::new(first, 0, 0), LocalTime::new(last.plus(1), 0, 0));
         let mut all: Vec<Entry> = self.book.events_between(from, to).into_iter().map(|e| Entry { title: e.title.clone(), place: e.place.clone(), link: String::new(), start: e.start, end: e.end(), all_day: e.all_day, own: Some(e.id), from: 0 }).collect();
         for (i, url) in self.order.iter().enumerate() {
-            let Some(c) = self.calendars.get(url).and_then(|c| c.0.as_ref()) else { continue };
+            let Some(c) = self.calendars.get(url).and_then(|c| c.calendar.as_ref()) else { continue };
             all.extend(c.events_between(from, to, &offset).into_iter().map(|o| Entry { title: o.title, place: o.place, link: o.link, start: o.start, end: o.end, all_day: o.all_day, own: None, from: i + 1 }));
         }
         all.sort_by(|a, b| (a.start.date.max(first), !a.all_day, a.start).cmp(&(b.start.date.max(first), !b.all_day, b.start)));
@@ -161,6 +167,9 @@ fn secure(url: &str) -> String {
 /// Rings for what begins. Says when the next look is due.
 pub fn ring(cx: &mut Cx) -> Option<Instant> {
     if cx.services.stage { return None; }
+    // Asked for with every picture that moves, but working out calendars takes a moment. Never relied on for longer
+    // than half a minute: the clock may be set.
+    if let Some(t) = cx.agenda.look.get() && t > Instant::now() { return Some(t); }
     let now = now();
     let from = cx.agenda.rung;
     // The clock was set back, or the PC slept through it: only what is still news is told.
@@ -193,7 +202,9 @@ pub fn ring(cx: &mut Cx) -> Option<Instant> {
     // The next bell: a task's time, an entry's beginning less the warning.
     let next = cx.agenda.book.tasks.iter().filter(|t| !t.done && !t.all_day).filter_map(|t| t.due).chain(coming.iter().filter(|e| !e.all_day && cx.settings.remind_minutes.is_some()).map(|e| e.start.plus(-before))).filter(|t| *t > now).min();
     let wait = next.map_or(3600, |t| (t.seconds() - now.seconds()).clamp(1, 3600));
-    Some(Instant::now() + Duration::from_secs(wait as u64) + Duration::from_millis(50))
+    let next = Instant::now() + Duration::from_secs(wait.min(30) as u64) + Duration::from_millis(50);
+    cx.agenda.look.set(Some(next));
+    Some(next)
 }
 
 /// One typed line becomes a task or an entry, whichever it reads like.

@@ -32,7 +32,6 @@ impl Menu {
     }
     pub fn head(mut self, text: impl Into<String>) -> Menu { self.lines.push(Line::Head(text.into())); self }
     pub fn rule(mut self) -> Menu { if !matches!(self.lines.last(), None | Some(Line::Rule)) { self.lines.push(Line::Rule); } self }
-    pub fn when(self, yes: bool, add: impl FnOnce(Menu) -> Menu) -> Menu { if yes { add(self) } else { self } }
     pub fn open(self, cx: &mut Cx, at: At) { cx.menu = Some(self); cx.act(Action::Show(Panel::Menu, at)); }
 }
 
@@ -52,9 +51,9 @@ impl View for MenuView {
         self.w = (wide + 66.0).min(420.0);
         let h = m.lines.iter().map(height).sum::<f32>() + 12.0;
         let k = screen.scale;
-        let x = (at.x - self.w * k / 2.0).clamp(screen.area.x + 8.0 * k, screen.area.right() - (self.w + 8.0) * k);
+        let x = within(at.x - self.w * k / 2.0, screen.area.x + 8.0 * k, screen.area.right() - (self.w + 8.0) * k);
         let y = if m.up { at.y - h * k } else { at.y };
-        let y = y.clamp(screen.area.y + 8.0 * k, (screen.area.bottom() - (h + 8.0) * k).max(screen.area.y));
+        let y = within(y, screen.area.y + 8.0 * k, screen.area.bottom() - (h + 8.0) * k);
         rect(x - SIDE * k, y - SIDE * k, (self.w + SIDE * 2.0) * k, (h + SIDE * 2.0) * k)
     }
 

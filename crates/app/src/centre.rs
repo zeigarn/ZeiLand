@@ -458,7 +458,7 @@ impl View for Centre {
         let mut r = rect(all.right() - DAY, all.y, DAY, all.h);
         let h = self.weather(ui, cx, r) + G; r.cut_top(h);
         let h = self.calendar(ui, cx, r) + G; r.cut_top(h);
-        let want = (self.day_h + 60.0).clamp(190.0, r.h);
+        let want = within(self.day_h + 60.0, 190.0, r.h);
         let h = ui.spring(id("day height"), want, Feel::new(0.3, 0.95));
         self.today(ui, cx, rect(r.x, r.y, r.w, h.min(r.h)));
         ui.restore();

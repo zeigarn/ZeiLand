@@ -21,21 +21,24 @@ impl View for PreviewView {
         let most = screen.area.w / k * 0.8;
         let windows: Vec<isize> = cx.windows.of(&app).map(|w| w.hwnd).collect();
         let n = windows.len().max(1) as f32;
-        let height = (150.0f32).min((most / n - 10.0) / 1.6).max(50.0);
         let (pad, gap) = (12.0, 10.0);
-        let mut x = pad;
+        // One row as long as the pictures can still be told apart, then several.
+        let height = (150.0f32).min((most / n - gap) / 1.6).max(88.0);
+        let (mut x, mut y, mut wide) = (pad, pad, 0.0f32);
         self.cells.clear();
         for h in windows {
             let r = zei_shell::windows::seen_rect(h);
             let shape = if r.h > 40.0 && !cx.windows.get(h).is_some_and(|w| w.minimized) { (r.w / r.h).clamp(0.8, 1.9) } else { 1.6 };
             let w = (height * shape).max(150.0);
-            self.cells.push((h, rect(x, pad, w, HEAD + height)));
+            if x > pad && x + w > most { x = pad; y += HEAD + height + gap; }
+            self.cells.push((h, rect(x, y, w, HEAD + height)));
             x += w + gap;
+            wide = wide.max(x);
         }
         self.app = app;
-        self.size = vec2(x - gap + pad, height + HEAD + pad * 2.0);
+        self.size = vec2(wide - gap + pad, y + HEAD + height + pad);
         let (w, h) = ((self.size.x + SIDE * 2.0) * k, (self.size.y + SIDE * 2.0) * k);
-        let left = (at.x - w / 2.0).clamp(screen.area.x - (SIDE - 8.0) * k, screen.area.right() - w + (SIDE - 8.0) * k);
+        let left = within(at.x - w / 2.0, screen.area.x - (SIDE - 8.0) * k, screen.area.right() - w + (SIDE - 8.0) * k);
         rect(left.round(), (at.y - h + (SIDE - 8.0) * k).round(), w.round(), h.round())
     }
 

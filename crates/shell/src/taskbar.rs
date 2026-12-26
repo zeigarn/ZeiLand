@@ -66,12 +66,19 @@ impl Taken {
     }
 }
 
+impl Taken {
+    /// Explorer has started anew and knows nothing of us.
+    pub fn again(&self) { set_hides_itself(true); self.keep_hidden(); }
+}
+
 impl Drop for Taken { fn drop(&mut self) { restore(&self.note); } }
 
 /// Puts the taskbar back as the note says. Harmless when there is nothing to do.
 pub fn restore(note: &Path) {
     let Ok(was) = fs::read_to_string(note) else { return };
-    for h in bars() { unsafe { let _ = ShowWindow(hwnd(h), SW_SHOWNA); } }
+    // Explorer is just starting anew: the note stays, for the guard or the next start.
+    if main_bar().is_none() { return; }
+    for h in bars() { unsafe { let _ = ShowWindowAsync(hwnd(h), SW_SHOWNA); } }
     set_hides_itself(was.trim() == "auto-hide");
     let _ = fs::remove_file(note);
 }
@@ -79,7 +86,7 @@ pub fn restore(note: &Path) {
 /// Whatever the note says or does not say: show it.
 pub fn force_back(note: &Path) {
     restore(note);
-    for h in bars() { unsafe { let _ = ShowWindow(hwnd(h), SW_SHOWNA); } }
+    for h in bars() { unsafe { let _ = ShowWindowAsync(hwnd(h), SW_SHOWNA); } }
 }
 
 /// The guard's first half: starts the real one and ends.
@@ -99,7 +106,11 @@ pub fn guard(program: &Path, pid: u32, note: &str) {
         let _ = CloseHandle(process);
     }
     let left_open = Path::new(note).exists();
-    restore(Path::new(note));
+    for _ in 0..60 {
+        restore(Path::new(note));
+        if !Path::new(note).exists() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
     // Ended by the user in the task manager (1) stays ended.
     if left_open && code != 0 && code != 1 && started.elapsed().as_secs() > 60 {
         let _ = Command::new(program).arg("--after-crash").creation_flags(DETACHED).spawn();

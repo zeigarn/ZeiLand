@@ -57,6 +57,8 @@ impl Rect {
     pub fn cut_bottom(&mut self, h: f32) -> Rect { self.h -= h; rect(self.x, self.bottom(), self.w, h) }
 }
 
+/// Between two ends that may have changed places; then the lower one counts. (`clamp` would end the program.)
+pub fn within(v: f32, low: f32, high: f32) -> f32 { v.min(high).max(low) }
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
 /// Straight (not premultiplied) colour, 0..1.

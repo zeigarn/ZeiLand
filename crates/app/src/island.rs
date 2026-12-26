@@ -1,5 +1,5 @@
 //! The island: a drop of dark glass in the middle of the top edge that changes shape with what is happening.
-use std::{rc::Rc, sync::Arc, time::{Duration, Instant}};
+use std::{collections::VecDeque, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
 use zei_audio::{LevelMeter, Player, PlayerCommand};
 use zei_core::{Color, Pixels, Rect, Vec2, lerp, motion::Feel, rect, rgb, vec2, WHITE, settings::ShortcutKind};
@@ -51,16 +51,27 @@ pub struct Live {
     pub freed: Option<(String, u64, Instant)>,
     /// The big view is open now; updates and the always-on display wait for it to close.
     pub open: bool,
+    /// What must not be missed and has to wait its turn.
+    waiting: VecDeque<Notice>,
 }
 
 impl Live {
     pub fn tell(&mut self, n: Notice) {
-        // "Time's up" is not talked over by a volume key.
-        if self.notice.as_ref().is_some_and(|o| o.kind == "ring" && n.kind != "ring") { return; }
-        self.until = Some(Instant::now() + Duration::from_secs_f32(n.seconds));
+        let kept = |k: &str| k == "ring" || k == "event";
+        match self.notice.take() {
+            // "Time's up" is not talked over by a volume key; another reminder comes after it.
+            Some(old) if old.kind == "ring" => { self.notice = Some(old); if kept(n.kind) { self.waiting.push_back(n); } return; }
+            Some(old) if old.kind == "event" && kept(n.kind) => { self.notice = Some(old); self.waiting.push_back(n); return; }
+            // The volume may be seen in between; then the reminder goes on.
+            Some(old) if old.kind == "event" => { let left = self.until.map_or(0.0, |t| t.saturating_duration_since(Instant::now()).as_secs_f32()); if left > 1.0 { self.waiting.push_front(old.seconds(left)); } }
+            _ => {}
+        }
+        self.until = Some(Instant::now() + Duration::from_secs_f32(n.seconds.clamp(0.0, 1e5)));
         self.notice = Some(n);
     }
-    pub fn end(&mut self, kind: &str) { if self.notice.as_ref().is_some_and(|n| n.kind == kind) { self.notice = None; self.until = None; } }
+    pub fn end(&mut self, kind: &str) { if self.notice.as_ref().is_some_and(|n| n.kind == kind) { self.next(); } }
+    /// The one on show is done with: on to the next, if there is one.
+    pub fn next(&mut self) { self.notice = None; self.until = None; if let Some(n) = self.waiting.pop_front() { self.tell(n); } }
     pub fn freed(&mut self, title: String, bytes: u64) { self.freed = Some((title, bytes, Instant::now())); }
 }
 
@@ -487,7 +498,7 @@ impl View for Island {
         if cx.island.until.is_some_and(|t| t <= Instant::now()) {
             // A notice with something to click stays while the pointer is on it.
             if ui.inside() && cx.island.notice.as_ref().is_some_and(|n| n.long) { cx.island.until = Some(Instant::now() + Duration::from_millis(900)); }
-            else { cx.island.notice = None; cx.island.until = None; }
+            else { if cx.island.notice.as_ref().is_some_and(|n| n.kind == "ring") { crate::services::hush(cx); } cx.island.next(); }
         }
         if let Some(t) = cx.island.until { cx.redraw_in(t.saturating_duration_since(Instant::now()).as_millis() as u64 + 5); }
         let over = ui.inside();

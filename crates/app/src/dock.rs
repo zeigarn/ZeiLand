@@ -79,7 +79,7 @@ impl View for Dock {
             _ => {
                 let pins = cx.settings.dock_pins.get_or_insert_default();
                 for f in files.iter().filter(|f| program(f)) {
-                    let real = if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) { zei_shell::apps::link_target(f).unwrap_or_else(|| f.clone()) } else { f.clone() };
+                    let real = if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) { zei_shell::apps::plain_link(f).unwrap_or_else(|| f.clone()) } else { f.clone() };
                     let id = cx.apps.by_path(&real).map_or_else(|| format!("path:{}", real.display()), |a| a.id.clone());
                     if !pins.iter().any(|p| p.eq_ignore_ascii_case(&id)) { pins.push(id); }
                 }
@@ -246,8 +246,8 @@ impl View for Dock {
         let on = ui.spring_from(id("dock label"), 0.0, label.is_some() as u8 as f32, Feel::new(0.2, 1.0));
         if let Some((name, cx_, top)) = label {
             let style = TextStyle::new(13.0, 550).color(ink).center();
-            let w = ui.measure(&name, &style).x + 24.0;
-            let cx_ = ui.spring(id("dock label x"), cx_, Feel::new(0.12, 1.0)).clamp(w / 2.0 + 4.0, room.w - w / 2.0 - 4.0);
+            let w = (ui.measure(&name, &style).x + 24.0).min(420.0);
+            let cx_ = ui.spring(id("dock label x"), cx_, Feel::new(0.12, 1.0)); let cx_ = within(cx_, w / 2.0 + 4.0, room.w - w / 2.0 - 4.0);
             let top = ui.spring(id("dock label y"), top, Feel::new(0.12, 1.0));
             let r = rect(cx_ - w / 2.0, top - 42.0, w, 28.0);
             ui.save();
@@ -259,7 +259,7 @@ impl View for Dock {
         }
 
         // Only the dock itself takes the pointer while it rests; more while it swells or something is carried.
-        let above = if near || swell > 0.01 || self.carried.is_some() { size * cx.settings.dock_magnify + 60.0 + if self.carried.is_some() { room.h } else { 0.0 } } else { 30.0 };
+        let above = if near || swell > 0.01 || self.carried.is_some() { size * cx.settings.dock_magnify + 60.0 + if self.carried.is_some() { room.h } else { 0.0 } } else { 3.0 };
         if away > 0.6 { return Some(rect(0.0, room.h - 2.0, room.w, 2.0)); }
         let r = body.inset_xy(-34.0, 0.0);
         Some(rect(r.x, r.y - above, r.w, r.h + above + margin).intersect(&rect(0.0, 0.0, room.w, room.h)))

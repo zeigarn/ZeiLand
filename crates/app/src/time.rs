@@ -17,7 +17,6 @@ pub fn month(m: u32) -> &'static str { let n = MONTHS[(m.clamp(1, 12) - 1) as us
 pub fn day(d: u32) -> &'static str { let n = DAYS[(d % 7) as usize]; crate::tr(n.0, n.1) }
 pub fn short(s: &str) -> String { s.chars().take(3).collect() }
 /// Two letters for the head of a calendar; Turkish needs them to tell the days apart.
-pub fn tiny(d: u32) -> &'static str { crate::tr(["Pz", "Pt", "Sa", "Ça", "Pe", "Cu", "Ct"][d as usize % 7], ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"][d as usize % 7]) }
 
 impl Now {
     pub fn clock(&self, seconds: bool) -> String { if seconds { format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second) } else { format!("{:02}:{:02}", self.hour, self.minute) } }

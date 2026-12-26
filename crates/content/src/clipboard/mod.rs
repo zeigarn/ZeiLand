@@ -72,8 +72,8 @@ impl fmt::Debug for Item {
 
 /// How much is kept, pinned things not counted. What alone is more than `bytes` is not kept at all.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Limits { pub count: usize, pub bytes: u64 }
-impl Default for Limits { fn default() -> Limits { Limits { count: 200, bytes: 200 << 20 } } }
+pub struct Limits { pub count: usize, pub bytes: u64, /** Pictures are kept too. */ pub pictures: bool }
+impl Default for Limits { fn default() -> Limits { Limits { count: 200, bytes: 200 << 20, pictures: true } } }
 
 #[derive(Clone, Debug)]
 pub enum ClipboardEvent {
@@ -204,6 +204,7 @@ impl Keeper {
             if clip.private() { return; }
             if screenshot { Raw { picture: clip.picture(), ..Raw::default() } } else { clip.read() }
         };
+        let raw = if self.store.limits.pictures { raw } else { Raw { picture: None, ..raw } };
         let Some(content) = content(raw) else { return };
         let source = program.as_ref().map(|p| self.names.entry(p.clone()).or_insert_with(|| program_name(p)).clone()).unwrap_or_default();
         let Some(item) = self.store.add(New { content, source, program, at: SystemTime::now() }) else { return };
