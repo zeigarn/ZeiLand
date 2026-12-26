@@ -21,7 +21,7 @@ pub enum Event {
 
 /// Windows that open over everything and close again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Panel { Launcher, Control, Centre, Clipboard, Switcher, Menu, Preview }
+pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Switcher, Menu, Preview }
 
 /// Where a panel opens from, in pixels of the desktop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +44,8 @@ pub enum Action {
     Save,
     /// Settings changed that the windows themselves depend on.
     Rebuild,
+    /// The island goes where the pointer is, along the top.
+    MoveIsland,
     Quit,
     Do(Box<dyn FnOnce(&mut Cx)>),
 }
@@ -80,7 +82,15 @@ pub struct Cx {
     pub switch: crate::switcher::Switch,
     /// The words under the pointer, and since when it rests there.
     pub tip: Option<(String, At, Instant)>,
+    /// The window it belongs to, and that it was asked for in this frame.
+    pub tip_from: isize, pub tip_new: bool,
     pub services: crate::services::Services,
+    pub island: crate::island::Live,
+    /// The page the control centre opens on.
+    pub control_page: crate::control::Page,
+    /// The window being drawn: its screen and where it stands.
+    pub drawing: (usize, Rect),
+    colors: HashMap<String, zei_core::Color>,
     icons: HashMap<String, Option<Image>>,
     asked: HashSet<String>,
     icon_thread: std::sync::mpsc::Sender<(String, String, bool)>,
@@ -96,10 +106,10 @@ impl Cx {
         zei_shell::util::worker("icons", move || {
             while let Ok((key, source, tile)) = wanted.recv() { send(Event::Icon(key, crate::icons::load(&source, tile))); }
         });
-        let services = crate::services::Services::start(&settings, trying, move |n| post(Event::Services(n)));
+        let services = crate::services::Services::start(&settings, crate::host::on_stage(), move |n| post(Event::Services(n)));
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: false, trying, screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, services,
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, island: Default::default(), control_page: Default::default(), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake, again: None,
         };
         cx.pick_theme(false);
@@ -150,7 +160,18 @@ impl Cx {
         self.icons.insert(name.to_owned(), image.clone());
         image
     }
-    pub fn forget_pictures(&mut self, starting: &str) { self.icons.retain(|k, _| !k.starts_with(starting)); }
+    pub fn has_picture(&self, name: &str) -> bool { self.icons.contains_key(name) }
+    /// The same with the colour that stands out in it.
+    pub fn picture_with_color(&mut self, name: &str, make: impl FnOnce() -> Option<Pixels>) -> Option<(Image, zei_core::Color)> {
+        if !self.icons.contains_key(name) && let Some(p) = make() { self.colors.insert(name.to_owned(), p.accent()); let image = self.gpu.image(&p).ok(); self.icons.insert(name.to_owned(), image); }
+        Some((self.icons.get(name).cloned().flatten()?, self.colors.get(name).copied()?))
+    }
+    /// The icon of a program that plays, by the name its player gives.
+    pub fn player_icon(&mut self, player: &str) -> Option<Image> {
+        let id = self.apps.by_id(player).or_else(|| self.apps.list.iter().find(|a| a.target.as_ref().and_then(|t| t.file_name()).is_some_and(|n| n.eq_ignore_ascii_case(player)))).map(|a| a.id.clone())?;
+        self.icon(&id)
+    }
+    pub fn forget_pictures(&mut self, starting: &str) { self.icons.retain(|k, _| !k.starts_with(starting)); self.colors.retain(|k, _| !k.starts_with(starting)); }
 
     pub fn app_name(&self, app: &str) -> String {
         self.apps.by_id(app).map(|a| a.name.clone()).or_else(|| self.windows.names.get(app).cloned())
@@ -161,6 +182,7 @@ impl Cx {
     pub fn tip(&mut self, text: &str, at: At) {
         let since = self.tip.take().filter(|t| t.0 == text).map_or_else(Instant::now, |t| t.2);
         self.tip = Some((text.to_owned(), at, since));
+        self.tip_new = true;
         self.redraw_in(520);
     }
 

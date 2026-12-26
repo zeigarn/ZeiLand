@@ -1,25 +1,603 @@
-//! The things ZeiLand listens to: sound, devices, the machine. Filled in as the crates arrive.
-use zei_core::Settings;
+//! Everything ZeiLand listens to (sound, network, devices, the machine) and what it can do about it. The parts keep a
+//! plain picture of the state here; what has been turned off in the settings is not started at all.
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
-use crate::{cx::{At, Cx}, find::{Hit, Mode}, ui::Touch};
+use windows::Win32::{Foundation::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
+use zei_audio::{Audio, AudioEvent, Device, Microphone, MixerApp, Player, PlayerCommand, PrivacyState, Volume};
+use zei_core::{Settings, rgb};
+use zei_devices::{Bluetooth, Brightness, Downloads, Drives, LockKeys, Wifi, Wireless, bluetooth, brightness, downloads, drives, lock_keys, wifi, wireless};
+use zei_gfx::icon;
+use zei_machine::{appearance, assistant, elevation, power, processes, stats, update};
 
-pub enum News {}
+use crate::{cx::{Action, At, Cx, Panel}, find::{self, Hit, Mode}, island::{Face, Notice}, menu::Menu, tr, ui::Touch, widgets::*};
 
-pub struct Services {}
+pub enum News {
+    Sound(AudioEvent), Look(appearance::Event), Power(power::Event), Stats(stats::Stats), Apps(processes::Event),
+    Wifi(wifi::Event), Bluetooth(bluetooth::Event), Brightness, Wireless(wireless::Event),
+    Download(downloads::Finished), Drive(drives::Event), Key(lock_keys::Pressed),
+    Update(update::Status), Zei(assistant::Event), Night(bool), Quiet(bool),
+}
+
+type Post = Arc<dyn Fn(News) + Send + Sync>;
+
+/// What wants the messages of the hidden window while they are being told: some point at things that are gone afterwards.
+#[derive(Default)]
+pub struct Ears {
+    drives: RefCell<Option<Drives>>, keys: RefCell<Option<LockKeys>>, brightness: RefCell<Option<Brightness>>, power: RefCell<Option<power::Power>>,
+}
+
+impl Ears {
+    pub fn message(&self, m: u32, w: usize, l: isize) {
+        if let Ok(d) = self.drives.try_borrow() && let Some(d) = &*d { d.message(m, w, l); }
+        if let Ok(k) = self.keys.try_borrow() && let Some(k) = &*k { k.message(m, w, l); }
+        if let Ok(b) = self.brightness.try_borrow() && let Some(b) = &*b { b.message(m, w, l); }
+        if let Ok(mut p) = self.power.try_borrow_mut() && let Some(p) = &mut *p { p.message(m, WPARAM(w), LPARAM(l)); }
+    }
+}
+
+/// A countdown or a stopwatch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timer { pub length: Option<Duration>, since: Instant, before: Duration, pub paused: bool }
+
+impl Timer {
+    pub fn new(length: Option<Duration>) -> Timer { Timer { length, since: Instant::now(), before: Duration::ZERO, paused: false } }
+    pub fn run(&self) -> Duration { self.before + if self.paused { Duration::ZERO } else { self.since.elapsed() } }
+    pub fn left(&self) -> Option<Duration> { self.length.map(|l| l.saturating_sub(self.run())) }
+    pub fn over(&self) -> bool { self.left() == Some(Duration::ZERO) }
+    pub fn pause(&mut self) { self.before = self.run(); self.since = Instant::now(); self.paused = !self.paused; }
+    pub fn add(&mut self, d: Duration) { if let Some(l) = &mut self.length { *l += d; } }
+    pub fn text(&self) -> String {
+        // A countdown shows the second it is in: five minutes begin with 5:00.
+        let s = match self.left() { Some(l) => l.as_secs_f64().ceil() as u64, None => self.run().as_secs() };
+        span(s)
+    }
+}
+
+pub fn span(s: u64) -> String { if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) } }
+
+pub struct Services {
+    /// Plays on the test stage: everything here is made up and nothing is done.
+    pub stage: bool,
+    post: Post,
+    window: isize,
+    pub ears: Rc<Ears>,
+
+    audio: Option<Audio>,
+    pub volume: Volume, pub mic: Microphone, pub outputs: Arc<[Device]>, pub inputs: Arc<[Device]>, pub mixer: Arc<[MixerApp]>,
+    pub players: Arc<[Arc<Player>]>, pub player: Option<Arc<Player>>, pub privacy: PrivacyState,
+    metering: Option<Instant>,
+
+    pub power: power::Status, pub mode: Option<power::Mode>,
+    watcher: Option<appearance::Watcher>,
+    pub look: Option<appearance::Look>, pub night: Option<bool>, pub quiet: Option<bool>,
+
+    sampler: Option<stats::Sampler>, sampling: Option<Instant>, pub stats: Option<stats::Stats>,
+    monitor: Option<processes::Monitor>, watching: Option<Instant>, pub heavy: Option<(Vec<processes::App>, stats::Memory)>,
+
+    wifi: Option<Wifi>, pub net: wifi::State, scanned: Option<Instant>,
+    bluetooth: Option<Bluetooth>, pub blue: bluetooth::State, pub failed: Option<(String, Instant)>,
+    pub monitors: Vec<brightness::Monitor>,
+    wireless: Option<Wireless>, pub air: Vec<wireless::Device>,
+    downloads: Option<Downloads>,
+    zei: Option<assistant::Link>,
+    pub updater: Option<update::Updater>,
+    pub timer: Option<Timer>, pub rung: Option<Instant>,
+    /// The microphone key as registered now.
+    mic_key: String,
+    /// Asked for by a password: the network's name, and that the last one was wrong.
+    pub password: Option<(String, bool)>,
+}
 
 impl Services {
-    pub fn start(_: &Settings, _trying: bool, _: impl Fn(News) + Send + Sync + Clone + 'static) -> Services { Services {} }
+    pub fn start(settings: &Settings, stage: bool, post: impl Fn(News) + Send + Sync + Clone + 'static) -> Services {
+        let post: Post = Arc::new(post);
+        let mut s = Services {
+            stage, post, window: 0, ears: Rc::default(), audio: None, volume: Volume::default(), mic: Microphone::default(), outputs: Arc::new([]), inputs: Arc::new([]),
+            mixer: Arc::new([]), players: Arc::new([]), player: None, privacy: PrivacyState::default(), metering: None,
+            power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
+            heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
+            downloads: None, zei: None, updater: None, timer: None, rung: None, mic_key: String::new(), password: None,
+        };
+        if stage { crate::script::pretend_services(&mut s); return s; }
+        s.audio = Some(Audio::start(s.sink(News::Sound)));
+        s.watcher = appearance::Watcher::new(s.sink(News::Look)).ok();
+        s.wifi = Some(Wifi::start(s.sink(News::Wifi)));
+        s.bluetooth = Some(Bluetooth::start(s.sink(News::Bluetooth)));
+        s.power = power::status();
+        s.mode = power::mode();
+        s.zei = assistant::Link::new(env!("CARGO_PKG_VERSION"), s.sink(News::Zei)).ok();
+        s.apply(settings);
+        s
+    }
+
+    fn sink<E: 'static>(&self, make: impl Fn(E) -> News + Send + Sync + 'static) -> zei_core::Sink<E> { let post = self.post.clone(); Arc::new(move |e| post(make(e))) }
+
+    /// The hidden window stands: what needs its messages can start.
+    pub fn attach(&mut self, window: isize, settings: &Settings) {
+        self.window = window;
+        if self.stage { return; }
+        let ears = self.ears.clone();
+        crate::host::hear(window, move |m, w, l| ears.message(m, w, l));
+        let mut p = power::Power::new(self.sink(News::Power));
+        p.attach(HWND(window as _));
+        *self.ears.power.borrow_mut() = Some(p);
+        *self.ears.brightness.borrow_mut() = Some(Brightness::start(self.sink(|_| News::Brightness)));
+        self.apply(settings);
+    }
+
+    /// Starts and stops what the settings want or no longer want.
+    pub fn apply(&mut self, s: &Settings) {
+        if self.stage { return; }
+        if let Some(a) = &self.audio { a.hide_players(s.hidden_media_apps.clone()); a.watch_privacy(s.show_privacy_indicators || s.show_calls); }
+        if self.window != 0 {
+            if s.show_drives != self.ears.drives.borrow().is_some() { *self.ears.drives.borrow_mut() = s.show_drives.then(|| Drives::start(self.sink(News::Drive))); }
+            if s.show_lock_keys != self.ears.keys.borrow().is_some() {
+                let keys = s.show_lock_keys.then(|| LockKeys::start(self.sink(News::Key)));
+                if let Some(k) = &keys { k.attach(self.window); }
+                if let Some(old) = self.ears.keys.replace(keys) && !s.show_lock_keys { old.attach(0); }
+            }
+            self.set_mic_key(&s.mic_mute_hotkey);
+        }
+        if s.show_downloads != self.downloads.is_some() { self.downloads = s.show_downloads.then(|| Downloads::start(self.sink(News::Download))); }
+        if s.show_wireless_devices != self.wireless.is_some() {
+            self.wireless = s.show_wireless_devices.then(|| Wireless::start(self.sink(News::Wireless)));
+            if let Some(w) = &self.wireless { w.enable(true); }
+            self.air.clear();
+        }
+        if let Some(w) = &self.wireless { w.watch_connections(s.announce_wireless_connections); }
+        let parts = stats::Parts { gpu: s.show_gpu, cpu_temperature: s.wants_cpu_temperature(), network: true, disk: true };
+        match &self.sampler { Some(p) => p.set_parts(parts), None => self.sampler = Some(stats::Sampler::new(parts, self.sink(News::Stats))) }
+        if let Some(u) = &self.updater { u.set_automatic(s.auto_update); }
+    }
+
+    /// Starts the updater: it asks through `quiet` whether now is a good moment.
+    pub fn watch_updates(&mut self, automatic: bool, quiet: impl Fn() -> bool + Send + 'static) {
+        if self.stage { return; }
+        let build = update::Build { version: env!("CARGO_PKG_VERSION").into(), commit: option_env!("ZEILAND_COMMIT").map(Into::into) };
+        self.updater = Some(update::Updater::new(build, automatic, update::Host { quiet: Box::new(quiet), before_exit: Box::new(|| {}) }, self.sink(News::Update)));
+    }
+
+    // ---- What a view needs only while it is seen: it asks with every frame, and a while after the last asking it ends ----
+
+    pub fn want_stats(&mut self) { if self.sampling.replace(Instant::now()).is_none() && let Some(s) = &self.sampler { s.begin(); } }
+    pub fn want_apps(&mut self) {
+        if self.stage { return; }
+        if self.watching.replace(Instant::now()).is_none() { self.monitor.get_or_insert_with(|| { let post = self.post.clone(); processes::Monitor::new(Arc::new(move |e| post(News::Apps(e)))) }).begin(6); }
+    }
+    pub fn peaks(&mut self) -> [f32; 2] {
+        let mut out = [0.0; 2];
+        if let Some(a) = &self.audio { if self.metering.replace(Instant::now()).is_none() { a.meter_on(); } a.peaks(&mut out); }
+        else if self.stage { out = [0.4, 0.5]; }
+        out
+    }
+
+    /// Ends what nobody looked at for a while and says when to look again.
+    pub fn tick(&mut self) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        let mut due = |since: &mut Option<Instant>, ms: u64| -> bool {
+            let Some(t) = *since else { return false };
+            let end = t + Duration::from_millis(ms);
+            if end <= Instant::now() { *since = None; return true; }
+            next = Some(next.map_or(end, |n| n.min(end)));
+            false
+        };
+        if due(&mut self.sampling, 2500) { if let Some(s) = &self.sampler { s.end(); } self.stats = None; }
+        if due(&mut self.watching, 4500) { if let Some(m) = &self.monitor { m.end(); } self.heavy = None; }
+        if due(&mut self.metering, 400) && let Some(a) = &self.audio { a.meter_off(); }
+        next
+    }
+
+    // ---- Sound ----
+
+    pub fn set_volume(&mut self, v: f32) { self.volume.level = v; if v > 0.0 { self.volume.muted = false; } if let Some(a) = &self.audio { a.set_volume(v); } }
+    pub fn nudge(&self, by: f32) { if let Some(a) = &self.audio { a.nudge(by); } }
+    pub fn toggle_sound(&mut self) { self.volume.muted ^= true; if let Some(a) = &self.audio { a.set_muted(self.volume.muted); } }
+    pub fn toggle_mic(&self) { if let Some(a) = &self.audio { a.toggle_microphone(); } }
+    pub fn use_device(&self, id: &str) { if let Some(a) = &self.audio { a.set_default(id); } }
+    pub fn set_app_volume(&self, id: &str, v: f32) { if let Some(a) = &self.audio { a.set_app_volume(id, v); } }
+    pub fn set_app_muted(&self, id: &str, m: bool) { if let Some(a) = &self.audio { a.set_app_muted(id, m); } }
+    pub fn play(&self, c: PlayerCommand) { if let (Some(a), Some(p)) = (&self.audio, &self.player) { a.control(p.id, c); } }
+    pub fn play_on(&self, id: u32, c: PlayerCommand) { if let Some(a) = &self.audio { a.control(id, c); } }
+
+    // ---- Network, Bluetooth, screens, drives ----
+
+    pub fn set_wifi(&mut self, on: bool) { self.net.power = if on { wifi::Power::On } else { wifi::Power::Off }; if let Some(w) = &self.wifi { w.set_power(on); } }
+    pub fn set_bluetooth(&mut self, on: bool) { self.blue.power = if on { bluetooth::Power::On } else { bluetooth::Power::Off }; if let Some(b) = &self.bluetooth { b.set_power(on); } }
+    pub fn connect(&self, id: &str, on: bool) { if let Some(b) = &self.bluetooth { if on { b.connect(id) } else { b.disconnect(id) } } }
+    /// While the list of networks is open; Windows is asked again only now and then.
+    pub fn scan_wifi(&mut self) { if self.scanned.is_none_or(|t| t.elapsed().as_secs() >= 14) { self.scanned = Some(Instant::now()); if let Some(w) = &self.wifi { w.scan(); } } }
+    pub fn join(&mut self, n: &wifi::Network) {
+        if n.connected { if let Some(w) = &self.wifi { w.disconnect(); } return; }
+        if n.lock == wifi::Lock::Password && !n.known { self.password = Some((n.ssid.clone(), false)); return; }
+        self.password = None;
+        if let Some(w) = &self.wifi { w.connect(&n.ssid, None); }
+    }
+    pub fn join_with(&mut self, ssid: &str, password: &str) { if let Some(w) = &self.wifi { w.connect(ssid, Some(password)); } }
+    pub fn read_brightness(&self) { if let Some(b) = &*self.ears.brightness.borrow() { b.refresh(); } }
+    pub fn set_brightness(&mut self, id: &str, percent: u8) {
+        if let Some(m) = self.monitors.iter_mut().find(|m| m.id == id) { m.percent = percent; }
+        if let Some(b) = &*self.ears.brightness.borrow() { b.set(id, percent); }
+    }
+    pub fn eject(&self, root: &str) { if let Some(d) = &*self.ears.drives.borrow() { d.eject(root); } }
+    pub fn refresh_air(&self) { if let Some(w) = &self.wireless { w.refresh_if_stale(); } }
+    pub fn close_app(&self, app: &processes::App) { if let Some(m) = &self.monitor { if app.closing || !app.has_window { m.end_task(app); } else { m.close(app); } } }
+    pub fn answer_zei(&self, r: assistant::Reply) { if let Some(z) = &self.zei { z.send(r); } }
+    pub fn zei_there(&self) -> bool { self.zei.as_ref().is_some_and(|z| z.connected()) }
+
+    /// Percent of the default output if it is a Bluetooth device.
+    pub fn output(&self) -> Option<&Device> { self.outputs.iter().find(|d| d.default) }
+
+    // ---- The microphone key ----
+
+    /// Registers it anew; false when another program has it.
+    pub fn set_mic_key(&mut self, keys: &str) -> bool {
+        if self.mic_key == keys { return true; }
+        let window = Some(HWND(self.window as _));
+        unsafe { let _ = UnregisterHotKey(window, MIC_KEY); }
+        self.mic_key = keys.to_owned();
+        let Some((held, key)) = hotkey(keys) else { return keys.is_empty() };
+        unsafe { RegisterHotKey(window, MIC_KEY, held | MOD_NOREPEAT, key as u32).is_ok() }
+    }
 }
+
+pub const MIC_KEY: i32 = 0x5A4D;
+
+/// "Ctrl+Alt+K" as Windows wants it.
+pub fn hotkey(keys: &str) -> Option<(HOT_KEY_MODIFIERS, u16)> {
+    let (mut held, mut key) = (HOT_KEY_MODIFIERS(0), None);
+    for part in keys.split('+').map(str::trim) {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" => held |= MOD_CONTROL, "alt" => held |= MOD_ALT, "shift" => held |= MOD_SHIFT, "win" => held |= MOD_WIN,
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => key = Some(k.as_bytes()[0].to_ascii_uppercase() as u16),
+            k if k.starts_with('d') && k.len() == 2 && k.as_bytes()[1].is_ascii_digit() => key = Some(k.as_bytes()[1] as u16),
+            k if k.starts_with('f') => key = k[1..].parse::<u16>().ok().filter(|n| (1..=24).contains(n)).map(|n| 0x6F + n),
+            "space" => key = Some(0x20), "insert" => key = Some(0x2D), "pause" => key = Some(0x13), "home" => key = Some(0x24), "end" => key = Some(0x23),
+            "pageup" => key = Some(0x21), "pagedown" => key = Some(0x22), "delete" => key = Some(0x2E),
+            _ => return None,
+        }
+    }
+    key.map(|k| (held, k))
+}
+/// The same back into words, from what is held and pressed.
+pub fn hotkey_name(k: crate::host::KeyPress, win: bool) -> Option<String> {
+    let key = match k.code {
+        0x30..=0x39 | 0x41..=0x5A => (k.code as u8 as char).to_string(), 0x70..=0x87 => format!("F{}", k.code - 0x6F), 0x20 => "Space".into(), 0x2D => "Insert".into(), 0x13 => "Pause".into(),
+        0x24 => "Home".into(), 0x23 => "End".into(), 0x21 => "PageUp".into(), 0x22 => "PageDown".into(), 0x2E => "Delete".into(), _ => return None,
+    };
+    let mut parts: Vec<&str> = vec![];
+    if k.ctrl { parts.push("Ctrl"); } if k.alt { parts.push("Alt"); } if k.shift { parts.push("Shift"); } if win { parts.push("Win"); }
+    // A letter alone would be taken away from every program.
+    if parts.is_empty() && !(0x70..=0x87).contains(&k.code) && k.code != 0x13 { return None; }
+    parts.push(&key);
+    Some(parts.join("+"))
+}
+
+// ---- What came in ----
+
+/// Takes over what a part told. True when something on screen may have changed.
+pub fn heard(cx: &mut Cx, news: News) -> bool {
+    match news {
+        News::Sound(e) => return sound(cx, e),
+        News::Look(e) => match e {
+            appearance::Event::Look(l) => { cx.services.look = Some(l); cx.pick_theme(!l.dark_system); }
+            appearance::Event::NightLight(n) => cx.services.night = n,
+            appearance::Event::DoNotDisturb(q) => cx.services.quiet = q,
+        },
+        News::Night(ok) => if !ok { cx.services.night = None; },
+        News::Quiet(ok) => if !ok { cx.services.quiet = None; },
+        News::Power(e) => {
+            let (power::Event::Source(p) | power::Event::Percent(p) | power::Event::Low(p)) = e;
+            cx.services.power = p;
+            if cx.settings.show_power && p.battery && !matches!(e, power::Event::Percent(_)) {
+                let low = matches!(e, power::Event::Low(_));
+                let title = if low { tr("Pil azaldı", "Battery low") } else if p.mains { tr("Şarj oluyor", "Charging") } else { tr("Pilden çalışıyor", "On battery") };
+                cx.island.tell(Notice { battery: Some((p.percent, p.mains)), ..Notice::short("power", Face::Battery(p.percent, p.mains), title) });
+            }
+        }
+        News::Stats(s) => cx.services.stats = Some(s),
+        News::Apps(processes::Event::List { apps, memory }) => cx.services.heavy = Some((apps, memory)),
+        News::Apps(processes::Event::Gone { title, freed, .. }) => cx.island.freed(title, freed),
+        News::Wifi(e) => {
+            if let Some(w) = &cx.services.wifi { cx.services.net = w.state(); }
+            match e {
+                wifi::Event::Changed | wifi::Event::Refused => {}
+                wifi::Event::Joined(_) => cx.services.password = None,
+                wifi::Event::Failed(name, wifi::Failure::NeedsPassword) => cx.services.password = Some((name, false)),
+                wifi::Event::Failed(name, wifi::Failure::WrongPassword) => cx.services.password = Some((name, true)),
+                wifi::Event::Failed(name, why) => {
+                    let why = match why { wifi::Failure::NeedsAccount => tr("Bu ağ hesap istiyor", "This network wants an account"), wifi::Failure::OutOfReach => tr("Ağ erişim dışında", "Out of reach"), _ => tr("Bağlanılamadı", "Could not connect") };
+                    cx.island.tell(Notice { sub: why.into(), ..Notice::short("wifi", Face::Glyph(icon::WIFI_X, ORANGE), name) });
+                }
+            }
+        }
+        News::Bluetooth(e) => {
+            if let Some(b) = &cx.services.bluetooth { cx.services.blue = b.state(); }
+            match e {
+                bluetooth::Event::Failed(id) => cx.services.failed = Some((id, Instant::now())),
+                // Sound devices are told by the sound part, with the battery.
+                bluetooth::Event::Connection(d) if cx.settings.show_bluetooth && !matches!(d.kind, bluetooth::Kind::Headphones | bluetooth::Kind::Speaker) => device_notice(cx, blue_icon(d.kind), d.name, d.connected, d.battery),
+                _ => {}
+            }
+        }
+        News::Brightness => { let list = cx.services.ears.brightness.borrow().as_ref().map(|b| b.list()); if let Some(l) = list { cx.services.monitors = l; } }
+        News::Wireless(e) => {
+            if let Some(w) = &cx.services.wireless { cx.services.air = w.devices(); }
+            if let wireless::Event::Device { device, before, settled } = e && !cx.settings.hidden_wireless_devices.contains(&device.id) {
+                let was = before.as_ref();
+                let glyph = air_icon(device.kind);
+                let name = if device.name.is_empty() { air_name(device.kind).into() } else { device.name.clone() };
+                if settled && cx.settings.announce_wireless_connections && was.map_or(device.connected, |b| b.connected != device.connected) {
+                    device_notice(cx, glyph, name, device.connected, device.battery);
+                } else if let (Some(now), Some(Some(old)), false) = (device.battery, was.map(|b| b.battery), device.charging) && [20, 10].iter().any(|l| old > *l && now <= *l) {
+                    cx.island.tell(Notice { sub: tr("Pil azaldı", "Battery low").into(), battery: Some((now, false)), ..Notice::long("device", Face::Glyph(glyph, RED), name) });
+                }
+            }
+        }
+        News::Download(f) => {
+            let name = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (open, show) = (f.path.clone(), f.path.clone());
+            cx.island.tell(Notice::long("file", Face::File(f.path.to_string_lossy().into_owned()), name).sub(format!("{} · {}", tr("İndirildi", "Downloaded"), bytes(f.size)))
+                .button(tr("Aç", "Open"), move |cx| cx.act(Action::Open(open.to_string_lossy().into_owned()))).button(tr("Klasör", "Folder"), move |cx| cx.act(Action::Reveal(show.clone()))).seconds(6.0));
+        }
+        News::Drive(e) => match e {
+            drives::Event::Arrived(d) => {
+                let (open, out) = (d.root.clone(), d.root.clone());
+                let letter = d.root.trim_end_matches('\\').to_owned();
+                let name = if d.label.is_empty() { tr("USB sürücü", "USB drive").to_owned() } else { d.label.clone() };
+                let mut n = Notice::long("drive", Face::Glyph(icon::USB, BLUE), format!("{name} ({letter})")).sub(format!("{} {}", bytes(d.free), tr("boş", "free"))).seconds(6.0)
+                    .button(tr("Aç", "Open"), move |cx| cx.act(Action::Open(open.clone())));
+                if d.can_eject { n = n.button(tr("Çıkar", "Eject"), move |cx| cx.services.eject(&out)); }
+                cx.island.tell(n);
+            }
+            drives::Event::Ejected(_, how) => {
+                let (text, c) = match how { drives::Ejected::Done => (tr("Güvenle çıkarabilirsin", "Safe to remove"), GREEN), drives::Ejected::InUse => (tr("Sürücüde açık dosya var", "A file on it is open"), ORANGE), drives::Ejected::Failed => (tr("Çıkarılamadı", "Could not eject"), RED) };
+                cx.island.tell(Notice::short("drive", Face::Glyph(icon::EJECT, c), text));
+            }
+            _ => {}
+        },
+        News::Key(k) => {
+            let name = match k.key { lock_keys::Key::CapsLock => "Caps Lock", lock_keys::Key::NumLock => "Num Lock" };
+            cx.island.tell(Notice { seconds: 1.5, ..Notice::short("key", Face::Glyph(if k.key == lock_keys::Key::CapsLock { icon::TEXT_AA } else { icon::NUMPAD }, if k.on { GREEN } else { rgb(0x8E8E93) }), format!("{name} {}", if k.on { tr("açık", "on") } else { tr("kapalı", "off") })) });
+        }
+        News::Update(s) => {
+            if s.state == update::State::Installing { cx.island.tell(Notice::short("update", Face::Glyph(icon::ARROWS_CLOCKWISE, BLUE), tr("Güncelleme kuruluyor", "Installing update")).seconds(4.0)); }
+        }
+        News::Zei(e) => crate::island::zei(cx, e),
+    }
+    true
+}
+
+fn device_notice(cx: &mut Cx, glyph: char, name: String, connected: bool, battery: Option<u8>) {
+    let text = if connected { tr("Bağlandı", "Connected") } else { tr("Bağlantı kesildi", "Disconnected") };
+    cx.island.tell(Notice { battery: battery.filter(|_| connected).map(|b| (b, false)), ..Notice::long("device", Face::Glyph(glyph, if connected { BLUE } else { rgb(0x8E8E93) }), name).sub(text) });
+}
+
+fn sound(cx: &mut Cx, e: AudioEvent) -> bool {
+    let Some(a) = &cx.services.audio else { return false };
+    let was = cx.services.volume;
+    match e {
+        AudioEvent::Ready => {
+            (cx.services.volume, cx.services.mic) = (a.volume(), a.microphone());
+            (cx.services.outputs, cx.services.inputs, cx.services.mixer, cx.services.privacy) = (a.outputs(), a.inputs(), a.mixer(), a.privacy());
+        }
+        AudioEvent::Volume { level, muted } => {
+            cx.services.volume = Volume { available: true, level, muted };
+            // With the sliders open the change is seen there.
+            if cx.settings.show_volume && !cx.open.contains(&Panel::Control) {
+                let shown = if muted { 0.0 } else { level };
+                cx.island.tell(Notice { level: Some(shown), ..Notice::short("volume", Face::Glyph(sound_icon(level, muted), rgb(0xFFFFFF)), "") });
+            }
+        }
+        AudioEvent::OutputChanged { announced } => {
+            (cx.services.volume, cx.services.outputs) = (a.volume(), a.outputs());
+            if !announced && was.available && cx.settings.show_volume && let Some(d) = cx.services.output().cloned() {
+                cx.island.tell(Notice::short("output", Face::Glyph(if d.headphones { icon::HEADPHONES } else { icon::SPEAKER_HIGH }, BLUE), d.name).seconds(2.5));
+            }
+        }
+        AudioEvent::DevicesChanged => (cx.services.outputs, cx.services.inputs) = (a.outputs(), a.inputs()),
+        AudioEvent::Connected { name, bluetooth, connected, battery, .. } => if bluetooth && cx.settings.show_bluetooth { device_notice(cx, icon::HEADPHONES, name, connected, battery); },
+        AudioEvent::Microphone { available, muted } => {
+            let old = std::mem::replace(&mut cx.services.mic, Microphone { available, muted });
+            if available && old.available && old.muted != muted && !cx.open.contains(&Panel::Control) {
+                let (glyph, c, t) = if muted { (icon::MICROPHONE_SLASH, RED, tr("Mikrofon kapalı", "Microphone off")) } else { (icon::MICROPHONE, GREEN, tr("Mikrofon açık", "Microphone on")) };
+                cx.island.tell(Notice::short("mic", Face::Glyph(glyph, c), t).sub(cx.settings.mic_mute_hotkey.clone()));
+            }
+        }
+        AudioEvent::Privacy(p) => cx.services.privacy = p,
+        AudioEvent::Media => {
+            (cx.services.players, cx.services.player) = (a.players(), a.player().filter(|p| p.has_media()));
+        }
+        AudioEvent::Mixer => cx.services.mixer = a.mixer(),
+    }
+    true
+}
+
+pub fn bytes(n: u64) -> String {
+    let (v, unit) = match n { 0..1_024 => return format!("{n} B"), 1_024..1_048_576 => (n as f64 / 1024.0, "KB"), 1_048_576..1_073_741_824 => (n as f64 / 1_048_576.0, "MB"), 1_073_741_824..1_099_511_627_776 => (n as f64 / 1_073_741_824.0, "GB"), _ => (n as f64 / 1_099_511_627_776.0, "TB") };
+    let s = if v >= 100.0 { format!("{v:.0} {unit}") } else { format!("{v:.1} {unit}") };
+    if crate::english() { s } else { s.replace('.', ",") }
+}
+
+pub fn sound_icon(level: f32, muted: bool) -> char { if muted { icon::SPEAKER_SLASH } else if level < 0.01 { icon::SPEAKER_NONE } else if level < 0.5 { icon::SPEAKER_LOW } else { icon::SPEAKER_HIGH } }
+pub fn blue_icon(k: bluetooth::Kind) -> char {
+    use bluetooth::Kind::*;
+    match k { Headphones => icon::HEADPHONES, Speaker => icon::SPEAKER_HIGH, Mouse => icon::MOUSE, Keyboard => icon::KEYBOARD, Controller => icon::GAME_CONTROLLER, Phone => icon::DEVICE_MOBILE, Computer => icon::LAPTOP, Watch => icon::CLOCK, Other => icon::BLUETOOTH }
+}
+pub fn air_icon(k: wireless::Kind) -> char { match k { wireless::Kind::Mouse => icon::MOUSE, wireless::Kind::Keyboard => icon::KEYBOARD, wireless::Kind::Headset => icon::HEADSET, _ => icon::USB } }
+pub fn air_name(k: wireless::Kind) -> &'static str { match k { wireless::Kind::Mouse => tr("Fare", "Mouse"), wireless::Kind::Keyboard => tr("Klavye", "Keyboard"), wireless::Kind::Headset => tr("Kulaklık", "Headset"), _ => tr("Aygıt", "Device") } }
+pub fn wave_icon(percent: u8) -> char { match percent { 0..25 => icon::WIFI_NONE, 25..50 => icon::WIFI_LOW, 50..75 => icon::WIFI_MEDIUM, _ => icon::WIFI_HIGH } }
+
+/// How the PC is on the network: the sign, its name, and whether it is.
+pub fn network(cx: &Cx) -> (char, String, bool) {
+    let n = &cx.services.net;
+    if let Some(w) = n.wired.as_ref().filter(|w| w.connected) { return (icon::NETWORK, w.name.clone(), true); }
+    match &n.current {
+        Some(c) => (c.signal.map_or(icon::WIFI_HIGH, wave_icon), c.ssid.clone(), true),
+        None if n.adapter.is_none() => (icon::NETWORK_SLASH, tr("Bağlı değil", "Not connected").into(), false),
+        None => (icon::WIFI_SLASH, if n.power == wifi::Power::On { tr("Bağlı değil", "Not connected") } else { tr("Kapalı", "Off") }.into(), false),
+    }
+}
+
+// ---- The signs on the bar ----
 
 /// One sign on the bar.
 pub struct Status { pub key: &'static str, pub glyph: Option<char>, pub text: String }
 
-pub fn status(_: &Cx) -> Vec<Status> { vec![] }
-pub fn pressed(_: &mut Cx, _: &str, _: Touch, _: At) {}
-pub fn open_settings(_: &mut Cx) {}
-pub fn power(_: &str) {}
-pub fn command(_: &mut Cx, _: &str) {}
-pub fn start_timer(_: &mut Cx, _: u64) {}
+pub fn status(cx: &Cx) -> Vec<Status> {
+    let (s, set) = (&cx.services, &cx.settings);
+    let sign = |key, glyph, text: String| Status { key, glyph: Some(glyph), text };
+    let mut all = vec![];
+    if s.power.battery { all.push(sign("battery", if s.power.mains { icon::BATTERY_CHARGING } else { icon::LIGHTNING }, format!("%{}", s.power.percent))); }
+    all.push(sign("network", network(cx).0, String::new()));
+    if s.volume.available { all.push(sign("sound", sound_icon(s.volume.level, s.volume.muted), String::new())); }
+    if s.mic.available && s.mic.muted { all.push(sign("mic", icon::MICROPHONE_SLASH, String::new())); }
+    if s.quiet == Some(true) { all.push(sign("quiet", icon::MOON, String::new())); }
+    if set.bar_language && let Some(l) = layout() { all.push(Status { key: "language", glyph: None, text: l }); }
+    if set.bar_stats && let Some(t) = &s.stats {
+        all.push(sign("stats", icon::CPU, format!("%{:.0}", t.cpu * 100.0)));
+    }
+    all
+}
+
+/// The keyboard of the window in front, when there are several to choose from.
+pub fn layout() -> Option<String> {
+    unsafe {
+        if GetKeyboardLayoutList(None) < 2 { return None; }
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        layout_name(GetKeyboardLayout(thread))
+    }
+}
+fn layout_name(l: HKL) -> Option<String> {
+    let mut name = [0u16; 16];
+    let n = unsafe { windows::Win32::Globalization::LCIDToLocaleName(l.0 as usize as u32 & 0xFFFF, Some(&mut name), 0) };
+    let name = String::from_utf16_lossy(&name[..(n - 1).max(0) as usize]);
+    Some(name.split('-').next()?.to_uppercase()).filter(|n| !n.is_empty())
+}
+
+pub fn pressed(cx: &mut Cx, key: &str, t: Touch, at: At) {
+    if t.wheel != 0.0 && key == "sound" { cx.services.nudge(t.wheel * cx.settings.wheel_step_percent as f32 / 100.0); }
+    if !t.click && !t.right { return; }
+    let settings = |cx: &mut Cx, page: &str| cx.act(Action::Open(format!("ms-settings:{page}")));
+    match (key, t.right) {
+        ("sound", true) => settings(cx, "sound"),
+        ("network", true) => settings(cx, "network"),
+        ("battery", true) => settings(cx, "powersleep"),
+        ("mic", _) => cx.services.toggle_mic(),
+        ("quiet", _) => toggle_quiet(cx),
+        ("language", _) => languages(cx, at),
+        ("stats", _) => cx.act(Action::Open("taskmgr.exe".into())),
+        (k, _) => { cx.control_page = match k { "sound" => crate::control::Page::Sound, "network" => crate::control::Page::Network, "battery" => crate::control::Page::Power, _ => crate::control::Page::None }; cx.act(Action::Toggle(Panel::Control, at)); }
+    }
+}
+
+fn languages(cx: &mut Cx, at: At) {
+    let mut list = [HKL::default(); 16];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut list)) } as usize;
+    let front = unsafe { GetForegroundWindow() };
+    let now = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(front, None)) };
+    let front = front.0 as isize;
+    let mut m = Menu::new(false).head(tr("Klavye", "Keyboard"));
+    for l in list.iter().take(n).copied() {
+        let id = l.0 as isize;
+        m = m.check(l == now, long_name(l), move |_| unsafe { let _ = PostMessageW(Some(HWND(front as _)), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(id)); });
+    }
+    m.open(cx, at);
+}
+fn long_name(l: HKL) -> String {
+    let mut name = [0u16; 128];
+    let n = unsafe { windows::Win32::Globalization::GetLocaleInfoW(l.0 as usize as u32 & 0xFFFF, windows::Win32::Globalization::LOCALE_SNATIVELANGUAGENAME, Some(&mut name)) };
+    let s = String::from_utf16_lossy(&name[..(n - 1).max(0) as usize]);
+    let mut c = s.chars();
+    c.next().map(|f| if f == 'i' && s.starts_with("tü") { 'İ' } else { f.to_uppercase().next().unwrap_or(f) }).into_iter().chain(c).collect()
+}
+
+// ---- Things to do ----
+
+pub fn open_settings(cx: &mut Cx) { let at = cx.middle_of(cx.screen_in_use()); cx.act(Action::Show(Panel::Settings, at)); }
+
+pub fn power(what: &str) {
+    if crate::host::on_stage() { return; }
+    let a = match what { "lock" => power::Action::Lock, "sleep" => power::Action::Sleep, "hibernate" => power::Action::Hibernate, "restart" => power::Action::Restart, "off" => power::Action::ShutDown, "sign-out" => power::Action::SignOut, _ => return };
+    power::run(a, |r| if let Err(e) = r { eprintln!("power: {e:?}"); });
+}
+
+pub fn toggle_dark(cx: &mut Cx) { let dark = !cx.dark; cx.dark = dark; if !cx.services.stage { appearance::set_dark(dark); } }
+pub fn toggle_night(cx: &mut Cx) {
+    let Some(on) = cx.services.night else { return };
+    cx.services.night = Some(!on);
+    let post = cx.services.post.clone();
+    if !cx.services.stage { appearance::set_night_light(!on, move |ok| post(News::Night(ok))); }
+}
+pub fn toggle_quiet(cx: &mut Cx) {
+    let Some(on) = cx.services.quiet else { return };
+    cx.services.quiet = Some(!on);
+    let post = cx.services.post.clone();
+    if !cx.services.stage { appearance::set_do_not_disturb(!on, move |ok| post(News::Quiet(ok))); }
+}
+pub fn set_mode(cx: &mut Cx, m: power::Mode) { cx.services.mode = Some(m); if !cx.services.stage { let _ = power::set_mode(m); } }
+
+pub fn command(cx: &mut Cx, key: &str) {
+    match key {
+        "lock" | "sleep" => power(key),
+        "restart" => crate::bar::confirm_power(cx, "restart"),
+        "off" => crate::bar::confirm_power(cx, "off"),
+        "sign-out" => crate::bar::confirm_power(cx, "sign-out"),
+        "dark" => toggle_dark(cx),
+        "night" => toggle_night(cx),
+        "mic" => cx.services.toggle_mic(),
+        "screenshot" => if !cx.services.stage { elevation::open_as_user("ms-screenclip:") },
+        "desktop" => {
+            let open: Vec<isize> = cx.windows.list.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
+            for h in open { cx.act(Action::Minimize(h)); }
+        }
+        "task-manager" => cx.act(Action::Open("taskmgr.exe".into())),
+        "settings" => open_settings(cx),
+        _ => {}
+    }
+}
+pub fn start_timer(cx: &mut Cx, seconds: u64) { cx.services.timer = Some(Timer::new((seconds > 0).then(|| Duration::from_secs(seconds)))); cx.services.rung = None; }
+
+/// The time is up: rings until someone says it is good.
+pub fn watch_timer(cx: &mut Cx) -> Option<Instant> {
+    let t = cx.services.timer?;
+    if !t.over() { return t.left().filter(|_| !t.paused).map(|l| Instant::now() + l); }
+    cx.services.timer = None;
+    cx.services.rung = Some(Instant::now());
+    let ok = |cx: &mut Cx| stop_ringing(cx);
+    cx.island.tell(Notice::long("ring", Face::Glyph(icon::BELL, ORANGE), tr("Süre doldu", "Time's up")).sub(span(t.length.unwrap_or_default().as_secs())).seconds(3600.0).button(tr("Tamam", "OK"), ok));
+    if cx.settings.timer_sound && !cx.services.stage { ring(true); }
+    None
+}
+pub fn stop_ringing(cx: &mut Cx) { cx.services.rung = None; cx.island.end("ring"); ring(false); }
+fn ring(on: bool) {
+    use windows::{Win32::Media::Audio::*, core::{HSTRING, PCWSTR}};
+    let file = HSTRING::from(format!(r"{}\Media\Alarm01.wav", std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into())));
+    unsafe { let _ = PlaySoundW(if on { PCWSTR(file.as_ptr()) } else { PCWSTR::null() }, None, SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT); }
+}
+
+/// The weather now: its sign, the temperature, the place.
+pub fn weather(_: &Cx) -> Option<(char, String, String)> { None }
+
 pub fn find_more(_: &mut Cx, _: &str, _: Mode, _: &mut Vec<Hit>) {}
 pub fn found_more(_: &Cx) -> bool { false }
 pub fn search_opened(_: &mut Cx) {}
+#[allow(dead_code)]
+fn unused(_: find::Group) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keys() {
+        assert_eq!(hotkey("Ctrl+Alt+K"), Some((MOD_CONTROL | MOD_ALT, 0x4B)));
+        assert_eq!(hotkey("F13").map(|k| k.1), Some(0x7C));
+        assert_eq!((hotkey(""), hotkey("Ctrl+")), (None, None));
+        assert_eq!(hotkey_name(crate::host::KeyPress { code: 0x4B, ctrl: true, shift: false, alt: true }, false).as_deref(), Some("Ctrl+Alt+K"));
+        assert_eq!(hotkey_name(crate::host::KeyPress { code: 0x4B, ctrl: false, shift: false, alt: false }, false), None);
+    }
+    #[test]
+    fn timers() {
+        let t = Timer::new(Some(Duration::from_secs(300)));
+        assert_eq!((t.text().as_str(), t.over(), span(3725)), ("5:00", false, "1:02:05".into()));
+    }
+}

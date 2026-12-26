@@ -4,11 +4,13 @@
 mod app;
 mod bar;
 mod clip_text;
+mod control;
 mod cx;
 mod dock;
 mod find;
 mod host;
 mod icons;
+mod island;
 mod launcher;
 mod menu;
 mod preview;

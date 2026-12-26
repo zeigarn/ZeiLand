@@ -62,6 +62,11 @@ impl Timeline {
 }
 
 impl Player {
+    /// The same at this place of a length: for pictures of a player that isn't there.
+    pub fn at(self, position: Duration, length: Duration) -> Player {
+        Player { timeline: Some(Timeline { position: to_ticks(position), duration: to_ticks(length), updated: now(), rate: 1.0 }), ..self }
+    }
+
     /// There is something to show; players between two tracks, or just opened, have no title.
     pub fn has_media(&self) -> bool { !self.title.is_empty() }
 

@@ -37,6 +37,11 @@ thread_local! {
     pub static ANSWER: RefCell<Option<Box<dyn Fn(u32, usize, isize) -> Option<isize>>>> = const { RefCell::new(None) };
 }
 
+type Hear = Box<dyn Fn(u32, usize, isize)>;
+thread_local! { static HEAR: RefCell<Option<(isize, Hear)>> = const { RefCell::new(None) }; }
+/// `f` gets every message of that window at once, while what the message points at is still there.
+pub fn hear(window: isize, f: impl Fn(u32, usize, isize) + 'static) { HEAR.set(Some((window, Box::new(f)))); }
+
 /// Set while the program plays on a stage of its own (for tests and pictures): nothing appears on the real screen,
 /// nothing takes the keyboard, and the pointer is a pretended one.
 pub static STAGE: AtomicBool = AtomicBool::new(false);
@@ -97,6 +102,7 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_PAINT => { let _ = ValidateRect(Some(h), None); return LRESULT(0); }
             WM_CLOSE => { push(Raw::Other(id, m, wp.0, lp.0)); return LRESULT(0); }
             _ => {
+                HEAR.with(|f| if let Ok(f) = f.try_borrow() && let Some((w, f)) = &*f && *w == id { f(m, wp.0, lp.0); });
                 if let Some(answer) = ANSWER.try_with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().and_then(|f| f(m, wp.0, lp.0)))).ok().flatten() { return LRESULT(answer); }
                 if m >= WM_APP || m == taskbar_created() || matches!(m, WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DEVICECHANGE | WM_POWERBROADCAST | WM_INPUT | WM_HOTKEY | WM_CLIPBOARDUPDATE
                     | WM_THEMECHANGED | WM_DPICHANGED | WM_DWMCOLORIZATIONCOLORCHANGED | WM_WTSSESSION_CHANGE | WM_ENDSESSION | WM_INPUTLANGCHANGE | WM_TIMER) {
@@ -237,6 +243,9 @@ impl<T: Send + 'static> Mail<T> {
         unsafe { MsgWaitForMultipleObjectsEx(Some(&[self.wake.0.0]), ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
     }
 }
+
+/// Where the pointer is on the desktop.
+pub fn pointer() -> zei_core::Vec2 { let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } vec2(p.x as f32, p.y as f32) }
 
 /// Handles what Windows has for this thread. False: the program should end.
 pub fn pump() -> bool {

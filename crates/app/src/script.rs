@@ -85,3 +85,46 @@ pub fn pretend_windows(cx: &mut Cx) {
     cx.windows.recent = cx.windows.list.iter().map(|w| w.hwnd).collect();
     cx.windows.active = cx.windows.recent.get(1).copied().unwrap_or(0);
 }
+
+/// Sound, networks and devices that are not there either.
+pub fn pretend_services(s: &mut crate::services::Services) {
+    use std::sync::Arc;
+    use zei_devices::{bluetooth, brightness, wifi, wireless};
+    let device = |id: &str, name: &str, description: &str, headphones, default, battery| zei_audio::Device { id: id.into(), name: name.into(), description: description.into(), headphones, default, bluetooth: battery != None, battery, container: Default::default() };
+    s.volume = zei_audio::Volume { available: true, level: 0.62, muted: false };
+    s.mic = zei_audio::Microphone { available: true, muted: false };
+    s.outputs = Arc::new([device("a", "Hoparlör", "Realtek Audio", false, false, None), device("b", "Kulaklık", "Kablosuz", true, true, Some(84))]);
+    s.inputs = Arc::new([device("c", "Mikrofon", "USB", false, true, None)]);
+    let mut p = zei_audio::Player::default();
+    (p.id, p.app, p.title, p.artist) = (1, "Spotify.exe".into(), "Gece Yolculuğu".into(), "Örnek Sanatçı".into());
+    (p.cover, p.cover_generation, p.playing) = (Some(picture()), 1, true);
+    (p.can_seek, p.can_next, p.can_previous) = (true, true, true);
+    let p = Arc::new(p.at(Duration::from_secs(83), Duration::from_secs(214)));
+    (s.players, s.player) = (Arc::new([p.clone()]), Some(p));
+    s.power = zei_machine::power::Status { battery: false, mains: true, charging: false, percent: 100, seconds_left: None, saver: false };
+    (s.mode, s.night, s.quiet) = (Some(zei_machine::power::Mode::Balanced), Some(false), Some(false));
+    let net = |ssid: &str, signal, connected| wifi::Network { ssid: ssid.into(), signal, lock: wifi::Lock::Password, known: connected, connected };
+    s.net = wifi::State { adapter: Some("Wi-Fi".into()), power: wifi::Power::On, current: Some(wifi::Current { ssid: "Ev".into(), signal: Some(88) }), networks: vec![net("Ev", 88, true), net("Komşu", 61, false), net("Kafe", 34, false)], ..Default::default() };
+    let blue = |name: &str, kind, connected, battery| bluetooth::Device { id: name.into(), name: name.into(), kind, connected, battery };
+    s.blue = bluetooth::State { power: bluetooth::Power::On, devices: vec![blue("Kulaklık", bluetooth::Kind::Headphones, true, Some(84)), blue("Oyun kolu", bluetooth::Kind::Controller, false, None)] };
+    s.monitors = vec![brightness::Monitor { id: "m".into(), name: "Ekran".into(), internal: false, percent: 70 }];
+    s.air = vec![wireless::Device { id: "x".into(), name: "Fare".into(), kind: wireless::Kind::Mouse, connected: true, battery: Some(76), charging: false }, wireless::Device { id: "y".into(), name: "Klavye".into(), kind: wireless::Kind::Keyboard, connected: true, battery: Some(18), charging: false }];
+    s.stats = Some(zei_machine::stats::Stats { cpu: 0.23, cpu_temperature: Some(zei_machine::cpu_temp::Reading::Value(52.0)), memory: zei_machine::stats::Memory { used: 14 << 30, total: 32 << 30 }, gpu: Some(0.41), gpu_temperature: Some(48.0), network: None, disk: None });
+}
+
+/// A cover: a small bitmap file with a sunset in it.
+fn picture() -> std::sync::Arc<[u8]> {
+    const N: i32 = 128;
+    let mut b: Vec<u8> = b"BM".to_vec();
+    for v in [54 + N * N * 4, 0, 54, 40, N, -N] { b.extend(v.to_le_bytes()); }
+    b.extend([1, 0, 32, 0]);
+    b.extend([0; 24]);
+    for y in 0..N { for x in 0..N {
+        let t = y as f32 / N as f32;
+        let sun = ((x - 64).pow(2) + (y - 74).pow(2)) < 26 * 26 && (y < 74 || y % 9 < 6);
+        let c = if sun { [90, 200, 255] } else { [lerp(110.0, 90.0, t), lerp(20.0, 60.0, t), lerp(70.0, 250.0, t)] };
+        b.extend([c[0] as u8, c[1] as u8, c[2] as u8, 255]);
+    } }
+    b.into()
+}
+fn lerp(a: f32, b: f32, t: f32) -> i32 { zei_core::lerp(a, b, t) as i32 }
