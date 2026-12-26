@@ -94,6 +94,8 @@ pub struct Settings {
     pub take_volume_keys: bool,
     /// With the Windows key held a window can be taken anywhere.
     pub win_drag: bool,
+    /// Space shows what is in the file chosen in Explorer.
+    pub quick_look: bool,
     /// Combinations the user changed, by what they do; empty: none.
     pub keys: std::collections::BTreeMap<String, String>,
     /// Pressed twice the Windows key shows all windows; held it shows what the keys do.
@@ -142,7 +144,7 @@ impl Default for Settings {
             bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true,
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
-            take_volume_keys: true, win_drag: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
+            take_volume_keys: true, win_drag: true, quick_look: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
             scenes: [SceneKind::Work, SceneKind::Game, SceneKind::Evening].map(Scene::usual).to_vec(), scene_memory: Default::default(),
             search_files: true, search_web: "https://www.google.com/search?q=".into(),
             clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),

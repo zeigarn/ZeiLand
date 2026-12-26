@@ -87,12 +87,16 @@ pub enum Key {
     Taken(isize),
     /// The place on the screen it would fill if it were let go now.
     Zone(Option<Zone>),
+    /// Space, over a list of files: look into the chosen one, or end that.
+    Look,
+    /// Something else may be chosen now; the look is over.
+    LookAgain, LookEnd,
     /// Windows is about to take a picture of the screen; the key goes on to it.
     Picture,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Wanted { pub start: bool, pub switch: bool, pub numbers: bool, pub volume: bool, /** Windows can be dragged with the Windows key held. */ pub drag: bool, pub combos: Vec<Combo> }
+pub struct Wanted { pub start: bool, pub switch: bool, pub numbers: bool, pub volume: bool, /** Windows can be dragged with the Windows key held. */ pub drag: bool, /** Space in a list of files. */ pub look: bool, pub combos: Vec<Combo> }
 
 /// Marks what we type ourselves.
 const OURS: usize = 0x5A45_4931;
@@ -103,7 +107,13 @@ static SIGNAL: AtomicU32 = AtomicU32::new(VK_F24.0 as u32);
 pub fn try_out() { SIGNAL.store(VK_F23.0 as u32, Relaxed); }
 fn signal() -> VIRTUAL_KEY { VIRTUAL_KEY(SIGNAL.load(Relaxed) as u16) }
 
-static WANTED: RwLock<Wanted> = RwLock::new(Wanted { start: false, switch: false, numbers: false, volume: false, drag: false, combos: vec![] });
+static WANTED: RwLock<Wanted> = RwLock::new(Wanted { start: false, switch: false, numbers: false, volume: false, drag: false, look: false, combos: vec![] });
+
+static LOOKING: AtomicBool = AtomicBool::new(false);
+/// While a file is being looked into, Escape ends that and the arrows are told.
+pub fn looking(on: bool) { LOOKING.store(on, Relaxed); }
+/// When a letter was last typed: Space soon after it is part of a name being looked for.
+static LETTER: AtomicU32 = AtomicU32::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 /// The hook of the pointer, only there while the Windows key is held.
@@ -237,6 +247,20 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let win = WIN.load(Relaxed);
         if up { return next(); }
         if win && !WIN_USED.swap(true, Relaxed) { mention(Key::Held(false)); }
+
+        if wanted.look && !win && !down(VK_CONTROL) && !down(VK_MENU) && !down(VK_SHIFT) {
+            let looking = LOOKING.load(Relaxed);
+            match key {
+                VK_SPACE if looking || k.time.wrapping_sub(LETTER.load(Relaxed)) > 1000 && crate::explorer::has_keys() => {
+                    if cell.fetch_or(bit, Relaxed) & bit == 0 { mention(Key::Look); }
+                    return stop;
+                }
+                VK_ESCAPE if looking => { cell.fetch_or(bit, Relaxed); mention(Key::LookEnd); return stop; }
+                VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT if looking => mention(Key::LookAgain),
+                _ if (0x30..=0x5A).contains(&key.0) => LETTER.store(k.time, Relaxed),
+                _ => {}
+            }
+        }
 
         let held = Combo { ctrl: down(VK_CONTROL), alt: down(VK_MENU), shift: down(VK_SHIFT), win, key: key.0 };
         let ours = match wanted.combos.iter().position(|c| *c == held) {

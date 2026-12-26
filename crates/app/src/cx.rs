@@ -29,6 +29,8 @@ pub enum Event {
     Lost,
     /// The user chose a GIF, or none.
     Picked(Option<PathBuf>),
+    /// About a file being looked at, and which look it belongs to.
+    Look(u32, crate::look::Found),
     /// The copy of the settings was written, or not; another one was read.
     Kept(bool), Brought(Option<Box<Settings>>),
 }
@@ -38,7 +40,7 @@ pub const GIF: (u32, u32) = (78, 46);
 
 /// Windows that open over everything and close again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Welcome, Switcher, Menu, Preview, Overview, Guide, Shot }
+pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Welcome, Switcher, Menu, Preview, Overview, Guide, Shot, Look }
 
 /// Where a panel opens from, in pixels of the desktop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +135,7 @@ pub struct Cx {
     pub services: crate::services::Services,
     pub agenda: crate::agenda::Agenda,
     pub scenes: crate::scenes::Scenes,
+    pub look: crate::look::Looking,
     /// Where a dragged window would fall into place, in pixels of the desktop.
     pub offered: Option<Rect>,
     /// The page the settings open on.
@@ -172,7 +175,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), offered: None, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), offered: None, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);
@@ -238,6 +241,12 @@ impl Cx {
         match set { Some(on) => zei_machine::autostart::set(on, ask), None => ask(true) }
     }
     pub fn pick_gif(&mut self) { let post = self.post.clone(); crate::pick::open(crate::tr("GIF seç", "Choose a GIF"), "gif", move |f| post(Event::Picked(f))); }
+    /// Looks into the file chosen in Explorer, or into this one.
+    pub fn look_into(&mut self, file: Option<PathBuf>) {
+        self.look.stamp += 1;
+        let (stamp, post) = (self.look.stamp, self.post.clone());
+        crate::look::look(file, move |f| post(Event::Look(stamp, f)));
+    }
     /// A copy of the settings where the user wants it.
     pub fn keep_settings(&mut self) {
         let text = self.settings.text();

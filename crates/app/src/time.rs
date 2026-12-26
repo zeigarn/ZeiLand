@@ -26,6 +26,18 @@ pub fn month(m: u32) -> &'static str { let n = MONTHS[(m.clamp(1, 12) - 1) as us
 pub fn day(d: u32) -> &'static str { let n = DAYS[(d % 7) as usize]; crate::tr(n.0, n.1) }
 pub fn short(s: &str) -> String { s.chars().take(3).collect() }
 
+/// A moment in seconds since 1970 as a day on this clock: "26 Aralık 2026, 14:30".
+pub fn date_of(seconds: u64) -> Option<String> {
+    use windows::Win32::{Foundation::{FILETIME, SYSTEMTIME}, System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime}};
+    let t = (seconds + 11_644_473_600) * 10_000_000;
+    let (mut utc, mut here) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        FileTimeToSystemTime(&FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 }, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut here).ok()?;
+    }
+    Some(if crate::english() { format!("{} {}, {}, {:02}:{:02}", month(here.wMonth as u32), here.wDay, here.wYear, here.wHour, here.wMinute) } else { format!("{} {} {}, {:02}:{:02}", here.wDay, month(here.wMonth as u32), here.wYear, here.wHour, here.wMinute) })
+}
+
 impl Now {
     pub fn clock(&self, seconds: bool) -> String { if seconds { format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second) } else { format!("{:02}:{:02}", self.hour, self.minute) } }
     /// "26 Ara Cmt" / "Sat Dec 26"

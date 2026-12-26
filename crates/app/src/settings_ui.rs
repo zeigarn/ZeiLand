@@ -352,6 +352,7 @@ impl SettingsView {
         if s.take_win_key { f.toggle(tr("İki kez: bütün pencereler", "Twice: all windows"), "", &mut s.double_win); }
         f.toggle(tr("Basılı tut: tuş listesi", "Held: what the keys do"), "", &mut s.hold_win);
         f.toggle(tr("Basılıyken pencereyi sürükle", "Held: drag windows"), tr("Pencerenin her yerinden tutulur: sol düğme taşır, sağ düğme boyutlandırır. Ekranın kenarında ya da Shift ile yerine oturur.", "Takes a window anywhere: the left button moves, the right one sizes it. At an edge of the screen, or with Shift, it falls into place."), &mut s.win_drag);
+        f.toggle(tr("Boşluk: hızlı bakış", "Space: quick look"), tr("Dosya Gezgini'nde ya da masaüstünde seçili dosyanın içini gösterir; oklarla sıradakine geçilir.", "Shows what is in the file chosen in Explorer or on the desktop; the arrows go on to the next one."), &mut s.quick_look);
         f.toggle(tr("Win+1…9: dock'taki uygulamalar", "Win+1…9: apps in the dock"), "", &mut s.take_win_numbers);
         f.toggle(tr("Alt+Tab: pencere geçişi", "Alt+Tab: switching windows"), "", &mut s.take_alt_tab);
         f.toggle(tr("Ses tuşları", "Volume keys"), tr("Ses, Windows'un kutusu yerine adada görünür", "The volume shows on the island instead of in Windows' box"), &mut s.take_volume_keys);

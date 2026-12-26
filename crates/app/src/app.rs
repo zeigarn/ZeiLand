@@ -56,6 +56,8 @@ pub struct Program {
     idle: Option<Idle>,
     /// The screen a game or film fills, and all screens where something does.
     full: Option<isize>, filled: Vec<isize>,
+    /// When to see whether something else is chosen in Explorer.
+    look_at: Option<Instant>,
     /// The window dragged with the Windows key.
     dragged: isize,
     /// What the combinations the hook watches for do, in its order.
@@ -124,7 +126,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], dragged: 0, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -233,7 +235,7 @@ impl Program {
         self.table = all.iter().map(|c| c.1).collect();
         k.set(if self.full.is_some() { Wanted::default() } else {
             // Without our own sign for it the volume keys stay with Windows, which has one.
-            Wanted { start: s.take_win_key, switch: s.take_alt_tab, numbers: s.take_win_numbers, volume: s.take_volume_keys && s.show_volume, drag: s.win_drag, combos: all.into_iter().map(|c| c.0).collect() }
+            Wanted { start: s.take_win_key, switch: s.take_alt_tab, numbers: s.take_win_numbers, volume: s.take_volume_keys && s.show_volume, drag: s.win_drag, look: s.quick_look, combos: all.into_iter().map(|c| c.0).collect() }
         });
     }
 
@@ -422,6 +424,7 @@ impl Program {
             Panel::Centre => (Box::new(Centre::default()), Kind::Active),
             Panel::Overview => (Box::new(Overview::default()), Kind::Active),
             Panel::Guide => (Box::new(Guide::default()), Kind::Passive),
+            Panel::Look => (Box::new(crate::look::LookView::default()), Kind::Passive),
             Panel::Shot => (Box::new(Shot::default()), Kind::Active),
         }
     }
@@ -469,10 +472,11 @@ impl Program {
         Ok(())
     }
 
-    fn kind(panel: Panel) -> Kind { if matches!(panel, Panel::Preview | Panel::Switcher | Panel::Guide) { Kind::Passive } else { Kind::Active } }
+    fn kind(panel: Panel) -> Kind { if matches!(panel, Panel::Preview | Panel::Switcher | Panel::Guide | Panel::Look) { Kind::Passive } else { Kind::Active } }
 
     fn hide(&mut self, panel: Panel) {
         if !self.cx.open.remove(&panel) { return; }
+        if panel == Panel::Look { keys::looking(false); self.cx.look.stamp += 1; }
         if panel == Panel::Preview { self.cx.preview = None; self.cx.preview_held = false; }
         if panel == Panel::Shot { self.cx.shot = None; if let Some(i) = self.panel(panel) { self.slots[i].open.jump(0.0); } }
         let Some(i) = self.panel(panel) else { return };
@@ -521,7 +525,7 @@ impl Program {
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
             let corner = self.corner.map(|c| c.1 + CORNER);
             let closed = self.slots.iter().filter_map(|s| s.closed).min();
-            let next = [look, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -535,6 +539,7 @@ impl Program {
         match name {
             "settings" => self.act(Action::Show(Panel::Settings, at)), "clipboard" => self.act(Action::Show(Panel::Clipboard, at)), "launcher" => self.act(Action::Show(Panel::Launcher, at)), "centre" => self.act(Action::Show(Panel::Centre, at)),
             // A place offered at a point of the screen, as if a window were dragged there; "place:-" ends it.
+            p if p.starts_with("look:") => self.cx.look_into(Some(p[5..].replace('/', "\\").into())),
             p if p.starts_with("place:") => {
                 let n: Vec<f32> = p[6..].split(',').filter_map(|n| n.parse().ok()).collect();
                 let work = self.cx.screens[0].info.work;
@@ -574,6 +579,7 @@ impl Program {
             }
         }
         if self.keys_at.is_some_and(|t| t <= now) { self.keys_pressed(); }
+        if self.look_at.is_some_and(|t| t <= now) { self.look_at = None; if self.cx.open.contains(&Panel::Look) { self.cx.look_into(None); } }
         if self.held.is_some_and(|t| t.elapsed() >= HELD) {
             self.held = None;
             if self.cx.settings.hold_win && self.full.is_none() && !self.cx.open.contains(&Panel::Guide) { keys::use_up(); let at = self.cx.middle_of(self.cx.screen_in_use()); self.act(Action::Show(Panel::Guide, at)); }
@@ -681,7 +687,7 @@ impl Program {
                 s.open.jump(0.0);
                 s.window.hide();
                 // Live pictures of windows cost something as long as they exist.
-                s.closed = match s.role { Role::Panel(Panel::Overview | Panel::Switcher | Panel::Shot) => Some(Instant::now()), Role::Panel(p) if p != Panel::Launcher => Some(Instant::now() + UNUSED), _ => None };
+                s.closed = match s.role { Role::Panel(Panel::Overview | Panel::Switcher | Panel::Shot | Panel::Look) => Some(Instant::now()), Role::Panel(p) if p != Panel::Launcher => Some(Instant::now() + UNUSED), _ => None };
                 continue;
             }
             let kept = self.cx.again.take();
@@ -921,6 +927,11 @@ impl Program {
                 Key::Held(on) => { self.held = on.then(Instant::now); if !on { self.act(Action::Hide(Panel::Guide)); } }
                 Key::Taken(h) => { self.dragged = h; wins::activate(h); }
                 Key::Zone(z) => self.offer(z),
+                Key::Look | Key::LookEnd if self.cx.open.contains(&Panel::Look) => self.act(Action::Hide(Panel::Look)),
+                Key::Look => self.cx.look_into(None),
+                Key::LookEnd => keys::looking(false),
+                // Explorer gets the key after us: a moment later it has chosen.
+                Key::LookAgain => self.look_at = Some(Instant::now() + Duration::from_millis(70)),
                 Key::Combo(i) => if let Some(what) = self.table.get(i as usize) { crate::services::command(&mut self.cx, what); },
                 Key::Recorded(c) => { self.cx.recorded = Some(c); self.redraw(); }
                 Key::Louder | Key::Softer => { let step = self.cx.settings.wheel_step_percent as f32 / 100.0; self.cx.services.nudge(if k == Key::Louder { step } else { -step }); }
@@ -980,6 +991,17 @@ impl Program {
                 if frames.is_empty() && std::fs::File::open(&file).is_ok() { self.cx.settings.gif_path = None; self.cx.save(); self.cx.island.tell(island::Notice::long("gif", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Bu GIF okunamadı", "This GIF could not be read"))); }
                 self.cx.gif.1 = frames.iter().filter_map(|(p, ms)| Some((self.cx.gpu.image(p).ok()?, *ms))).collect();
             },
+            Event::Look(stamp, found) => {
+                if stamp != self.cx.look.stamp { return; }
+                let open = self.cx.open.contains(&Panel::Look);
+                let about = matches!(found, crate::look::Found::About { .. });
+                // The same file as before, only the arrows were pressed: nothing to begin anew.
+                let gpu = self.cx.gpu.clone();
+                if !self.cx.look.heard(&gpu, found) { self.act(Action::Hide(Panel::Look)); return; }
+                if about && !open { keys::looking(true); let at = self.cx.middle_of(self.cx.screen_in_use()); self.act(Action::Show(Panel::Look, at)); }
+                if let Some(i) = self.panel(Panel::Look) { self.slots[i].window.dirty = true; }
+                return;
+            }
             Event::Kept(ok) => {
                 let title = if ok { crate::tr("Ayarlar kaydedildi", "Settings saved") } else { crate::tr("Kaydedilemedi", "Could not be saved") };
                 self.cx.island.tell(island::Notice::short("settings", island::Face::Glyph(if ok { icon::CHECK_CIRCLE } else { icon::WARNING_CIRCLE }, if ok { crate::widgets::GREEN } else { crate::widgets::ORANGE }), title));

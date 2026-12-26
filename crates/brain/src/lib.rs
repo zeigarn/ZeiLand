@@ -8,6 +8,7 @@ mod units;
 
 pub mod calc;
 pub mod codes;
+pub mod files;
 pub mod ics;
 pub mod kinds;
 pub mod pages;
