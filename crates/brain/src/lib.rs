@@ -12,6 +12,7 @@ pub mod files;
 pub mod ics;
 pub mod kinds;
 pub mod pages;
+pub mod qr;
 pub mod sun;
 pub mod symbols;
 pub mod tasks;

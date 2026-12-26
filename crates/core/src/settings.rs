@@ -157,7 +157,9 @@ pub struct Settings {
     pub search_files: bool, pub search_web: String,
     /// Emoji and signs used last, the newest first.
     pub symbols: Vec<String>,
-    pub clipboard: bool, pub clipboard_keep: u32, pub clipboard_pictures: bool,
+    pub clipboard: bool, pub clipboard_keep: u32, pub clipboard_pictures: bool, /** Offers the next step for money, measures and dates that were copied. */ pub clipboard_hints: bool,
+    /// Files that wait on the island.
+    pub shelf: Vec<String>,
     pub weather_place: Option<Place>, pub calendars: Vec<String>,
     /// Minutes before something in the calendar begins; None: no word.
     pub remind_minutes: Option<u32>,
@@ -198,7 +200,7 @@ impl Default for Settings {
             scenes: [SceneKind::Work, SceneKind::Game, SceneKind::Evening].map(Scene::usual).to_vec(), scene_memory: Default::default(),
             programs: Default::default(), sets: vec![], drawer: None, drawer_height: 0.55, drawer_leaves: true, reopen_last: true, cards: vec![], show_cards: true,
             search_files: true, search_web: "https://www.google.com/search?q=".into(), symbols: vec![],
-            clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),
+            clipboard: true, clipboard_keep: 200, clipboard_pictures: true, clipboard_hints: true, shelf: vec![], weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),
         }
     }

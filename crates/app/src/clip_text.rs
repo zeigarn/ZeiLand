@@ -24,7 +24,12 @@ pub fn set(s: &str) { put(s, false); }
 /// A code or a password: no history of the clipboard keeps it, neither ours nor that of Windows.
 pub fn set_private(s: &str) { put(s, true); }
 
+thread_local! { static OURS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+/// The text on the clipboard was put there by us.
+pub fn is_ours(s: &str) -> bool { OURS.with_borrow(|o| !o.is_empty() && o == s) }
+
 fn put(s: &str, private: bool) {
+    OURS.set(s.to_owned());
     let Some(_open) = Open::new() else { return };
     unsafe {
         let wide: Vec<u16> = s.encode_utf16().chain([0]).collect();

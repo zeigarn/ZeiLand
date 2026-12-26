@@ -122,7 +122,7 @@ pub fn cover(cx: &mut Cx, p: &Player) -> Option<(Image, Color)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-enum Look { Idle, Media, Timer, Call, Notice, Open, Heavy }
+enum Look { Idle, Media, Timer, Call, Shelf, Notice, Open, Heavy }
 
 pub struct Island { meter: LevelMeter, last: Option<Notice>, hover: Option<Instant>, away: Option<Instant>, open: bool, heavy: bool, seeking: Option<f32>, size: Vec2, heard: Option<Instant> }
 
@@ -262,6 +262,10 @@ impl Island {
                 ui.text(&call.app.name, rect(r.x + 34.0, r.y, r.w - 100.0, r.h), &TextStyle::new(12.5, 600));
                 ui.text(&span(call.since.elapsed().as_secs()), rect(r.right() - 74.0, r.y, 60.0, r.h), &TextStyle::new(12.5, 620).tabular().right().color(GREEN));
                 cx.redraw_in(1000);
+            }
+            Look::Shelf => {
+                ui.icon(icon::TRAY, vec2(r.x + 20.0, y), 16.0, SOFT, Letters::IconFill);
+                ui.text(&cx.settings.shelf.len().to_string(), rect(r.x + 32.0, r.y, 24.0, r.h), &TextStyle::new(12.5, 660).tabular().center());
             }
             _ => {}
         }
@@ -459,6 +463,7 @@ impl Island {
         else {
             match cx.services.player.clone().filter(|_| cx.settings.show_media) { Some(p) => self.player(ui, cx, &p, &mut inner), None => self.home(ui, cx, &mut inner) }
             self.below(ui, cx, &mut inner, room);
+            crate::shelf::row(ui, cx, &mut inner, room);
         }
         inner.y - r.y
     }
@@ -485,6 +490,7 @@ fn battery(ui: &mut Ui, r: Rect, percent: u8, mains: bool) {
 
 impl View for Island {
     fn live(&self, _: &Cx) -> bool { false }
+    fn files(&mut self, _: Vec2, files: Vec<std::path::PathBuf>, cx: &mut Cx) { crate::shelf::add(cx, files); }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let set = &cx.settings;
@@ -506,7 +512,7 @@ impl View for Island {
             self.away = None;
             let since = *self.hover.get_or_insert_with(Instant::now);
             let wait = cx.settings.hover_delay_ms as u64;
-            if since.elapsed().as_millis() as u64 >= wait { if !self.open { cx.services.refresh_air(); } self.open = true; } else { cx.redraw_in(wait + 2 - since.elapsed().as_millis() as u64); }
+            if since.elapsed().as_millis() as u64 >= wait { if !self.open { cx.services.refresh_air(); crate::shelf::tidy(cx); } self.open = true; } else { cx.redraw_in(wait + 2 - since.elapsed().as_millis() as u64); }
         } else if !over {
             self.hover = None;
             if self.open && !ui.s.is_held() {
@@ -519,7 +525,7 @@ impl View for Island {
         let playing = cx.services.player.as_ref().is_some_and(|p| p.playing) && set.show_media;
         let look = if cx.island.notice.is_some() { Look::Notice } else if self.open { if self.heavy { Look::Heavy } else { Look::Open } }
             else if set.show_calls && cx.services.privacy.call.is_some() { Look::Call } else if playing { Look::Media } else if cx.services.timer.is_some() { Look::Timer }
-            else if cx.services.player.is_some() && set.show_media { Look::Media } else { Look::Idle };
+            else if cx.services.player.is_some() && set.show_media { Look::Media } else if !set.shelf.is_empty() { Look::Shelf } else { Look::Idle };
         if let Some(n) = &cx.island.notice { self.last = Some(n.clone()); }
         // Makes room for a window that reaches under it: only a line in the colour of what is going on stays.
         let thin = set.yield_to_top_windows && !on_bar && cx.topped == Some(room.screen) && matches!(look, Look::Media | Look::Timer | Look::Call);
@@ -534,6 +540,7 @@ impl View for Island {
             Look::Idle => if extra > 0.0 { vec2(30.0 + extra, small.min(18.0)) } else { vec2(64.0, 5.0) },
             Look::Media => { let t = cx.services.player.as_ref().map_or(0.0, |p| ui.measure(&p.title, &TextStyle::new(12.5, 580)).x); vec2(t.min(170.0) + small + 44.0 + if cx.services.timer.is_some() { 44.0 } else { 0.0 } + extra, small) }
             Look::Timer => vec2(118.0 + extra, small),
+            Look::Shelf => vec2(66.0 + extra, small),
             Look::Call => { let t = cx.services.privacy.call.as_ref().map_or(0.0, |c| ui.measure(&c.app.name, &TextStyle::new(12.5, 600)).x); vec2(t.min(150.0) + 104.0 + extra, small) }
             Look::Notice => { let n = self.last.clone().unwrap(); self.measure(ui, &n) }
             Look::Open => vec2(self.width(cx), self.size.y.max(120.0)),
@@ -564,7 +571,7 @@ impl View for Island {
         let dark = std::mem::replace(&mut ui.dark, true);
         ui.save();
         ui.clip_round(body, radius);
-        for l in [Look::Media, Look::Timer, Look::Call, Look::Notice, Look::Open, Look::Heavy] {
+        for l in [Look::Media, Look::Timer, Look::Call, Look::Shelf, Look::Notice, Look::Open, Look::Heavy] {
             let a = ui.spring_from(id(("look", l)), 0.0, (l == look) as u8 as f32, if l == look { Feel::new(0.32, 1.0) } else { Feel::new(0.14, 1.0) }).clamp(0.0, 1.0);
             if a < 0.01 { continue; }
             ui.save();
@@ -603,7 +610,7 @@ impl Island {
     }
     fn answer(&mut self, ui: &mut Ui, cx: &mut Cx, back: &Touch, look: Look, room: Room, body: Rect) {
         if ui.inside() && ui.wheel() != 0.0 && cx.settings.wheel_controls_volume && look != Look::Heavy { cx.services.nudge(ui.wheel() * cx.settings.wheel_step_percent as f32 / 100.0); }
-        if back.click && matches!(look, Look::Idle | Look::Media | Look::Timer | Look::Call) { self.open = true; }
+        if back.click && matches!(look, Look::Idle | Look::Media | Look::Timer | Look::Call | Look::Shelf) { self.open = true; }
         let held = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0;
         if back.held && held && back.drag.is_some() { cx.act(Action::MoveIsland); ui.moving = true; }
         if back.dropped { cx.save(); }

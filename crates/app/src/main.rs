@@ -33,6 +33,7 @@ mod scenes;
 mod script;
 mod services;
 mod settings_ui;
+mod shelf;
 mod shot;
 mod start;
 mod switcher;

@@ -380,6 +380,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
                 }
                 // Pictures of things that left the history are not needed either.
                 ClipboardEvent::Changed => cx.forget_pictures("clip:"),
+                ClipboardEvent::Copied(item) => crate::shelf::copied(cx, &item),
                 _ => {}
             }
         }

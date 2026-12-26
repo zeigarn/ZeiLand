@@ -205,6 +205,7 @@ fn clip_menu(cx: &mut Cx, item: &Item, at: At) {
         Kind::Text { text, .. } if text.trim().starts_with("http") && !text.trim().contains(char::is_whitespace) => { let t = text.trim().to_owned(); m = m.item(icon::GLOBE, tr("Aç", "Open"), move |cx| cx.act(Action::Open(t))); }
         _ => {}
     }
+    if let Kind::Text { text, .. } = &item.kind && zei_brain::qr::encode(text.trim()).is_some() { let t = text.clone(); m = m.item(icon::QR_CODE, tr("Telefona QR kodla ver", "To the phone as a QR code"), move |cx| { cx.act(Action::Hide(Panel::Clipboard)); crate::shelf::code(cx, &t); }); }
     m.item(if pinned { icon::PUSH_PIN_SLASH } else { icon::PUSH_PIN }, if pinned { tr("Sabitlemeyi kaldır", "Unpin") } else { tr("Sabitle", "Pin") }, move |cx| cx.services.pin_clip(i, !pinned))
         .rule().danger(icon::TRASH, tr("Sil", "Delete"), move |cx| cx.services.forget_clip(i)).open(cx, at);
 }

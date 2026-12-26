@@ -284,7 +284,7 @@ impl Program {
             let (k, standing) = (info.scale, self.taken.is_some());
             let add = |slots: &mut Vec<Slot>, role: Role, name: &str, area: Rect, view: Box<dyn View>, strip: Option<(bool, f32)>| -> Result<()> {
                 let window = Window::new(&self.cx.gpu, name, area, k, Kind::Passive, true)?;
-                if role == Role::Dock { window.take_files(); }
+                if matches!(role, Role::Dock | Role::Bar) { window.take_files(); }
                 let strip = strip.filter(|_| standing).map(|(top, h)| {
                     let mut s = taskbar::Strip::new(window.hwnd, top);
                     s.reserve(info.area, (h * k).round());
@@ -316,6 +316,7 @@ impl Program {
         if let Some((screen, area)) = self.island_place() {
             let k = self.cx.screens[screen].info.scale;
             let window = Window::new(&self.cx.gpu, "ZeiLand Island", area, k, Kind::Passive, true)?;
+            window.take_files();
             self.slots.push(Slot { role: Role::Island, window, view: Box::new(Island::default()), screen, open: Spring::at(1.0), _strip: None, again: None, closed: None });
         }
         self.read_wallpapers();
@@ -576,6 +577,9 @@ impl Program {
             g if g.ends_with(".gif") => { self.cx.settings.gif_path = Some(g.to_owned()); self.redraw(); }
             "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
             "overview" | "guide" | "app-windows" | "screenshot" | "read-text" | "colour" | "control" | "work" | "game" | "evening" => { crate::services::command(&mut self.cx, name); self.redraw(); }
+            "shelf" => { for f in [r"C:\Windows\win.ini", r"C:\Windows\notepad.exe", r"C:\Zeigarn\tools\samples\look-test\Manzara.jpg"] { self.cx.settings.shelf.push(f.into()); } self.redraw(); }
+            "code" => { crate::shelf::code(&mut self.cx, "https://github.com/zeigarn/ZeiLand"); self.redraw(); }
+            c if c.starts_with("copied:") => { let item = zei_content::Item::made_up(99, std::time::SystemTime::now(), "", false, zei_content::Kind::Text { text: c[7..].into(), styled: false }); crate::shelf::copied(&mut self.cx, &item); self.redraw(); }
             "last" => { crate::keep::pretend_last_time(&mut self.cx); self.redraw(); }
             c if c.starts_with("card:") => {
                 let (name, large) = c[5..].split_once(':').unwrap_or((&c[5..], ""));

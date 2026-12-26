@@ -339,6 +339,7 @@ impl SettingsView {
         f.toggle(tr("Pano geçmişi", "Clipboard history"), tr("Kopyaladıkların bu bilgisayarda kalır. Parola yöneticilerinin gizli işaretledikleri alınmaz.", "What you copy stays on this PC. What password managers mark as secret is left out."), &mut s.clipboard);
         if s.clipboard {
             f.toggle(tr("Resimleri de tut", "Keep pictures too"), "", &mut s.clipboard_pictures);
+            f.toggle(tr("Kopyaladığından anlasın", "Understand what is copied"), tr("Bir fiyat, ölçü ya da randevu kopyalayınca ada karşılığını gösterir ya da takvime eklemeyi önerir", "Copy a price, a measure or an appointment and the island shows what it comes to, or offers to add it to the calendar"), &mut s.clipboard_hints);
             let all = [50, 200, 500];
             if let Some(i) = f.choose(tr("Kaç kopya tutulsun", "How many to keep"), "", &["50", "200", "500"], index(&all, &s.clipboard_keep)) { s.clipboard_keep = all[i]; }
         }

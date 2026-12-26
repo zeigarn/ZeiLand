@@ -35,6 +35,8 @@ impl Ink {
 
 impl View for Bar {
     fn live(&self, _: &Cx) -> bool { false }
+    /// The whole bar is easier to meet than the island in its middle.
+    fn files(&mut self, _: Vec2, files: Vec<std::path::PathBuf>, cx: &mut Cx) { crate::shelf::add(cx, files); }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !cx.settings.bar_glass;
