@@ -60,9 +60,9 @@ pub fn take(note: &Path, program: &Path) -> std::io::Result<Taken> {
 }
 
 impl Taken {
-    /// Explorer shows the taskbar again now and then (a new screen, a restart of its own).
+    /// Explorer shows the taskbar again now and then (a new screen, a restart of its own). Not waiting for it: it may be busy.
     pub fn keep_hidden(&self) {
-        for h in bars() { unsafe { if IsWindowVisible(hwnd(h)).as_bool() { let _ = ShowWindow(hwnd(h), SW_HIDE); } } }
+        for h in bars() { unsafe { if IsWindowVisible(hwnd(h)).as_bool() { let _ = ShowWindowAsync(hwnd(h), SW_HIDE); } } }
     }
 }
 

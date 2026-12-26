@@ -208,6 +208,8 @@ impl SettingsView {
         if let Some(i) = f.choose(tr("Boyut", "Size"), "", &["%90", "%100", "%110", "%125"], index(&all, &s.island_scale)) { s.island_scale = all[i]; }
         let all = [0, 220, 500];
         if let Some(i) = f.choose(tr("İmleç gelince açılma", "Opening under the pointer"), "", &[tr("Hemen", "At once"), tr("Normal", "Normal"), tr("Yavaş", "Slow")], index(&all, &s.hover_delay_ms)) { s.hover_delay_ms = all[i]; }
+        let all = [false, true];
+        if !s.bar || !s.shell { if let Some(i) = f.choose(tr("Pencerenin üstündeyken", "Over a window"), tr("Üst çubuk açıkken buna gerek kalmaz", "Not needed with the menu bar"), &[tr("Mini çalar", "Mini player"), tr("İnce çizgi", "Thin line")], index(&all, &s.yield_to_top_windows)) { s.yield_to_top_windows = all[i]; } }
         if s.island_position != 0.5 && f.button(tr("Konum", "Position"), tr("Ctrl basılıyken sürükleyerek taşınır", "Move it by dragging with Ctrl held"), tr("Ortala", "Centre"), None) { s.island_position = 0.5; }
         else if s.island_position == 0.5 { f.note(tr("Adayı taşımak için Ctrl basılıyken sürükle.", "Drag the island with Ctrl held to move it.")); }
     }
@@ -228,6 +230,10 @@ impl SettingsView {
         let text = if self.keys { tr("Tuşlara bas…", "Press the keys…").to_owned() } else if s.mic_mute_hotkey.is_empty() { tr("Yok", "None").into() } else { s.mic_mute_hotkey.clone() };
         let sub = if self.taken { tr("Bu kısayolu başka bir program kullanıyor", "Another program uses these keys") } else if self.keys { tr("Esc vazgeçer, Backspace kaldırır", "Esc cancels, Backspace removes it") } else { "" };
         if f.button(tr("Her yerden aç / kapat", "Mute from anywhere"), sub, &text, self.keys.then_some(BLUE)) { self.keys = !self.keys; }
+        f.group("GIF");
+        let text = if s.gif_path.is_some() { tr("Açık çalarda, düğmelerin solunda oynar", "Plays in the open player, left of the buttons") } else { tr("Açık çalarda oynayacak bir GIF seç", "Choose a GIF to play in the open player") };
+        if f.button(tr("GIF seç", "Choose a GIF"), text, tr("Seç…", "Choose…"), None) { f.cx.pick_gif(); }
+        if s.gif_path.is_some() && f.button(tr("GIF'i kaldır", "Remove the GIF"), "", tr("Kaldır", "Remove"), None) && let Some(g) = s.gif_path.take() { crate::app::drop_gif(&f.cx.data.join("gif"), &g); }
         let apps: Vec<String> = { let mut a: Vec<String> = f.cx.services.players.iter().map(|p| p.app.clone()).collect(); a.extend(s.hidden_media_apps.iter().cloned()); a.sort(); a.dedup(); a };
         if !apps.is_empty() {
             f.group(tr("Kaynaklar", "Sources"));

@@ -30,14 +30,14 @@ impl Gpu {
 
 pub(crate) const BGRA: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
 
-fn wic() -> Result<IWICImagingFactory> {
+pub(crate) fn wic() -> Result<IWICImagingFactory> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
     }
 }
 
-fn read(wic: &IWICImagingFactory, source: IWICBitmapSource, max: u32) -> Result<Pixels> {
+pub(crate) fn read(wic: &IWICImagingFactory, source: IWICBitmapSource, max: u32) -> Result<Pixels> {
     unsafe {
         let (mut w, mut h) = (0, 0);
         source.GetSize(&mut w, &mut h)?;

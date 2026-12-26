@@ -10,6 +10,7 @@ mod image;
 mod paint;
 mod surface;
 
+pub mod gif;
 pub use backdrop::Backdrop;
 pub use capture::ScreenCapture;
 pub use font::{Align, Face, TextStyle};

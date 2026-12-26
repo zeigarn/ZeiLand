@@ -18,7 +18,14 @@ pub enum Event {
     Keys,
     Services(crate::services::News),
     Agenda(crate::agenda::News),
+    /// The pictures of a GIF, by its file.
+    Gif(String, Vec<(Pixels, u32)>),
+    /// The user chose a GIF, or none.
+    Picked(Option<PathBuf>),
 }
+
+/// The place of the GIF in the player, in design units.
+pub const GIF: (u32, u32) = (78, 46);
 
 /// Windows that open over everything and close again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,6 +104,11 @@ pub struct Cx {
     /// The page the control centre opens on.
     pub control_page: crate::control::Page,
     pub show_aod: bool, pub show_welcome: bool,
+    /// The screen where the window in front reaches the top edge.
+    pub topped: Option<usize>,
+    /// The GIF beside the player: its file, and its pictures once they are read.
+    pub gif: (Option<String>, Vec<(Image, u32)>),
+    post: std::sync::Arc<dyn Fn(Event) + Send + Sync>,
     /// The window being drawn: its screen and where it stands.
     pub drawing: (usize, Rect),
     colors: HashMap<String, zei_core::Color>,
@@ -117,13 +129,13 @@ impl Cx {
         });
         let mut settings = settings;
         if crate::host::on_stage() { settings.weather_place.get_or_insert(zei_core::settings::Place { name: "İstanbul".into(), latitude: 41.0, longitude: 29.0 }); }
-        let mail = post.clone();
+        let (mail, own) = (post.clone(), post.clone());
         let services = crate::services::Services::start(&settings, crate::host::on_stage(), data.clone(), move |n| post(Event::Services(n)));
         let mut agenda = crate::agenda::Agenda::new(&data, move |n| mail(Event::Agenda(n)));
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake, again: None,
         };
         cx.pick_theme(false);
@@ -166,6 +178,23 @@ impl Cx {
         self.icons.insert(key, image);
     }
     pub fn forget_icons(&mut self) { self.icons.clear(); self.asked.clear(); }
+
+    /// The picture of the GIF that stands now. Read only when it is first asked for.
+    pub fn gif_now(&mut self) -> Option<Image> {
+        let wanted = self.settings.gif_path.clone()?;
+        if self.gif.0.as_ref() != Some(&wanted) {
+            self.gif = (Some(wanted.clone()), vec![]);
+            let post = self.post.clone();
+            zei_shell::util::worker("gif", move || { let f = zei_gfx::gif::frames(std::path::Path::new(&wanted), GIF.0 * 2, GIF.1 * 2, 150).unwrap_or_default(); post(Event::Gif(wanted, f)); });
+        }
+        let all: u32 = self.gif.1.iter().map(|f| f.1).sum();
+        if all == 0 { return None; }
+        let mut at = (std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() % all as u128) as u32;
+        let (i, rest) = self.gif.1.iter().enumerate().find_map(|(i, f)| if at < f.1 { Some((i, f.1 - at)) } else { at -= f.1; None })?;
+        if self.gif.1.len() > 1 { self.redraw_in(rest as u64 + 1); }
+        Some(self.gif.1[i].0.clone())
+    }
+    pub fn pick_gif(&mut self) { let post = self.post.clone(); crate::pick::gif(crate::tr("GIF seç", "Choose a GIF"), move |f| post(Event::Picked(f))); }
 
     /// A picture kept by a name of the caller's; `make` is only called for a new name.
     pub fn picture(&mut self, name: &str, make: impl FnOnce() -> Option<Pixels>) -> Option<Image> {

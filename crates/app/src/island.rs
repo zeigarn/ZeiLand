@@ -297,6 +297,7 @@ impl Island {
             if p.playing { cx.redraw_in(500); }
         }
         let row = r.cut_top(50.0);
+        if let Some(g) = cx.gif_now() { ui.image_cover(&g, rect(row.x + 18.0, row.cy() - 25.0, crate::cx::GIF.0 as f32, crate::cx::GIF.1 as f32), 1.0, 12.0); }
         let skip = cx.settings.skip_seconds;
         let mut keys: Vec<(char, f32, PlayerCommand, bool, String)> = vec![];
         if p.can_seek && skip > 0 { keys.push((icon::ARROW_COUNTER_CLOCKWISE, 22.0, PlayerCommand::SkipBy(-(skip as f32)), true, skip.to_string())); }
@@ -509,6 +510,11 @@ impl View for Island {
             else if set.show_calls && cx.services.privacy.call.is_some() { Look::Call } else if playing { Look::Media } else if cx.services.timer.is_some() { Look::Timer }
             else if cx.services.player.is_some() && set.show_media { Look::Media } else { Look::Idle };
         if let Some(n) = &cx.island.notice { self.last = Some(n.clone()); }
+        // Makes room for a window that reaches under it: only a line in the colour of what is going on stays.
+        let thin = set.yield_to_top_windows && !on_bar && cx.topped == Some(room.screen) && matches!(look, Look::Media | Look::Timer | Look::Call);
+        let line = thin.then(|| match look { Look::Timer => ORANGE, Look::Call => GREEN, _ => cx.services.player.clone().and_then(|p| cover(cx, &p)).map_or(WHITE, |c| light(c.1)) });
+        let look = if thin { Look::Idle } else { look };
+        let set = &cx.settings;
 
         // ---- Its size ----
         let dots = if set.show_privacy_indicators { (!cx.services.privacy.microphone.is_empty()) as u8 as f32 * 13.0 + (!cx.services.privacy.camera.is_empty()) as u8 as f32 * 13.0 } else { 0.0 };
@@ -538,7 +544,7 @@ impl View for Island {
         g.rim = lerp(0.18, 0.42, tall);
         if look == Look::Idle && extra == 0.0 {
             // A thin handle; in the colour of the music when it made room for a window below it.
-            g.tint = rgb(0x000000).alpha(0.55);
+            g.tint = line.unwrap_or(rgb(0x000000)).alpha(if line.is_some() { 0.95 } else { 0.55 });
         }
         ui.glass(&g);
 

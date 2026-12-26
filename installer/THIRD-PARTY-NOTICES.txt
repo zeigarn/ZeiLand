@@ -1,14 +1,14 @@
 ZeiLand uses the following third-party software.
 
-LibreHardwareMonitorLib
-  Reads the CPU temperature.
-  License: Mozilla Public License 2.0
-  Source:  https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+PawnIO.Modules 0.2.12 (IntelMSR.bin, AMDFamily17.bin, inside ZeiLand.exe)
+  Small programs the PawnIO driver runs to read the processor's temperature. Unmodified.
+  License: GNU Lesser General Public License v2.1 (or later)
+  Source:  https://github.com/namazso/PawnIO.Modules/tree/0.2.12
 
 PawnIO
-  Kernel driver that LibreHardwareMonitorLib uses to read CPU sensors. The setup bundles the
-  unmodified, digitally signed official installer (PawnIO_setup.exe 2.2.0) and runs it only if
-  the user chooses to; it is not part of ZeiLand and is uninstalled separately.
+  Kernel driver through which the processor's temperature is read. The setup bundles the unmodified,
+  digitally signed official installer (PawnIO_setup.exe 2.2.0) and runs it only if the user chooses to;
+  it is not part of ZeiLand and is uninstalled separately.
   License: GNU General Public License v2.0 (or later)
   Source:  https://github.com/namazso/PawnIO and https://github.com/namazso/PawnIO.Setup
   Website: https://pawnio.eu
@@ -27,6 +27,37 @@ HeadsetControl 4.3.0 (BatteryHub\headsetcontrol.exe)
   License: GNU General Public License v3.0
   Source:  https://github.com/Sapd/HeadsetControl/releases/tag/4.3.0
 
-.NET runtime (included in the self-contained build)
+Inter (inside ZeiLand.exe)
+  The typeface. Copyright 2016 The Inter Project Authors.
+  License: SIL Open Font License 1.1 (https://openfontlicense.org)
+  Source:  https://github.com/rsms/inter
+
+Phosphor Icons (inside ZeiLand.exe)
+  The icons. Copyright 2020 Phosphor Icons.
   License: MIT
-  Source:  https://github.com/dotnet/runtime and https://github.com/dotnet/wpf
+  Source:  https://github.com/phosphor-icons/web
+
+Rust standard library and these crates, compiled into ZeiLand.exe:
+  windows and its parts (Microsoft), serde, serde_json, itoa, memchr, zmij
+  License: MIT (or, at your choice, Apache License 2.0; memchr: MIT or Unlicense)
+  Source:  https://github.com/rust-lang/rust, https://github.com/microsoft/windows-rs, https://crates.io
+
+The MIT license they share:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+  associated documentation files (the "Software"), to deal in the Software without restriction,
+  including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+  subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or substantial
+  portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+  LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+  NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+  WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+  SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Weather by Open-Meteo.com (CC BY 4.0), only when a city is chosen. Exchange rates by ExchangeRate-API
+(https://www.exchangerate-api.com), only when an amount of money is typed into the search.

@@ -1,16 +1,25 @@
-# Builds the ZEIGARN installer (out\ZEIGARN-Setup-<version>.exe):
-# a self-contained ZeiLand (no .NET install needed), BatteryHub next to it, plus PawnIO's official setup.
-# Needs the .NET 10 SDK and Inno Setup 6 (winget install JRSoftware.InnoSetup).
+# Builds the ZEIGARN installer (out\ZEIGARN-Setup-<version>.exe): ZeiLand, one program file, BatteryHub next to it, plus
+# PawnIO's official setup.
+# Needs Rust (rustup), LLVM-MinGW on the PATH (linker and windres) and Inno Setup 6 (winget install JRSoftware.InnoSetup).
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
-$project = Join-Path $root 'ZeiLand\ZeiLand.csproj'
-$version = (Select-Xml -Path $project -XPath '//Version').Node.InnerText
+$version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+
+Push-Location $root
+try {
+    $env:ZEILAND_COMMIT = git rev-parse HEAD
+    cargo build --release --locked -p zeiland
+    if ($LASTEXITCODE) { throw 'cargo build failed' }
+    $built = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+} finally { Pop-Location }
+$program = Get-ChildItem $built -Recurse -Filter ZeiLand.exe | Where-Object { $_.Directory.Name -eq 'release' } | Sort-Object LastWriteTime | Select-Object -Last 1
+if (-not $program) { throw 'ZeiLand.exe was not found after the build' }
 
 $app = Join-Path $PSScriptRoot 'out\app'
 if (Test-Path $app) { Remove-Item $app -Recurse -Force }
-dotnet publish $project -c Release -r win-x64 --self-contained true -o $app -nologo
-if ($LASTEXITCODE) { throw 'dotnet publish failed' }
+New-Item -ItemType Directory -Force $app | Out-Null
+Copy-Item $program.FullName $app
 
 # Downloaded once into vendor\ and checked against a known hash, every time.
 function Get-Pinned([string]$name, [string]$url, [string]$hash) {
@@ -19,10 +28,7 @@ function Get-Pinned([string]$name, [string]$url, [string]$hash) {
         New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest $url -OutFile $file -UseBasicParsing
-        if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $hash) {
-            Remove-Item $file
-            throw "$name does not match the expected hash"
-        }
+        if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $hash) { Remove-Item $file; throw "$name does not match the expected hash" }
     }
     $file
 }

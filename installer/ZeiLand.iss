@@ -1,5 +1,5 @@
 ﻿; ZEIGARN setup: ZeiLand plus, optionally, the PawnIO driver used for the CPU temperature.
-; Built by build.ps1, which publishes the app to out\app and fetches PawnIO's official setup to vendor\.
+; Built by build.ps1, which puts the program into out\app and fetches PawnIO's official setup to vendor\.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -16,7 +16,7 @@ DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir=out
 OutputBaseFilename=ZEIGARN-Setup-{#AppVersion}
-SetupIconFile=..\ZeiLand\Assets\island.ico
+SetupIconFile=..\crates\app\res\zeiland.ico
 UninstallDisplayIcon={app}\ZeiLand.exe
 UninstallDisplayName=ZeiLand
 VersionInfoCompany=ZEIGARN
@@ -61,6 +61,13 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 ; Unmodified official PawnIO setup (GPL-2.0); run from the temp folder, never installed into {app}.
 Source: "vendor\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: pawnio
 
+; What the first ZeiLand (up to 0.6, on .NET) brought along and this one does not need: its own files, by name.
+[InstallDelete]
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\ZeiLand.deps.json"
+Type: files; Name: "{app}\ZeiLand.runtimeconfig.json"
+Type: files; Name: "{app}\createdump.exe"
+
 [Icons]
 Name: "{autoprograms}\ZeiLand"; Filename: "{app}\ZeiLand.exe"
 
@@ -73,8 +80,12 @@ Filename: "{app}\ZeiLand.exe"; Parameters: "--disable-autostart"; Flags: runhidd
 Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""ZeiLand"""; Description: "{cm:LaunchApp}"; Flags: postinstall runhidden nowait; Tasks: autostart
 Filename: "{app}\ZeiLand.exe"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait runasoriginaluser; Tasks: not autostart
 
+; Asked to end, it gives Windows' taskbar back itself. What still runs after that is stopped, and the taskbar is put back
+; once more by hand: nobody may be left without one.
 [UninstallRun]
+Filename: "{app}\ZeiLand.exe"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitApp"
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM ZeiLand.exe /F"; Flags: runhidden waituntilterminated; RunOnceId: "StopApp"
+Filename: "{app}\ZeiLand.exe"; Parameters: "--restore"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreTaskbar"
 Filename: "{app}\ZeiLand.exe"; Parameters: "--disable-autostart"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveLogonTask"
 
 [Code]
@@ -86,12 +97,21 @@ begin
   Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PawnIO');
 end;
 
-{ A running island (possibly elevated) locks its files; stop it before copying the new ones. }
+{ A running copy (possibly elevated) locks its files; stop it before copying the new ones. Asked first, so that it gives
+  Windows' taskbar back; the first ZeiLand does not know the question and would start instead. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
+  Old, Version: String;
+  Asks: Boolean;
 begin
+  Old := ExpandConstant('{app}\ZeiLand.exe');
+  Asks := GetVersionNumbersString(Old, Version) and (Copy(Version, 1, 2) <> '0.');
+  if Asks then
+    Exec(Old, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM ZeiLand.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Asks then
+    Exec(Old, '--restore', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;
 

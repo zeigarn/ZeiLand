@@ -121,6 +121,9 @@ pub fn run(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Only copies of our own making are taken away.
+pub fn drop_gif(folder: &std::path::Path, file: &str) { let f = std::path::Path::new(file); if f.parent() == Some(folder) { let _ = std::fs::remove_file(f); } }
+
 pub fn windows_speaks_turkish() -> bool { unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3FF == 0x1F } }
 
 /// With `--trace`: says which step took long, to find what makes the program stutter.
@@ -424,6 +427,8 @@ impl Program {
         match name {
             "settings" => self.act(Action::Show(Panel::Settings, at)), "clipboard" => self.act(Action::Show(Panel::Clipboard, at)), "launcher" => self.act(Action::Show(Panel::Launcher, at)), "centre" => self.act(Action::Show(Panel::Centre, at)),
             "switcher" => { self.cx.switch = Switch::begin(&self.cx); self.act(Action::Show(Panel::Switcher, at)); }
+            g if g.ends_with(".gif") => { self.cx.settings.gif_path = Some(g.to_owned()); self.redraw(); }
+            "day" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Day),
             "aod" => self.cx.show_aod = true, "welcome" => self.cx.show_welcome = true, "light" => { self.cx.dark = false; self.redraw(); }
             other => { crate::script::pretend_notice(&mut self.cx, other); self.redraw(); }
         }
@@ -436,16 +441,18 @@ impl Program {
         if self.refresh_at.is_some_and(|t| t <= now) {
             self.refresh_at = None;
             if !host::on_stage() {
-                let changed = self.cx.windows.refresh(&self.cx.apps);
+                let changed = { let _s = step(" list of windows"); self.cx.windows.refresh(&self.cx.apps) };
+                let _s = step(" looking around");
                 self.look_around();
                 if changed { self.redraw(); }
             }
         }
         if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
         for s in &mut self.slots { if s.again.is_some_and(|t| t <= now) { s.again = None; s.window.dirty = true; } }
-        if self.rebuild_at.is_some_and(|t| t <= now) { self.rebuild_at = None; self.stand(); let _ = self.make_screens(); }
-        if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; let _ = self.cx.settings.save(&self.settings_file); }
+        if self.rebuild_at.is_some_and(|t| t <= now) { self.rebuild_at = None; let _s = step(" rebuild"); self.stand(); let _ = self.make_screens(); }
+        if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; let _s = step(" save"); let _ = self.cx.settings.save(&self.settings_file); }
         self.seeing.retain(|_, s| s.last_used.elapsed().as_millis() < 1500);
+        let _s = step(" tray");
         if let Some(icons) = self.tray.as_ref().and_then(|t| t.take()) { self.cx.tray = icons; self.redraw(); }
     }
 
@@ -471,6 +478,9 @@ impl Program {
             let covered = self.full.is_none() && self.cx.windows.list.iter().any(|w| !w.minimized && w.screen == s.info.handle && wins::seen_rect(w.hwnd).intersects(&bed));
             if covered != s.covered { s.covered = covered; }
         }
+        // Without a strip of its own at the top the island may make room for the window under it.
+        let front = self.cx.windows.active;
+        self.cx.topped = self.cx.windows.get(front).filter(|w| !w.minimized).and_then(|w| { let r = wins::seen_rect(w.hwnd); self.cx.screens.iter().position(|s| s.info.handle == w.screen && r.y <= s.info.area.y + 8.0 * s.info.scale && r.w > s.info.area.w * 0.5) });
         let pid = self.cx.windows.get(self.cx.windows.active).map_or(0, |w| w.pid);
         if pid != 0 && self.moves.as_ref().is_none_or(|m| m.0 != pid) { self.moves = Some((pid, wins::watch_moves(pid))); }
     }
@@ -695,6 +705,20 @@ impl Program {
                 return;
             }
             Event::Keys => self.keys_pressed(),
+            Event::Gif(file, frames) => if self.cx.gif.0.as_ref() == Some(&file) {
+                if frames.is_empty() { self.cx.settings.gif_path = None; self.cx.save(); self.cx.island.tell(island::Notice::long("gif", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Bu GIF okunamadı", "This GIF could not be read"))); }
+                self.cx.gif.1 = frames.iter().filter_map(|(p, ms)| Some((self.cx.gpu.image(p).ok()?, *ms))).collect();
+            },
+            Event::Picked(file) => if let Some(file) = file {
+                // A copy of our own, so that the original can be moved or deleted.
+                let folder = self.data.join("gif");
+                let copy = folder.join(format!("{}.gif", agenda::now().iso().replace([':', '-', 'T'], "")));
+                if std::fs::create_dir_all(&folder).and_then(|_| std::fs::copy(&file, &copy)).is_ok() {
+                    let old = self.cx.settings.gif_path.replace(copy.to_string_lossy().into_owned());
+                    if let Some(o) = old { drop_gif(&folder, &o); }
+                    self.cx.save();
+                }
+            },
             Event::Agenda(n) => { self.cx.services.found_new(); self.cx.agenda.heard(n); }
             Event::Services(n) => if !crate::services::heard(&mut self.cx, n) { return; },
             Event::Apps(list) => {

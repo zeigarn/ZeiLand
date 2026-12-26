@@ -1,8 +1,8 @@
 ﻿# Publishes a release on GitHub with the installer attached; installed copies pick it up and update themselves.
 # Needs what build.ps1 needs, plus the GitHub CLI (winget install GitHub.cli) signed in with access to the repository.
-# Bump <Version> in ZeiLand\ZeiLand.csproj, commit and push first: the release is made from the pushed commit.
+# Bump version in Cargo.toml, commit and push first: the release is made from the pushed commit.
 param(
-    [string]$Repository = 'zeigarn/ZeiLand',    # keep in step with UpdateService.Repository
+    [string]$Repository = 'zeigarn/ZeiLand',    # keep in step with crates\machine\src\update.rs
     [string]$Notes = ''                         # empty: GitHub writes notes from the commits since the last release
 )
 $ErrorActionPreference = 'Stop'
@@ -14,7 +14,7 @@ git -C $root fetch --quiet
 if (-not (git -C $root branch -r --contains $commit)) { throw "Commit $commit is not pushed yet." }
 
 $installer = & (Join-Path $PSScriptRoot 'build.ps1') | Select-Object -Last 1
-$version = (Select-Xml -Path (Join-Path $root 'ZeiLand\ZeiLand.csproj') -XPath '//Version').Node.InnerText
+$version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 
 # The setup isn't code-signed, so SmartScreen stops its first run: the notes start with how to get past it.
 $installNote = @'

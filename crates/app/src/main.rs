@@ -18,6 +18,7 @@ mod island;
 mod launcher;
 mod menu;
 mod notify;
+mod pick;
 mod preview;
 mod script;
 mod services;
