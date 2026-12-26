@@ -90,6 +90,7 @@ pub struct Program {
     pictured: Option<Instant>,
     /// When the calendar, the timers and the like were last looked after.
     cared: Instant,
+    drawn: Vec<Role>,
     /// When the list of programs was last read, and when we last made sure to be the taskbar others find.
     listed: Instant, in_front: Instant,
 }
@@ -127,7 +128,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), drawn: vec![], listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -541,6 +542,7 @@ impl Program {
             for (area, file) in self.script.as_mut().map(|s| std::mem::take(&mut s.shots)).unwrap_or_default() { self.shoot(area, &file); }
             for name in self.script.as_mut().map(|s| std::mem::take(&mut s.opens)).unwrap_or_default() { self.open_by_name(&name); }
             { let _s = step("actions"); for a in std::mem::take(&mut self.cx.actions) { self.act(a); } self.tip(); }
+            if TRACE.load(std::sync::atomic::Ordering::Relaxed) { self.count_rounds(); }
             if moving && self.cared.elapsed().as_millis() < 500 { host::wait_for_picture(); continue; }
             self.cared = Instant::now();
             if !moving && self.slots.iter().any(|s| s.window.visible && s.window.dirty) || !self.cx.actions.is_empty() { continue; }
@@ -564,6 +566,18 @@ impl Program {
     }
 
     /// For the stage: opens what a key or another program would.
+    /// With `--trace`: how often the loop went round in the last second, and what was drawn in it.
+    fn count_rounds(&mut self) {
+        thread_local!(static N: std::cell::Cell<(u32, Option<Instant>)> = const { std::cell::Cell::new((0, None)) });
+        let (n, since) = N.get();
+        let since = since.unwrap_or_else(Instant::now);
+        if since.elapsed().as_millis() < 1000 { return N.set((n + 1, Some(since))); }
+        let mut drawn: Vec<(Role, u32)> = vec![];
+        for r in self.drawn.drain(..) { match drawn.iter_mut().find(|d| d.0 == r) { Some(d) => d.1 += 1, None => drawn.push((r, 1)) } }
+        eprintln!("{n:>5} rounds in a second; drawn: {drawn:?}");
+        N.set((0, None));
+    }
+
     fn open_by_name(&mut self, name: &str) {
         let at = self.cx.middle_of(0);
         match name {
@@ -737,6 +751,7 @@ impl Program {
 
             let s = &mut self.slots[i];
             s.window.dirty = false;
+            if TRACE.load(std::sync::atomic::Ordering::Relaxed) { self.drawn.push(s.role); }
             let dt = host::frame_time(&mut s.window.last, info.hz) * self.cx.settings.speed;
             if !self.cx.settings.animations { s.open.snap(); }
             let opening = s.open.step(dt);

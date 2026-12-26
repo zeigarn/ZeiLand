@@ -355,13 +355,14 @@ pub fn wait_for_picture() {
     });
 }
 
-/// Seconds since the last frame, for the springs; a pause counts as one ordinary frame.
+/// Seconds since the last frame, for the springs. One long frame should not make things jump, but where every frame is
+/// long (a slow machine, a game that takes the whole card) a panel still has to open and close within a few of them.
 pub fn frame_time(last: &mut Option<Instant>, hz: u32) -> f32 {
     let now = Instant::now();
     let usual = 1.0 / hz.max(30) as f32;
     let dt = last.map_or(usual, |l| (now - l).as_secs_f32());
     *last = Some(now);
-    if dt > 0.1 { usual } else { dt.max(0.0005) }
+    if dt > 0.1 { (dt * 0.25).min(0.25) } else { dt.max(0.0005) }
 }
 
 /// A window nobody sees, for what Windows tells every program.
