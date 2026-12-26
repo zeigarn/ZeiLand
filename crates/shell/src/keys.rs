@@ -108,7 +108,8 @@ const OURS: usize = 0x5A45_4931;
 /// lets the program that receives a hotkey come to the front.
 static SIGNAL: AtomicU32 = AtomicU32::new(VK_F24.0 as u32);
 /// A copy that is only being tried has a key of its own, or it would take this one from the copy in use.
-pub fn try_out() { SIGNAL.store(VK_F23.0 as u32, Relaxed); }
+/// (Not F23: with Win and Shift that is the Copilot key.)
+pub fn try_out() { SIGNAL.store(VK_F22.0 as u32, Relaxed); }
 fn signal() -> VIRTUAL_KEY { VIRTUAL_KEY(SIGNAL.load(Relaxed) as u16) }
 
 static WANTED: RwLock<Wanted> = RwLock::new(Wanted { start: false, switch: false, numbers: false, volume: false, drag: false, look: false, combos: vec![] });
