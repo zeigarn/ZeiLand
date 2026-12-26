@@ -11,7 +11,10 @@ repository = "https://github.com/zeigarn/ZeiLand"
 [workspace.dependencies]
 zei-core = { path = "crates/core" }
 zei-gfx = { path = "crates/gfx" }
-zei-sys = { path = "crates/sys" }
+zei-audio = { path = "crates/audio" }
+zei-devices = { path = "crates/devices" }
+zei-machine = { path = "crates/machine" }
+zei-shell = { path = "crates/shell" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-core = "0.62.2"

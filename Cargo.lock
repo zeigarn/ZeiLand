@@ -214,11 +214,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "zei-audio"
+version = "1.0.0-dev"
+dependencies = [
+ "windows",
+ "windows-core",
+ "zei-core",
+]
+
+[[package]]
 name = "zei-core"
 version = "1.0.0-dev"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "zei-devices"
+version = "1.0.0-dev"
+dependencies = [
+ "windows",
+ "windows-core",
+ "zei-core",
 ]
 
 [[package]]
@@ -228,6 +246,24 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-numerics",
+ "zei-core",
+]
+
+[[package]]
+name = "zei-machine"
+version = "1.0.0-dev"
+dependencies = [
+ "windows",
+ "windows-core",
+ "zei-core",
+]
+
+[[package]]
+name = "zei-shell"
+version = "1.0.0-dev"
+dependencies = [
+ "windows",
+ "windows-core",
  "zei-core",
 ]
 
