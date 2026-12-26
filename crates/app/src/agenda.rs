@@ -132,7 +132,7 @@ impl Agenda {
     pub fn save(&self) {
         self.seen.take();
         self.look.set(None);
-        let _ = zei_core::write_own(&self.file, &self.book.save());
+        zei_core::write_later(&self.file, self.book.save());
     }
 
     /// Everything from the first to the last day, both with all of it.

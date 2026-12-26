@@ -184,7 +184,8 @@ impl Tray {
         })
     }
     /// Where our icons stand on the desktop, for programs that open something next to theirs.
-    pub fn set_place(&self, r: Rect) { STATE.with_borrow_mut(|s| s.place = r); }
+    /// True when that is somewhere else than before.
+    pub fn set_place(&self, r: Rect) -> bool { STATE.with_borrow_mut(|s| std::mem::replace(&mut s.place, r) != r) }
 }
 
 impl Drop for Tray { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } } }

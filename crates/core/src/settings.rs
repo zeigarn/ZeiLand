@@ -136,6 +136,7 @@ impl Settings {
 
     pub fn load(path: &Path) -> Settings { crate::read_own(path, |t| crate::json(t).is_some_and(|v| v.is_object())).0.map(|t| Settings::parse(&t)).unwrap_or_default() }
 
+    pub fn save_later(&self, path: &Path) { if let Ok(t) = serde_json::to_string_pretty(self) { crate::write_later(path, t); } }
     pub fn save(&self, path: &Path) -> io::Result<()> { crate::write_own(path, &serde_json::to_string_pretty(self).map_err(io::Error::other)?) }
 }
 
@@ -158,6 +159,10 @@ mod tests {
         let mine = Settings { show_media: false, ..Settings::default() };
         mine.save(&f).unwrap();
         assert_eq!(Settings::load(&f), mine);
+        let other = Settings { skip_seconds: 15, ..mine.clone() };
+        (mine.save_later(&f), other.save_later(&f));
+        crate::written();
+        assert_eq!(Settings::load(&f), other);
         std::fs::write(&f, "\0\0\0\0").unwrap();
         assert_eq!(Settings::load(&f), Settings::default());
         assert!(!f.exists() && f.with_file_name("settings.json.bad").exists());

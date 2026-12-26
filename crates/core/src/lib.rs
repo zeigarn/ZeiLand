@@ -10,14 +10,14 @@ pub use geom::*;
 pub use pixels::Pixels;
 pub use settings::Settings;
 
-/// Reads a file of ours. One that is busy is asked for again; one that cannot be read or does not pass `good` is laid
-/// aside as "….bad" before a new one takes its place. The second value: that happened.
+/// Reads a file of ours. One that is busy or half written is asked for again; one that stays so is laid
+/// aside as "….bad", so that a new one does not take its place for good. The second value: that happened.
 pub fn read_own(path: &std::path::Path, good: impl Fn(&str) -> bool) -> (Option<String>, bool) {
     use std::{fs, io::ErrorKind};
     let mut text = Err(ErrorKind::Other);
     for _ in 0..12 {
         text = fs::read_to_string(path).map_err(|e| e.kind());
-        if matches!(text, Ok(_) | Err(ErrorKind::NotFound | ErrorKind::InvalidData)) { break; }
+        if matches!(text, Err(ErrorKind::NotFound)) || text.as_ref().is_ok_and(|t| good(t)) { break; }
         std::thread::sleep(std::time::Duration::from_millis(80));
     }
     match text {
@@ -40,6 +40,22 @@ pub fn write_own(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     drop(f);
     fs::rename(new, path)
 }
+
+enum Later { Write(std::path::PathBuf, String), Say(std::sync::mpsc::Sender<()>) }
+fn writer() -> &'static std::sync::mpsc::Sender<Later> {
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<Later>> = std::sync::OnceLock::new();
+    WRITER.get_or_init(|| {
+        let (tell, told) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("writer".into()).stack_size(128 << 10).spawn(move || for l in told {
+            match l { Later::Write(path, text) => { let _ = write_own(&path, &text); } Later::Say(done) => { let _ = done.send(()); } }
+        });
+        tell
+    })
+}
+/// The same without waiting for the disk, one after the other.
+pub fn write_later(path: &std::path::Path, text: String) { let _ = writer().send(Later::Write(path.into(), text)); }
+/// Waits until everything given to `write_later` is on the disk.
+pub fn written() { let (done, wait) = std::sync::mpsc::channel(); if writer().send(Later::Say(done)).is_ok() { let _ = wait.recv_timeout(std::time::Duration::from_secs(5)); } }
 
 /// Where a service reports what happened. Called on whatever thread noticed it; the program hands it on to its own.
 pub type Sink<E> = std::sync::Arc<dyn Fn(E) + Send + Sync>;

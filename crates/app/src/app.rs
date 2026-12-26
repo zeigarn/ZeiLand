@@ -80,11 +80,10 @@ pub fn run(args: &[String]) -> Result<()> {
     // Beside the normal desktop, for a look, any number may run.
     let _only = if trying { None } else { match start::only(args) { Some(o) => Some(o), None => return Ok(()) } };
     let base = start::data();
-    let real = base.join("settings.json");
     // Trying it out reads the real choices but never writes them.
     let data = if trying { base.join("try") } else { base.clone() };
     let settings_file = data.join("settings.json");
-    let settings = if args.iter().any(|a| a == "--fresh") { Settings::default() } else { Settings::load(if settings_file.exists() { &settings_file } else { &real }) };
+    let settings = if args.iter().any(|a| a == "--fresh") { Settings::default() } else if !trying || settings_file.exists() { Settings::load(&settings_file) } else { std::fs::read_to_string(base.join("settings.json")).map(|t| Settings::parse(&t)).unwrap_or_default() };
     crate::set_english(match settings.language.as_deref() { Some(l) => l == "en", None => !windows_speaks_turkish() });
 
     if args.iter().any(|a| a == "--en") { crate::set_english(true); }
@@ -127,7 +126,8 @@ pub fn run(args: &[String]) -> Result<()> {
     if !stage { p.cx.windows.refresh(&p.cx.apps); }
     p.run_loop();
     if args.iter().any(|a| a == "--stand-in") { eprintln!("icons of other programs: {}, programs: {}, windows: {}", p.cx.tray.len(), p.cx.apps.list.len(), p.cx.windows.list.len()); }
-    if !stage { let _ = p.cx.settings.save(&p.settings_file); }
+    if !stage { p.cx.settings.save_later(&p.settings_file); }
+    zei_core::written();
     Ok(())
 }
 
@@ -208,7 +208,7 @@ impl Program {
         let wait = Duration::from_secs(12).saturating_sub(self.started.elapsed());
         if !wait.is_zero() { self.rebuild_at = Some(Instant::now() + wait); return; }
         if self.quit || host::on_stage() { return; }
-        if !self.cx.trying { let _ = self.cx.settings.save(&self.settings_file); }
+        if !self.cx.trying { self.cx.settings.save_later(&self.settings_file); zei_core::written(); }
         let args = std::env::args().skip(1).filter(|a| a != "--after-crash" && a != "--lose");
         let Ok(program) = std::env::current_exe() else { return };
         self.quit = std::process::Command::new(program).args(args).arg("--after-crash").spawn().is_ok();
@@ -496,11 +496,11 @@ impl Program {
         if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
         for s in &mut self.slots { if s.again.is_some_and(|t| t <= now) { s.again = None; s.window.dirty = true; } }
         if self.rebuild_at.is_some_and(|t| t <= now) { self.rebuild_at = None; let _s = step(" rebuild"); self.stand(); self.screens_anew(); }
-        if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; let _s = step(" save"); let _ = self.cx.settings.save(&self.settings_file); }
+        if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; self.cx.settings.save_later(&self.settings_file); }
         self.seeing.retain(|_, s| s.last_used.elapsed().as_millis() < 1500);
         let _s = step(" tray");
         if let Some(t) = &self.tray {
-            t.set_place(self.cx.tray_place);
+            if t.set_place(self.cx.tray_place) && TRACE.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("icons at {:?}", self.cx.tray_place); }
             if self.in_front.elapsed().as_millis() > 1000 { self.in_front = Instant::now(); t.stay_in_front(); }
         }
         if let Some(icons) = self.tray.as_ref().and_then(|t| t.take()) { self.cx.tray = icons; self.redraw(); }
@@ -686,7 +686,7 @@ impl Program {
                 WM_RBUTTONUP => { let p = host::pointer(); let screen = self.cx.screens.iter().position(|s| s.info.area.contains(p)).unwrap_or(0); island::menu(&mut self.cx, At { screen, x: p.x, y: p.y }, true); }
                 _ => {}
             },
-            WM_ENDSESSION if w != 0 => { let _ = self.cx.settings.save(&self.settings_file); self.quit = true; }
+            WM_ENDSESSION if w != 0 => { self.cx.settings.save_later(&self.settings_file); zei_core::written(); self.quit = true; }
             WM_DISPLAYCHANGE | WM_DPICHANGED => self.screens_anew(),
             WM_DWMCOMPOSITIONCHANGED => self.renew(),
             WM_SETTINGCHANGE if w == SPI_SETDESKWALLPAPER.0 as usize => self.read_wallpapers(),
@@ -842,7 +842,8 @@ impl Program {
             Action::Renew => self.renew(),
             Action::Rebuild => self.rebuild_at = Some(Instant::now() + Duration::from_millis(250)),
             Action::Elevate => if !self.cx.trying {
-                let _ = self.cx.settings.save(&self.settings_file);
+                self.cx.settings.save_later(&self.settings_file);
+                zei_core::written();
                 let post = self.mail.post();
                 zei_machine::elevation::restart_elevated(move |ok| if ok { post(Event::Replaced) });
             },
