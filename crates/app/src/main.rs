@@ -15,10 +15,12 @@ mod icons;
 mod island;
 mod launcher;
 mod menu;
+mod notify;
 mod preview;
 mod script;
 mod services;
 mod settings_ui;
+mod start;
 mod switcher;
 mod time;
 mod tip;
@@ -38,6 +40,8 @@ pub fn set_english(on: bool) { ENGLISH.store(on, Ordering::Relaxed); }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if start::errands(&args) { return; }
+    start::note_crashes();
     if let Err(e) = app::run(&args) {
         eprintln!("ZeiLand: {e:?}");
         std::process::exit(1);

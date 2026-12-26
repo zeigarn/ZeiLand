@@ -592,9 +592,15 @@ impl Island {
         if back.dropped { cx.save(); }
         if back.right {
             let at = room.desktop(vec2(room.w / 2.0, body.bottom() + 8.0));
-            Menu::new(false).item(icon::SLIDERS, tr("Ayarlar", "Settings"), sv::open_settings)
-                .check(cx.settings.aod_enabled, tr("Her zaman açık ekran", "Always on display"), |cx| { cx.settings.aod_enabled ^= true; cx.save(); })
-                .rule().item(icon::X, tr("ZeiLand'ı kapat", "Quit ZeiLand"), |cx| cx.act(Action::Quit)).open(cx, at);
+            menu(cx, at, false);
         }
     }
+}
+
+/// The menu of the island and of our icon beside the clock.
+pub fn menu(cx: &mut Cx, at: crate::cx::At, up: bool) {
+    Menu::new(up).item(icon::SLIDERS, tr("Ayarlar", "Settings"), sv::open_settings)
+        .check(cx.settings.shell, tr("Görev çubuğunun yerini al", "Take the taskbar's place"), |cx| { let old = cx.settings.clone(); cx.settings.shell ^= true; cx.changed(&old); })
+        .check(cx.settings.aod_enabled, tr("Her zaman açık ekran", "Always on display"), |cx| { cx.settings.aod_enabled ^= true; cx.save(); })
+        .rule().item(icon::X, tr("ZeiLand'ı kapat", "Quit ZeiLand"), |cx| cx.act(Action::Quit)).open(cx, at);
 }

@@ -10,7 +10,7 @@ use zei_machine::idle::{Idle, Watch};
 use zei_shell::{Apps, apps, keys::{Key, Keys, Wanted}, screens, taskbar, tray::Tray, wallpaper, windows as wins};
 
 use crate::{
-    aod::{self, Aod}, bar::{self, Bar}, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, settings_ui::SettingsView, welcome::Welcome,
+    aod::{self, Aod}, bar::{self, Bar}, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, notify::{self, Icon}, settings_ui::SettingsView, start, welcome::Welcome,
     menu::MenuView, preview::PreviewView, switcher::{Switch, Switcher}, tip::Tip, ui::{Pointer, Ui},
 };
 
@@ -54,6 +54,10 @@ pub struct Program {
     /// A hidden window for what Windows tells everyone.
     ear: isize,
     data: PathBuf,
+    /// Our icon in Windows' own taskbar.
+    icon: Option<Icon>,
+    /// Now would be a bad moment to be replaced by a newer version.
+    busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The always-on display that any input ends is shown since then.
     aod_since: Option<Instant>,
 }
@@ -67,7 +71,9 @@ pub fn run(args: &[String]) -> Result<()> {
     let stage = args.iter().any(|a| a.starts_with("--do="));
     host::STAGE.store(stage, std::sync::atomic::Ordering::Relaxed);
     let trying = stage || args.iter().any(|a| a == "--try");
-    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ZeiLand");
+    // Beside the normal desktop, for a look, any number may run.
+    let _only = if trying { None } else { match start::only(args) { Some(o) => Some(o), None => return Ok(()) } };
+    let base = start::data();
     let real = base.join("settings.json");
     // Trying it out reads the real choices but never writes them.
     let data = if trying { base.join("try") } else { base.clone() };
@@ -75,12 +81,14 @@ pub fn run(args: &[String]) -> Result<()> {
     let settings = if args.iter().any(|a| a == "--fresh") { Settings::default() } else { Settings::load(if settings_file.exists() { &settings_file } else { &real }) };
     crate::set_english(match settings.language.as_deref() { Some(l) => l == "en", None => !windows_speaks_turkish() });
 
+    if !trying && start::elevate(args, &settings) { return Ok(()); }
+
     let gpu = Gpu::new(true)?;
     let mail = Mail::new()?;
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.wake(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, aod_since: None,
+        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, busy: Default::default(), aod_since: None,
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -92,13 +100,19 @@ pub fn run(args: &[String]) -> Result<()> {
     let s = p.cx.settings.clone();
     p.cx.services.attach(ear, &s);
     let _watch = wins::watch();
-    if !trying && p.cx.settings.shell { p.take_over(); }
+    if !trying {
+        if p.cx.settings.shell { p.take_over(); } else { p.icon = Some(Icon::show(ear)); }
+        let busy = p.busy.clone();
+        let automatic = p.cx.settings.auto_update;
+        p.cx.services.watch_updates(automatic, move || !busy.load(std::sync::atomic::Ordering::Relaxed));
+        p.greet();
+    }
     p.make_screens()?;
     let post = p.mail.post();
     zei_shell::util::worker("programs", move || post(Event::Apps(apps::load())));
     if !stage { p.cx.windows.refresh(&p.cx.apps); }
     p.run_loop();
-    let _ = p.cx.settings.save(&p.settings_file);
+    if !stage { let _ = p.cx.settings.save(&p.settings_file); }
     Ok(())
 }
 
@@ -106,6 +120,32 @@ pub fn windows_speaks_turkish() -> bool { unsafe { windows::Win32::Globalization
 
 impl Program {
     // ---- Taking the taskbar's place ----
+
+    /// The first time: the welcome. After an update: a word that it is done.
+    fn greet(&mut self) {
+        let now = env!("CARGO_PKG_VERSION").to_owned();
+        let before = self.cx.settings.last_run_version.replace(now.clone());
+        if !self.cx.settings.welcome_shown || before.as_ref().is_some_and(|b| b.starts_with("0.")) && now.starts_with("1.") { self.cx.show_welcome = true; }
+        else if before.is_some_and(|b| b != now) {
+            use crate::island::{Face, Notice};
+            self.cx.island.tell(Notice::short("update", Face::Glyph(zei_gfx::icon::CHECK_CIRCLE, crate::widgets::GREEN), format!("ZeiLand {now}")).sub(crate::tr("güncellendi", "installed")).seconds(3.5));
+        }
+        self.cx.save();
+    }
+
+    /// The settings say whether we stand in for the taskbar; makes it so.
+    fn stand(&mut self) {
+        if self.cx.trying || self.cx.settings.shell == self.taken.is_some() { return; }
+        if self.cx.settings.shell { self.icon = None; self.take_over(); }
+        else {
+            // First the strips of the screen and our stand-in for the tray, then the taskbar itself comes back.
+            self.slots.retain(|s| matches!(s.role, Role::Panel(_)));
+            (self.keys, self.tray, self.taken) = (None, None, None);
+            self.cx.tray.clear();
+            taskbar::announce();
+            self.icon = Some(Icon::show(self.ear));
+        }
+    }
 
     fn take_over(&mut self) {
         let program = std::env::current_exe().unwrap_or_default();
@@ -376,6 +416,8 @@ impl Program {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        let busy = self.full.is_some() || !self.cx.open.is_empty() || self.cx.island.open || self.cx.island.notice.is_some() || self.cx.services.timer.is_some();
+        self.busy.store(busy, std::sync::atomic::Ordering::Relaxed);
         if self.refresh_at.is_some_and(|t| t <= now) {
             self.refresh_at = None;
             if !host::on_stage() {
@@ -386,7 +428,7 @@ impl Program {
         }
         if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
         for s in &mut self.slots { if s.again.is_some_and(|t| t <= now) { s.again = None; s.window.dirty = true; } }
-        if self.rebuild_at.is_some_and(|t| t <= now) { self.rebuild_at = None; let _ = self.make_screens(); }
+        if self.rebuild_at.is_some_and(|t| t <= now) { self.rebuild_at = None; self.stand(); let _ = self.make_screens(); }
         if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; let _ = self.cx.settings.save(&self.settings_file); }
         self.seeing.retain(|_, s| s.last_used.elapsed().as_millis() < 1500);
         if let Some(icons) = self.tray.as_ref().and_then(|t| t.take()) { self.cx.tray = icons; self.redraw(); }
@@ -557,12 +599,21 @@ impl Program {
         }
     }
 
-    fn heard(&mut self, m: u32, w: usize, _: isize) {
+    fn heard(&mut self, m: u32, w: usize, l: isize) {
         match m {
+            WM_CLOSE => self.quit = true,
+            m if m == start::show_message() => crate::services::open_settings(&mut self.cx),
+            notify::MESSAGE => match l as u32 & 0xFFFF {
+                WM_LBUTTONUP => crate::services::open_settings(&mut self.cx),
+                WM_RBUTTONUP => { let p = host::pointer(); let screen = self.cx.screens.iter().position(|s| s.info.area.contains(p)).unwrap_or(0); island::menu(&mut self.cx, At { screen, x: p.x, y: p.y }, true); }
+                _ => {}
+            },
+            WM_ENDSESSION if w != 0 => { let _ = self.cx.settings.save(&self.settings_file); self.quit = true; }
             WM_DISPLAYCHANGE | WM_DPICHANGED => { let _ = self.make_screens(); }
             WM_SETTINGCHANGE if w == SPI_SETDESKWALLPAPER.0 as usize => self.read_wallpapers(),
             m if m == host::taskbar_created() => {
                 // Explorer started anew: its taskbar is back, and it has forgotten the strips we reserved.
+                if let Some(i) = &self.icon { i.add(); }
                 if let Some(t) = &self.taken { t.keep_hidden(); let _ = self.make_screens(); }
             }
             _ => {}
