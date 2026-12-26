@@ -130,7 +130,7 @@ impl View for Shelf {
             let r = r.scaled(1.0 - 0.03 * press);
             let dark = ui.dark;
             let mut g = Glass::tile(Shape::new(r, 20.0), dark);
-            if on > 0.01 { g.tint = g.tint.mix(BLUE.alpha(0.55), on); }
+            if on > 0.01 { g.tint = g.tint.mix(accent().alpha(0.55), on); }
             ui.glass(&g);
             self.card(ui, cx, &item, r, i);
             ui.restore();
@@ -145,7 +145,7 @@ impl View for Shelf {
 
 impl Shelf {
     fn card(&self, ui: &mut Ui, cx: &mut Cx, item: &Item, r: Rect, i: usize) {
-        let link = if ui.dark { BLUE.mix(WHITE, 0.35) } else { rgb(0x0060DF) };
+        let link = if ui.dark { accent().mix(WHITE, 0.35) } else { rgb(0x0060DF) };
         let (ink, soft) = (ui.ink(), ui.soft());
         let head = rect(r.x + 12.0, r.y + 9.0, r.w - 24.0, 24.0);
         if let Some(p) = &item.program && let Some(img) = cx.file_icon(&p.to_string_lossy()) { ui.image(&img, Rect::centered(vec2(head.x + 9.0, head.cy()), 18.0, 18.0), 1.0, 0.0); } else { ui.icon(icon::CLIPBOARD_TEXT, vec2(head.x + 9.0, head.cy()), 15.0, soft, Face::IconFill); }

@@ -84,6 +84,7 @@ pub struct Services {
     downloads: Option<Downloads>,
     clipboard: Option<Clipboard>, pub clips: Arc<[Arc<Item>]>,
     shots: Option<Screenshots>, shot: Option<Screenshot>,
+    pub planned: Option<Planned>,
     notes: Option<Notifications>, pub notifications: Arc<[Arc<Notification>]>, pub notes_access: Access,
     files: Option<Files>, looking: (String, u64), found: Arc<[zei_content::Hit]>, news: bool,
     bin: Option<Bin>, pub bin_state: BinState,
@@ -105,7 +106,7 @@ impl Services {
             mixer: Arc::new([]), players: Arc::new([]), player: None, privacy: PrivacyState::default(), metering: None,
             power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
             heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
-            downloads: None, clipboard: None, clips: Arc::new([]), shots: None, shot: None, notes: None, notifications: Arc::new([]), notes_access: Access::Unknown,
+            downloads: None, clipboard: None, clips: Arc::new([]), shots: None, shot: None, planned: None, notes: None, notifications: Arc::new([]), notes_access: Access::Unknown,
             files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, timer: None, rung: None, mic_key: String::new(), password: None,
         };
         if stage { crate::script::pretend_services(&mut s); return s; }
@@ -352,7 +353,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
                 let (open, out) = (d.root.clone(), d.root.clone());
                 let letter = d.root.trim_end_matches('\\').to_owned();
                 let name = if d.label.is_empty() { tr("USB sürücü", "USB drive").to_owned() } else { d.label.clone() };
-                let mut n = Notice::long("drive", Face::Glyph(icon::USB, BLUE), format!("{name} ({letter})")).sub(format!("{} {}", bytes(d.free), tr("boş", "free"))).seconds(6.0)
+                let mut n = Notice::long("drive", Face::Glyph(icon::USB, accent()), format!("{name} ({letter})")).sub(format!("{} {}", bytes(d.free), tr("boş", "free"))).seconds(6.0)
                     .button(tr("Aç", "Open"), move |cx| cx.act(Action::Open(open.clone())));
                 if d.can_eject { n = n.button(tr("Çıkar", "Eject"), move |cx| cx.services.eject(&out)); }
                 cx.island.tell(n);
@@ -368,7 +369,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             cx.island.tell(Notice { seconds: 1.5, ..Notice::short("key", Face::Glyph(if k.key == lock_keys::Key::CapsLock { icon::TEXT_AA } else { icon::NUMPAD }, if k.on { GREEN } else { rgb(0x8E8E93) }), format!("{name} {}", if k.on { tr("açık", "on") } else { tr("kapalı", "off") })) });
         }
         News::Update(s) => {
-            if s.state == update::State::Installing { cx.island.tell(Notice::short("update", Face::Glyph(icon::ARROWS_CLOCKWISE, BLUE), tr("Güncelleme kuruluyor", "Installing update")).seconds(4.0)); }
+            if s.state == update::State::Installing { cx.island.tell(Notice::short("update", Face::Glyph(icon::ARROWS_CLOCKWISE, accent()), tr("Güncelleme kuruluyor", "Installing update")).seconds(4.0)); }
         }
         News::Zei(e) => crate::island::zei(cx, e),
         News::Clip(e) => {
@@ -429,7 +430,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
 
 fn device_notice(cx: &mut Cx, glyph: char, name: String, connected: bool, battery: Option<u8>) {
     let text = if connected { tr("Bağlandı", "Connected") } else { tr("Bağlantı kesildi", "Disconnected") };
-    cx.island.tell(Notice { battery: battery.filter(|_| connected).map(|b| (b, false)), ..Notice::long("device", Face::Glyph(glyph, if connected { BLUE } else { rgb(0x8E8E93) }), name).sub(text) });
+    cx.island.tell(Notice { battery: battery.filter(|_| connected).map(|b| (b, false)), ..Notice::long("device", Face::Glyph(glyph, if connected { accent() } else { rgb(0x8E8E93) }), name).sub(text) });
 }
 
 fn sound(cx: &mut Cx, e: AudioEvent) -> bool {
@@ -451,7 +452,7 @@ fn sound(cx: &mut Cx, e: AudioEvent) -> bool {
         AudioEvent::OutputChanged { announced } => {
             (cx.services.volume, cx.services.outputs) = (a.volume(), a.outputs());
             if !announced && was.available && cx.settings.show_volume && let Some(d) = cx.services.output().cloned() {
-                cx.island.tell(Notice::short("output", Face::Glyph(if d.headphones { icon::HEADPHONES } else { icon::SPEAKER_HIGH }, BLUE), d.name).seconds(2.5));
+                cx.island.tell(Notice::short("output", Face::Glyph(if d.headphones { icon::HEADPHONES } else { icon::SPEAKER_HIGH }, accent()), d.name).seconds(2.5));
             }
         }
         AudioEvent::DevicesChanged => (cx.services.outputs, cx.services.inputs) = (a.outputs(), a.inputs()),
@@ -591,6 +592,10 @@ pub fn power(what: &str) {
     power::run(a, |r| if let Err(e) = r { eprintln!("power: {e:?}"); });
 }
 
+/// The PC is to be turned off later.
+#[derive(Clone)]
+pub struct Planned { pub at: Instant, pub what: &'static str, told: bool }
+
 pub fn toggle_dark(cx: &mut Cx) { set_dark(cx, !cx.dark); }
 pub fn set_dark(cx: &mut Cx, dark: bool) { cx.dark = dark; if !cx.services.stage { appearance::set_dark(dark); } }
 pub fn toggle_night(cx: &mut Cx) { if let Some(on) = cx.services.night { set_night(cx, !on); } }
@@ -652,6 +657,28 @@ pub fn command(cx: &mut Cx, key: &str) {
     }
 }
 pub fn start_timer(cx: &mut Cx, seconds: u64) { if cx.services.rung.is_some() { stop_ringing(cx); } cx.services.timer = Some(Timer::new((seconds > 0).then(|| Duration::from_secs(seconds)))); }
+
+/// Something to do with the PC later: "off", "sleep" or "restart".
+pub fn plan(cx: &mut Cx, what: &'static str, seconds: u64) {
+    cx.services.planned = Some(Planned { at: Instant::now() + Duration::from_secs(seconds), what, told: false });
+    let at = crate::scenes::clock({ let n = crate::time::now(); ((n.hour * 60 + n.minute) as u64 + (n.second as u64 + seconds + 30) / 60) as u32 % 1440 });
+    cx.island.tell(Notice::long("plan", Face::Glyph(icon::POWER, ORANGE), format!("{} · {at}", planned_name(what))).seconds(4.0).button(tr("Vazgeç", "Cancel"), |cx| { cx.services.planned = None; cx.island.end("plan"); }));
+}
+pub fn planned_name(what: &str) -> &'static str { match what { "sleep" => tr("Uyuyacak", "Will sleep"), "restart" => tr("Yeniden başlayacak", "Will restart"), _ => tr("Kapanacak", "Will shut down") } }
+
+/// Says it a minute before, and does it. Says when to look again.
+pub fn watch_plan(cx: &mut Cx) -> Option<Instant> {
+    let (now, p) = (Instant::now(), cx.services.planned.clone()?);
+    if p.at <= now { cx.services.planned = None; cx.island.end("plan"); power(p.what); return None; }
+    let warn = p.at.checked_sub(Duration::from_secs(60)).unwrap_or(now);
+    if p.told { return Some(p.at); }
+    if warn > now { return Some(warn); }
+    if let Some(p) = &mut cx.services.planned { p.told = true; }
+    chime();
+    cx.island.tell(Notice::long("plan", Face::Glyph(icon::POWER, RED), format!("{}: {}", planned_name(p.what), tr("bir dakika kaldı", "one minute left"))).seconds(62.0)
+        .button(tr("Vazgeç", "Cancel"), |cx| { cx.services.planned = None; cx.island.end("plan"); }).button(tr("10 dk sonra", "In 10 min"), move |cx| plan(cx, p.what, 600)));
+    Some(p.at)
+}
 
 /// The time is up: rings until someone says it is good.
 pub fn watch_timer(cx: &mut Cx) -> Option<Instant> {

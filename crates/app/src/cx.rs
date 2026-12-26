@@ -202,6 +202,11 @@ impl Cx {
     }
 
     pub fn pick_theme(&mut self, windows_is_light: bool) {
+        let own = match self.settings.accent {
+            zei_core::settings::Accent::Windows => Some(zei_machine::appearance::look().accent),
+            a => crate::widgets::ACCENTS.iter().find(|x| x.0 == a).map(|x| zei_core::rgb(x.1)),
+        };
+        crate::widgets::set_accent(own.unwrap_or(crate::widgets::BLUE));
         self.dark = match self.settings.look { Look::Dark => true, Look::Light => false, Look::System => !windows_is_light };
     }
 
@@ -349,7 +354,7 @@ impl Cx {
         let rebuild = shape(s) != shape(old);
         if s.dock_tiles != old.dock_tiles { self.icons.clear(); self.asked.clear(); }
         if self.settings.language != old.language { crate::set_english(match self.settings.language.as_deref() { Some(l) => l == "en", None => !crate::app::windows_speaks_turkish() }); }
-        if self.settings.look != old.look { let light = self.services.look.is_some_and(|l| !l.dark_system); self.pick_theme(light); }
+        if self.settings.look != old.look || self.settings.accent != old.accent { let light = self.services.look.is_some_and(|l| !l.dark_system); self.pick_theme(light); }
         if self.settings.scenes != old.scenes || self.settings.weather_place != old.weather_place { crate::scenes::changed(self); }
         if rebuild { self.act(Action::Rebuild); }
         self.save();

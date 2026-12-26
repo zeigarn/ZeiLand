@@ -193,9 +193,32 @@ impl SettingsView {
         f.group(tr("Görünüm", "Appearance"));
         let looks = [zei_core::settings::Look::System, zei_core::settings::Look::Light, zei_core::settings::Look::Dark];
         if let Some(i) = f.choose(tr("Renk", "Colours"), "", &[tr("Windows", "Windows"), tr("Açık", "Light"), tr("Koyu", "Dark")], index(&looks, &s.look)) { s.look = looks[i]; }
+        if f.shows(tr("Vurgu rengi", "Accent colour"), "") {
+            let r = f.line(tr("Vurgu rengi", "Accent colour"), "");
+            let all: Vec<(Accent, Color)> = ACCENTS.iter().map(|a| (a.0, rgb(a.1))).chain([(Accent::Windows, zei_machine::appearance::look().accent)]).collect();
+            for (i, (a, c)) in all.iter().enumerate() {
+                let at = vec2(r.right() - 11.0 - (all.len() - 1 - i) as f32 * 24.0, r.cy());
+                let t = f.ui.touch(id(("accent", i)), Rect::centered(at, 24.0, 30.0));
+                let on = f.ui.spring(id(("accent", i)), (s.accent == *a) as u8 as f32, Feel::new(0.2, 0.8));
+                f.ui.circle(at, 8.5, *c);
+                if *a == Accent::Windows { f.ui.icon(icon::WINDOWS_LOGO, at, 9.0, WHITE, Face::IconFill); }
+                if on > 0.02 { f.ui.ring(at, 11.5, 2.0, c.fade(on.clamp(0.0, 1.0))); }
+                if t.click { s.accent = *a; }
+            }
+        }
         f.slide(tr("Cam", "Glass"), tr("Solda saydam, sağda mat", "Clear on the left, frosted on the right"), icon::DROP, (0.0, 1.0), &mut s.glass_strength);
         f.toggle(tr("Animasyonlar", "Animations"), "", &mut s.animations);
         if s.animations { let all = [0.75, 1.0, 1.4]; if let Some(i) = f.choose(tr("Hız", "Speed"), "", &[tr("Sakin", "Calm"), tr("Normal", "Normal"), tr("Hızlı", "Fast")], index(&all, &s.speed).min(2)) { s.speed = all[i]; } }
+
+        f.group(tr("Duvar kâğıdı", "Wallpaper"));
+        let screens: Vec<_> = f.cx.screens.iter().map(|x| x.info.clone()).collect();
+        for (i, x) in screens.iter().enumerate() {
+            let name = if screens.len() == 1 { tr("Ekran", "Screen").to_owned() } else { format!("{} {}", tr("Ekran", "Screen"), i + 1) };
+            if f.button(&name, &format!("{:.0} × {:.0}", x.area.w, x.area.h), tr("Değiştir…", "Change…"), None) {
+                let x = x.clone();
+                crate::pick::open_picture(tr("Duvar kâğıdı seç", "Choose a wallpaper"), move |p| if let Some(p) = p && let Err(e) = zei_shell::wallpaper::set(&x, &p) { eprintln!("wallpaper: {e}"); });
+            }
+        }
 
         f.group(tr("Dil", "Language"));
         let all = [None, Some("tr".to_owned()), Some("en".to_owned())];
@@ -376,7 +399,7 @@ impl SettingsView {
         let line = |this: &mut Self, f: &mut Form, id: &'static str, title: &str, now: String| {
             let mine = this.keys == Some(id);
             let text = if mine { tr("Tuşlara bas…", "Press the keys…").to_owned() } else if now.is_empty() { tr("Yok", "None").into() } else { combos::shown(&now) };
-            if f.button(title, if mine { tr("Esc vazgeçer, Backspace kaldırır", "Esc cancels, Backspace removes it") } else { "" }, &text, mine.then_some(BLUE)) {
+            if f.button(title, if mine { tr("Esc vazgeçer, Backspace kaldırır", "Esc cancels, Backspace removes it") } else { "" }, &text, mine.then_some(accent())) {
                 this.keys = if mine { None } else { Some(id) };
                 this.taken = None;
                 zei_shell::keys::record(!mine);
@@ -446,7 +469,7 @@ impl SettingsView {
         if let Some(a) = away { s.programs.remove(&a); if chosen == Some(a) { f.cx.settings_program = None; } }
 
         f.group(tr("Programa özel ayar", "Settings for a program"));
-        if f.button(tr("Program ekle", "Add a program"), tr("Dock'taki simgesine sağ tıklayarak da açabilirsin", "A right click on its icon in the dock leads here too"), tr("Seç", "Choose"), Some(BLUE)) { choose_app(f.cx, tr("Hangi program?", "Which program?"), |cx, a| { cx.settings.programs.entry(a.clone()).or_default(); cx.settings_program = Some(a); }); }
+        if f.button(tr("Program ekle", "Add a program"), tr("Dock'taki simgesine sağ tıklayarak da açabilirsin", "A right click on its icon in the dock leads here too"), tr("Seç", "Choose"), Some(accent())) { choose_app(f.cx, tr("Hangi program?", "Which program?"), |cx, a| { cx.settings.programs.entry(a.clone()).or_default(); cx.settings_program = Some(a); }); }
 
         f.group(tr("Çekmece", "Drawer"));
         let key = crate::combos::of(f.cx, "drawer").map(|c| crate::combos::shown(&c.name())).unwrap_or_default();
@@ -518,7 +541,7 @@ impl SettingsView {
         f.ui.round(l.inset_xy(0.0, 2.0), 20.0, c);
         let ink = f.ui.ink();
         self.add.draw(f.ui, f.cx, id("add"), rect(l.x + 18.0, l.y, l.w - 120.0, l.h), &TextStyle::new(13.5, 500).color(ink), hint, true);
-        let go = !self.add.is_empty() && text_button(f.ui, id("take"), rect(l.right() - 90.0, l.y + 6.0, 84.0, l.h - 12.0), button, Some(BLUE)).click;
+        let go = !self.add.is_empty() && text_button(f.ui, id("take"), rect(l.right() - 90.0, l.y + 6.0, 84.0, l.h - 12.0), button, Some(accent())).click;
         go || std::mem::take(&mut self.enter) && !self.add.is_empty()
     }
 
@@ -536,7 +559,7 @@ impl SettingsView {
                 let l = f.r.cut_top(40.0);
                 let k = row(f.ui, id(("town", i)), l.inset_xy(0.0, 1.0), false);
                 let (ink, soft) = (f.ui.ink(), f.ui.soft());
-                f.ui.icon(icon::MAP_PIN, vec2(l.x + 26.0, l.cy()), 18.0, BLUE, Face::IconFill);
+                f.ui.icon(icon::MAP_PIN, vec2(l.x + 26.0, l.cy()), 18.0, accent(), Face::IconFill);
                 f.ui.text(&t.name, rect(l.x + 50.0, l.y, 220.0, l.h), &TextStyle::new(13.5, 560).color(ink));
                 let around = [t.region.as_str(), t.country.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
                 f.ui.text(&around, rect(l.x + 270.0, l.y, l.w - 284.0, l.h), &TextStyle::new(12.0, 480).color(soft).right());
@@ -576,7 +599,7 @@ impl SettingsView {
             f.ui.round(l.inset_xy(0.0, 1.0), 13.0, c);
             let img = match x.kind { ShortcutKind::App => f.cx.icon(&x.target), ShortcutKind::Website => None, _ => f.cx.file_icon(&x.target) };
             let at = vec2(l.x + 28.0, l.cy());
-            match img { Some(p) => f.ui.image(&p, Rect::centered(at, 28.0, 28.0), 1.0, 0.0), None => { f.ui.squircle(Rect::centered(at, 28.0, 28.0), 7.0, BLUE); f.ui.icon(icon::GLOBE, at, 17.0, WHITE, Face::IconFill); } }
+            match img { Some(p) => f.ui.image(&p, Rect::centered(at, 28.0, 28.0), 1.0, 0.0), None => { f.ui.squircle(Rect::centered(at, 28.0, 28.0), 7.0, accent()); f.ui.icon(icon::GLOBE, at, 17.0, WHITE, Face::IconFill); } }
             let ink = f.ui.ink();
             f.ui.text(&x.name, rect(l.x + 54.0, l.y, l.w - 180.0, l.h), &TextStyle::new(13.5, 540).color(ink));
             for (j, (g, d)) in [(icon::X, 0), (icon::CARET_DOWN, 1), (icon::CARET_UP, -1)].into_iter().enumerate() {
@@ -615,7 +638,7 @@ impl SettingsView {
             let t = row(f.ui, id(("found", &x.target)), l.inset_xy(0.0, 1.0), false);
             let img = match x.kind { ShortcutKind::App => f.cx.icon(&x.target), ShortcutKind::Website => None, _ => f.cx.file_icon(&x.target) };
             let at = vec2(l.x + 28.0, l.cy());
-            match img { Some(p) => f.ui.image(&p, Rect::centered(at, 26.0, 26.0), 1.0, 0.0), None => f.ui.icon(icon::GLOBE, at, 20.0, BLUE, Face::IconFill) }
+            match img { Some(p) => f.ui.image(&p, Rect::centered(at, 26.0, 26.0), 1.0, 0.0), None => f.ui.icon(icon::GLOBE, at, 20.0, accent(), Face::IconFill) }
             let soft = f.ui.soft();
             f.ui.text(&x.name, rect(l.x + 54.0, l.y, l.w - 180.0, l.h), &TextStyle::new(13.5, 540).color(ink));
             f.ui.text(&what, rect(l.right() - 120.0, l.y, 106.0, l.h), &TextStyle::new(12.0, 480).color(soft).right());

@@ -23,7 +23,7 @@ pub fn add(cx: &mut Cx, files: Vec<PathBuf>) {
     if n == 0 { return; }
     cx.save();
     let title = if crate::english() { if n == 1 { "On the shelf".into() } else { format!("{n} files on the shelf") } } else if n == 1 { "Rafa kondu".into() } else { format!("{n} dosya rafa kondu") };
-    cx.island.tell(Notice::short("shelf", island::Face::Glyph(icon::TRAY, BLUE), title).seconds(1.6));
+    cx.island.tell(Notice::short("shelf", island::Face::Glyph(icon::TRAY, accent()), title).seconds(1.6));
 }
 
 /// What is no longer there is taken from the shelf; a server is not asked.
@@ -65,7 +65,7 @@ pub fn row(ui: &mut Ui, cx: &mut Cx, r: &mut Rect, room: Room) {
     let t = ui.touch(id("shelf all"), whole);
     let hot = ui.glow_of(id("shelf all"), t.hot || t.held);
     if hot > 0.01 { ui.round(whole.inset(1.0), 13.0, WHITE.alpha(0.09 * hot)); }
-    ui.squircle(Rect::centered(vec2(whole.cx(), whole.y + 26.0), 38.0, 38.0), 9.0, BLUE);
+    ui.squircle(Rect::centered(vec2(whole.cx(), whole.y + 26.0), 38.0, 38.0), 9.0, accent());
     ui.text(&all.len().to_string(), Rect::centered(vec2(whole.cx(), whole.y + 26.0), 38.0, 24.0), &TextStyle::new(18.0, 720).tabular().center().color(WHITE));
     ui.text(tr("Hepsi", "All"), rect(whole.x, whole.bottom() - 21.0, whole.w, 15.0), &TextStyle::new(10.5, 600).center().color(soft));
     if t.hot { cx.tip(tr("Buradan sürükleyince hepsi birlikte gider", "Drag from here to take them all"), room.desktop(vec2(whole.cx(), line.bottom()))); }

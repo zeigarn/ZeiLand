@@ -230,7 +230,7 @@ impl Island {
         for (i, (text, run)) in n.buttons.iter().enumerate() {
             let w = ui.measure(text, &TextStyle::new(13.0, 600)).x.min(200.0) + 26.0;
             if x + w > r.right() - 6.0 && x > start { x = start; y += 34.0; }
-            if text_button(ui, id(("notice button", i)), rect(x, y, w, 30.0), text, (i == 0).then_some(BLUE)).click { let run = run.clone(); cx.act(Action::Do(Box::new(move |cx| run(cx)))); done = true; }
+            if text_button(ui, id(("notice button", i)), rect(x, y, w, 30.0), text, (i == 0).then_some(accent())).click { let run = run.clone(); cx.act(Action::Do(Box::new(move |cx| run(cx)))); done = true; }
             x += w + 6.0;
         }
         if done && n.kind != "zei" || back.click && n.kind != "ring" { cx.island.end(n.kind); }
@@ -384,7 +384,7 @@ impl Island {
             let grow = ui.glow_of(id(("shortcut", i)), t.hot);
             let r = r.scaled(1.0 + 0.08 * grow);
             let img = match s.kind { ShortcutKind::App => cx.icon(&s.target), ShortcutKind::Website => None, _ => cx.file_icon(&s.target) };
-            match img { Some(i) => ui.image(&i, r, 1.0, 0.0), None => { ui.squircle(r, 8.0, BLUE); ui.icon(if s.kind == ShortcutKind::Website { icon::GLOBE } else { icon::FILE }, r.center(), 19.0, WHITE, Letters::IconFill); } }
+            match img { Some(i) => ui.image(&i, r, 1.0, 0.0), None => { ui.squircle(r, 8.0, accent()); ui.icon(if s.kind == ShortcutKind::Website { icon::GLOBE } else { icon::FILE }, r.center(), 19.0, WHITE, Letters::IconFill); } }
             if t.hot { cx.tip(&s.name, room.desktop(vec2(x, line.bottom()))); }
             if t.click { if s.kind == ShortcutKind::App { cx.launch(&s.target); } else { cx.act(Action::Open(s.target.clone())); } }
             x += 40.0;

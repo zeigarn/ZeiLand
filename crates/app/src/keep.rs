@@ -232,7 +232,7 @@ pub fn keep_set(cx: &mut Cx, name: &str) {
     cx.settings.sets.retain(|s| !s.name.eq_ignore_ascii_case(&name));
     cx.settings.sets.push(WindowSet { name: name.clone(), windows });
     cx.save();
-    cx.island.tell(Notice::short("set", Face::Glyph(icon::LAYOUT, BLUE), name).sub(if crate::english() { format!("{n} windows kept") } else { format!("{n} pencere kaydedildi") }).seconds(2.4));
+    cx.island.tell(Notice::short("set", Face::Glyph(icon::LAYOUT, accent()), name).sub(if crate::english() { format!("{n} windows kept") } else { format!("{n} pencere kaydedildi") }).seconds(2.4));
 }
 pub fn open_set(cx: &mut Cx, name: &str) { if let Some(s) = cx.settings.sets.iter().find(|s| s.name == name).cloned() { bring(cx, &s.windows); } }
 
@@ -273,7 +273,7 @@ fn offer(cx: &mut Cx, missing: Vec<KeptWindow>) {
     names.truncate(3);
     let sub = names.join(", ") + &if more > 0 { format!(" +{more}") } else { String::new() };
     let title = if crate::english() { format!("Open the {n} windows of last time?") } else { format!("Son açık {n} pencere açılsın mı?") };
-    cx.island.tell(Notice::long("last", Face::Glyph(icon::CLOCK_COUNTER_CLOCKWISE, BLUE), title).sub(sub).seconds(20.0).button(tr("Aç", "Open"), move |cx| bring(cx, &missing)));
+    cx.island.tell(Notice::long("last", Face::Glyph(icon::CLOCK_COUNTER_CLOCKWISE, accent()), title).sub(sub).seconds(20.0).button(tr("Aç", "Open"), move |cx| bring(cx, &missing)));
 }
 /// For the stage.
 pub fn pretend_last_time(cx: &mut Cx) { let all = cx.windows.list.iter().map(|w| KeptWindow { app: w.app.clone(), title: w.title.clone(), ..Default::default() }).collect(); offer(cx, all); }

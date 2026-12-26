@@ -189,7 +189,7 @@ pub fn pretend_notice(cx: &mut Cx, what: &str) {
     use zei_gfx::icon;
     cx.island.tell(match what {
         "volume" => Notice { level: Some(0.45), ..Notice::short("volume", Face::Glyph(icon::SPEAKER_LOW, zei_core::WHITE), "") },
-        "headset" => Notice { battery: Some((84, false)), ..Notice::long("device", Face::Glyph(icon::HEADPHONES, BLUE), tr("Kulaklık", "Headphones")).sub(tr("Bağlandı", "Connected")) },
+        "headset" => Notice { battery: Some((84, false)), ..Notice::long("device", Face::Glyph(icon::HEADPHONES, accent()), tr("Kulaklık", "Headphones")).sub(tr("Bağlandı", "Connected")) },
         "file" => Notice::long("file", Face::File("a.pdf".into()), tr("ders-notları.pdf", "lecture-notes.pdf")).sub(tr("İndirildi · 2,4 MB", "Downloaded · 2.4 MB")).button(tr("Aç", "Open"), |_| {}).button(tr("Klasör", "Folder"), |_| {}),
         "ask" => Notice { lines: 1, ..Notice::long("zei", Face::Glyph(icon::QUESTION, ORANGE), tr("Hangi klasöre kaydedeyim?", "Which folder should I save it to?")) }.button(tr("Belgeler", "Documents"), |_| {}).button(tr("Masaüstü", "Desktop"), |_| {}).button(tr("İndirilenler", "Downloads"), |_| {}).seconds(9.0),
         "ring" => Notice::long("ring", Face::Glyph(icon::BELL, ORANGE), tr("Süre doldu", "Time's up")).sub("5:00").button(tr("Tamam", "OK"), |_| {}),

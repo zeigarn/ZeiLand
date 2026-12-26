@@ -547,13 +547,14 @@ impl Program {
             let _s = step("waiting for nothing");
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
             let kept = crate::keep::tick(&mut self.cx);
+            let planned = crate::services::watch_plan(&mut self.cx);
             let scenes = crate::scenes::tick(&mut self.cx);
             let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
             let corner = self.corner.map(|c| c.1 + CORNER);
             let closed = self.slots.iter().filter_map(|s| s.closed).min();
-            let next = [look, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, planned, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -943,6 +944,7 @@ impl Program {
             WM_POWERBROADCAST if w as u32 == PBT_APMRESUMEAUTOMATIC => self.awake(),
             WM_DISPLAYCHANGE | WM_DPICHANGED => self.screens_anew(),
             WM_DWMCOMPOSITIONCHANGED => self.renew(),
+            WM_DWMCOLORIZATIONCOLORCHANGED => { let light = self.cx.services.look.is_some_and(|l| !l.dark_system); self.cx.pick_theme(light); self.redraw(); }
             WM_SETTINGCHANGE if w == SPI_SETDESKWALLPAPER.0 as usize => self.read_wallpapers(),
             m if m == host::taskbar_created() => {
                 // Explorer started anew: its taskbar is back, and it has forgotten the strips we reserved.

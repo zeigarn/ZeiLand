@@ -22,6 +22,8 @@ pub enum Run {
     Page(crate::settings_ui::Page), Setting(String),
     /// Windows that belong together: brings them back, or keeps those that are open now.
     Set(String), KeepSet(String),
+    /// "off", "sleep" or "restart", and in how many seconds.
+    Later(&'static str, u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -113,6 +115,14 @@ fn told(cx: &Cx, q: &str, hits: &mut Vec<Hit>) {
         let first = zei_core::text::folded(first);
         if let Some((_, name, url)) = SITES.iter().find(|s| s.0.contains(&first.as_str())) {
             hits.push(Hit { title: rest.trim().into(), sub: format!("{name} · {}", tr("Ara", "Search")), face: Face::Glyph(icon::GLOBE, rgb(0x0A84FF)), group: Group::Web, score: 260.0, run: Run::Open(format!("{url}{}", encode(rest.trim()))) });
+        }
+    }
+    // "30 dk sonra kapat", "uyut 1 saat"
+    const LATER: [(&str, &str); 8] = [("kapat", "off"), ("kapan", "off"), ("shutdown", "off"), ("off", "off"), ("uyut", "sleep"), ("uyu", "sleep"), ("sleep", "sleep"), ("restart", "restart")];
+    if words.len() > 1 && let Some((word, what)) = LATER.iter().find(|l| words.contains(&l.0)) {
+        let rest = words.iter().filter(|w| *w != word && !["sonra", "icinde", "bilgisayari", "pc", "in", "after", "shut"].contains(w)).copied().collect::<Vec<_>>().join(" ");
+        if let Some(t) = zei_brain::when::timer(&rest) {
+            hits.push(Hit { title: format!("{} {}", zei_brain::when::length(t.as_secs() as i64, !crate::english()), match *what { "off" => tr("sonra kapat", "then shut down"), "sleep" => tr("sonra uyut", "then sleep"), _ => tr("sonra yeniden başlat", "then restart") }), sub: tr("Bir dakika kala haber verir", "Says so a minute before").into(), face: Face::Glyph(icon::POWER, rgb(0xFF453A)), group: Group::Best, score: 340.0, run: Run::Later(what, t.as_secs()) });
         }
     }
     // The order may stand before or after the name.
@@ -237,6 +247,7 @@ pub fn run(cx: &mut Cx, hit: &Run, other: bool) {
         Run::Page(p) => crate::settings_ui::open_at(cx, *p),
         Run::Set(n) => crate::keep::open_set(cx, n),
         Run::KeepSet(n) => crate::keep::keep_set(cx, n),
+        Run::Later(what, s) => crate::services::plan(cx, what, *s),
         Run::Setting(q) => { cx.settings_find = Some(q.clone()); crate::services::open_settings(cx); }
     }
 }

@@ -197,7 +197,7 @@ impl Centre {
             let c = ui.fill_soft();
             ui.round(field, 18.0, c);
             ui.text(tr("Silindi", "Deleted"), field.inset_xy(16.0, 0.0), &TextStyle::new(13.0, 540).color(soft));
-            if text_button(ui, id("undo"), rect(field.right() - 92.0, field.y + 4.0, 88.0, 28.0), tr("Geri al", "Undo"), Some(BLUE)).click {
+            if text_button(ui, id("undo"), rect(field.right() - 92.0, field.y + 4.0, 88.0, 28.0), tr("Geri al", "Undo"), Some(accent())).click {
                 match self.undo.take() { Some((Undo::Task(i, t), _)) => cx.agenda.book.put_back(i, t), Some((Undo::Event(e), _)) => cx.agenda.book.events.push(e), None => {} }
                 cx.agenda.save();
             }
@@ -208,7 +208,7 @@ impl Centre {
             let task = seen.as_ref().is_none_or(|s| s.1);
             let t = ui.touch(id("kind"), rect(field.x, field.y, 38.0, field.h));
             let hot = ui.glow_of(id("kind"), t.hot);
-            ui.icon(if seen.is_none() { icon::PLUS } else if task { icon::CHECK_CIRCLE } else { icon::CALENDAR_DOTS }, vec2(field.x + 20.0, field.cy()), 17.0, if seen.is_some() { BLUE } else { soft.mix(ink, hot) }, if seen.is_some() { Face::IconFill } else { Face::IconBold });
+            ui.icon(if seen.is_none() { icon::PLUS } else if task { icon::CHECK_CIRCLE } else { icon::CALENDAR_DOTS }, vec2(field.x + 20.0, field.cy()), 17.0, if seen.is_some() { accent() } else { soft.mix(ink, hot) }, if seen.is_some() { Face::IconFill } else { Face::IconBold });
             if t.click && seen.is_some() { self.task = Some(!task); }
             if t.hot && seen.is_some() { cx.tip(if task { tr("Etkinlik yap", "Make it an event") } else { tr("Görev yap", "Make it a task") }, At { screen: cx.drawing.0, x: cx.drawing.1.x + t_x(ui, field.x + 20.0), y: cx.drawing.1.y + t_x(ui, field.y - 34.0) }); }
             self.field.draw(ui, cx, id("add"), rect(field.x + 38.0, field.y, field.w - 52.0, field.h), &TextStyle::new(13.5, 520).color(ink), tr("Yarın 15'te dişçi…", "Dentist tomorrow at 3…"), true);
@@ -216,7 +216,7 @@ impl Centre {
                 let when = e.start.map_or(String::new(), |s| format!(" · {}{}", capital(&s.date.near(now.date, turkish())), if e.all_day { String::new() } else { format!(" {}", s.clock(true)) }));
                 let long = e.minutes.filter(|_| !task && !e.all_day).map_or(String::new(), |m| format!(" · {}", when::length(m as i64 * 60, turkish())));
                 let text = format!("{}{when}{long}", if task { tr("Görev", "Task") } else { tr("Etkinlik", "Event") });
-                ui.text(&text, rect(field.x + 16.0, field.y - 20.0, field.w - 30.0, 16.0), &TextStyle::new(11.5, 600).color(BLUE.mix(ink, 0.25)));
+                ui.text(&text, rect(field.x + 16.0, field.y - 20.0, field.w - 30.0, 16.0), &TextStyle::new(11.5, 600).color(accent().mix(ink, 0.25)));
             }
         }
 
@@ -334,7 +334,7 @@ impl Centre {
             ui.touch(id("notes word"), t);
             if let Some(b) = button {
                 ui.text(text, rect(t.x + 18.0, t.y + 12.0, t.w - 36.0, 36.0), &TextStyle::new(12.5, 500).lines(2).color(soft));
-                if text_button(ui, id("allow"), rect(t.x + 16.0, t.y + 56.0, 110.0, 28.0), b, Some(BLUE)).click {
+                if text_button(ui, id("allow"), rect(t.x + 16.0, t.y + 56.0, 110.0, 28.0), b, Some(accent())).click {
                     if cx.services.notes_access == Access::NotAsked { if let Some(n) = cx.services.notes() { n.request_access(); } }
                     else { cx.act(Action::Open("ms-settings:privacy-notifications".into())); cx.act(Action::Hide(Panel::Centre)); }
                 }

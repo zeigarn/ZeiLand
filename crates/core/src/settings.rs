@@ -66,6 +66,9 @@ pub enum CardSize { #[default] Small, Wide, Large }
 #[serde(rename_all = "PascalCase", default)]
 pub struct Card { pub id: u32, pub kind: CardKind, pub size: CardSize, pub screen: u32, pub x: i32, pub y: i32, pub text: String }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Accent { #[default] Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal, Graphite, /** As Windows has it. */ Windows }
+
 /// Where a program's new windows go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Spot { #[default] Same, Left, Right, Middle, Whole }
@@ -117,7 +120,7 @@ pub struct Settings {
     // The shell, since 1.0
     /// Stand in for Windows' taskbar, Start and Alt+Tab. Off until the user says yes.
     pub shell: bool,
-    pub look: Look,
+    pub look: Look, pub accent: Accent,
     /// 0 clear … 1 nearly solid.
     pub glass_strength: f32,
     pub animations: bool,
@@ -190,7 +193,7 @@ impl Default for Settings {
             aod_date: true, aod_media: true, aod_battery: true, aod_timer: true, aod_privacy: true,
             shortcuts: vec![], auto_update: true, welcome_shown: false, last_run_version: None,
 
-            shell: false, look: Look::System, glass_strength: 0.4, animations: true, speed: 1.0,
+            shell: false, look: Look::System, accent: Accent::Blue, glass_strength: 0.4, animations: true, speed: 1.0,
             dock_size: 52.0, dock_magnify: 0.45, dock_hide: Hide::Never, dock_pins: None, dock_all_screens: false,
             dock_tiles: true, dock_badges: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true,
             bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true,

@@ -83,7 +83,7 @@ impl View for MenuView {
                     let t = ui.touch(key, r);
                     if t.hot && ui.s.inside { self.chosen = Some(i); }
                     let on = ui.spring(key, (self.chosen == Some(i)) as u8 as f32, Feel::new(0.10, 1.0));
-                    if on > 0.01 { ui.round(r, 10.0, if *red { RED } else { BLUE }.alpha(0.92 * on)); }
+                    if on > 0.01 { ui.round(r, 10.0, if *red { RED } else { accent() }.alpha(0.92 * on)); }
                     let base = if *red { RED } else { ui.ink() };
                     let ink = base.mix(WHITE, on);
                     let glyph = if *checked { Some(zei_gfx::icon::CHECK) } else { *icon };

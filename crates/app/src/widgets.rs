@@ -1,10 +1,16 @@
 //! The pieces panels are made of.
-use zei_core::{motion::Feel, *};
+use zei_core::{settings::Accent, motion::Feel, *};
 use zei_gfx::{Face, Glass, Shape, TextStyle};
 
 use crate::{cx::Cx, host::KeyPress, ui::{Id, Touch, Ui}};
 
 pub const BLUE: Color = rgb(0x0A84FF);
+thread_local! { static ACCENT: std::cell::Cell<Color> = const { std::cell::Cell::new(BLUE) }; }
+/// The colour of what is chosen, of buttons and of the cursor: the user's own choice.
+pub fn accent() -> Color { ACCENT.get() }
+pub fn set_accent(c: Color) { ACCENT.set(c); }
+pub const ACCENTS: [(Accent, u32); 9] = [(Accent::Blue, 0x0A84FF), (Accent::Purple, 0x9D5CF0), (Accent::Pink, 0xF2468A), (Accent::Red, 0xF24A3D), (Accent::Orange, 0xEE7F16), (Accent::Yellow, 0xCF9A00), (Accent::Green, 0x23A94B), (Accent::Teal, 0x149FB2), (Accent::Graphite, 0x7C7C86)];
+
 pub const GREEN: Color = rgb(0x30D158);
 pub const ORANGE: Color = rgb(0xFF9F0A);
 pub const RED: Color = rgb(0xFF453A);
@@ -204,7 +210,7 @@ impl Field {
             for _ in 0..60 {
                 let last = p.y + h * 0.5 > end.y;
                 let x = if last { end.x } else { r.w };
-                ui.round(rect(r.x + p.x, r.y + p.y - self.scroll, (x - p.x).max(3.0), h), 3.0, BLUE.alpha(0.4));
+                ui.round(rect(r.x + p.x, r.y + p.y - self.scroll, (x - p.x).max(3.0), h), 3.0, accent().alpha(0.4));
                 if last { break; }
                 p = vec2(0.0, p.y + h);
             }
@@ -212,7 +218,7 @@ impl Field {
         ui.text(&text, rect(r.x, r.y - self.scroll, r.w, 4000.0), style);
         if focused {
             let ms = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() % 1060;
-            if ms < 530 { ui.round(rect(r.x + at.x - 0.9, r.y + at.y - self.scroll + 1.0, 1.8, tall - 2.0), 0.9, BLUE); }
+            if ms < 530 { ui.round(rect(r.x + at.x - 0.9, r.y + at.y - self.scroll + 1.0, 1.8, tall - 2.0), 0.9, accent()); }
             cx.redraw_in((530 - ms % 530) as u64);
         }
         ui.unclip();
@@ -236,13 +242,13 @@ impl Field {
         let line = style.size * 1.3;
         if let Some((a, b)) = self.range() {
             let (x0, x1) = (width(ui, a, self), width(ui, b, self));
-            ui.round(rect(r.x + x0 - self.scroll, r.cy() - line / 2.0, x1 - x0, line), 3.0, BLUE.alpha(0.45));
+            ui.round(rect(r.x + x0 - self.scroll, r.cy() - line / 2.0, x1 - x0, line), 3.0, accent().alpha(0.45));
         }
         ui.text(&self.text(), rect(r.x - self.scroll, r.y, 4000.0, r.h), style);
         if focused {
             let x = ui.spring(key ^ 7, caret, Feel::new(0.08, 1.0));
             let ms = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() % 1060;
-            if ms < 530 || ui.moving { ui.round(rect(r.x + x - self.scroll, r.cy() - line / 2.0, 1.8, line), 0.9, BLUE); }
+            if ms < 530 || ui.moving { ui.round(rect(r.x + x - self.scroll, r.cy() - line / 2.0, 1.8, line), 0.9, accent()); }
             cx.redraw_in((530 - ms % 530) as u64);
         }
         ui.unclip();

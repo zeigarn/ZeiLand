@@ -145,7 +145,7 @@ impl View for Launcher {
             let st = TextStyle::new(13.0, 600).color(WHITE).center();
             let w = ui.measure(name, &st).x + 20.0;
             let chip = rect(inner.x, field.cy() - 13.0, w, 26.0);
-            ui.round(chip, 13.0, BLUE);
+            ui.round(chip, 13.0, accent());
             ui.text(name, chip, &st);
             inner.cut_left(w + 10.0);
         }

@@ -106,7 +106,7 @@ impl View for Welcome {
         }
         if self.page > 0 && text_button(ui, id("back"), rect(all.x + 28.0, all.bottom() - 56.0, 96.0, 36.0), tr("Geri", "Back"), None).click { self.page -= 1; }
         let last = self.page == 3;
-        if text_button(ui, id("next"), rect(all.right() - 138.0, all.bottom() - 56.0, 110.0, 36.0), if last { tr("Başla", "Start") } else { tr("İleri", "Next") }, Some(BLUE)).click { if last { self.end(cx); } else { self.page += 1; } }
+        if text_button(ui, id("next"), rect(all.right() - 138.0, all.bottom() - 56.0, 110.0, 36.0), if last { tr("Başla", "Start") } else { tr("İleri", "Next") }, Some(accent())).click { if last { self.end(cx); } else { self.page += 1; } }
         Some(room.all())
     }
 }

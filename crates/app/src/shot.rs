@@ -202,7 +202,7 @@ impl Shot {
         for (tool, glyph, turkish, english) in TOOLS {
             let at = vec2(x + B / 2.0, bar.cy());
             let on = self.tool == Some(tool);
-            let t = round_button(ui, id(("shot tool", tool)), at, 15.0, glyph, Face::Icon, on.then_some(BLUE));
+            let t = round_button(ui, id(("shot tool", tool)), at, 15.0, glyph, Face::Icon, on.then_some(accent()));
             if t.click { self.finish_text(); self.tool = if on { None } else { Some(tool) }; }
             tip(cx, t.hot, tr(turkish, english), at.x);
             x += B;
@@ -241,7 +241,7 @@ impl Shot {
             } }
             x += B;
         }
-        if text_button(ui, id("shot copy"), rect(bar.right() - 98.0, bar.y + 8.0, 90.0, 32.0), tr("Kopyala", "Copy"), Some(BLUE)).click { self.done(cx, scale, Done::Copy); }
+        if text_button(ui, id("shot copy"), rect(bar.right() - 98.0, bar.y + 8.0, 90.0, 32.0), tr("Kopyala", "Copy"), Some(accent())).click { self.done(cx, scale, Done::Copy); }
     }
 }
 

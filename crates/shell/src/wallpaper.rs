@@ -46,6 +46,18 @@ pub fn read(screen: &Screen) -> Result<Wallpaper> {
     }
 }
 
+/// Another picture for one screen; the others keep theirs. Slow too.
+pub fn set(screen: &Screen, picture: &std::path::Path) -> Result<()> {
+    unsafe {
+        let desktop: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+        for i in 0..desktop.GetMonitorDevicePathCount()? {
+            let id = HSTRING::from(take(desktop.GetMonitorDevicePathAt(i)?));
+            if desktop.GetMonitorRECT(&id).is_ok_and(|r| to_rect(r) == screen.area) { return desktop.SetWallpaper(&id, &HSTRING::from(picture)); }
+        }
+        Err(::windows::core::Error::empty())
+    }
+}
+
 /// Where a picture of `w` × `h` lies on a screen of the size of `area` (relative to the screen).
 pub fn place(fit: Fit, w: f32, h: f32, area: Rect, desktop: Rect) -> Rect {
     let whole = rect(0.0, 0.0, area.w, area.h);

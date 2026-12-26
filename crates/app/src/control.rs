@@ -31,7 +31,7 @@ impl Control {
         let hot = ui.glow_of(key, whole.hot);
         if hot > 0.01 { let c = ui.fill_soft(); ui.round(r, r.h / 2.0, c.fade(hot * 0.5)); }
         let at = vec2(r.x + r.h / 2.0, r.cy());
-        let t = round_button(ui, key ^ 2, at, r.h / 2.0 - 13.0, glyph, Face::IconFill, on.then_some(BLUE));
+        let t = round_button(ui, key ^ 2, at, r.h / 2.0 - 13.0, glyph, Face::IconFill, on.then_some(accent()));
         let (ink, soft) = (ui.ink(), ui.soft());
         let text = rect(r.x + r.h - 4.0, r.y, r.w - r.h - 10.0, r.h);
         ui.text(title, rect(text.x, r.cy() - 17.0, text.w, 18.0), &TextStyle::new(13.5, 640).color(ink));
@@ -49,7 +49,7 @@ impl Control {
         let press = ui.spring(key ^ 1, t.held as u8 as f32, Feel::QUICK);
         if lit > 0.01 { ui.circle(r.center(), r.w / 2.0, WHITE.alpha(0.94 * lit)); }
         if hot > 0.01 { let c = ui.fill_soft(); ui.circle(r.center(), r.w / 2.0, c.fade(hot * 0.6)); }
-        let ink = ui.ink().mix(on.unwrap_or(BLUE), lit);
+        let ink = ui.ink().mix(on.unwrap_or(accent()), lit);
         ui.icon(glyph, r.center(), 27.0 * (1.0 - 0.1 * press), ink, Face::IconFill);
         if t.hot { cx.tip(name, room.desktop(vec2(r.cx(), r.bottom() + 6.0))); }
         t.click
@@ -156,7 +156,7 @@ impl Control {
         let line = r.cut_top(46.0).inset_xy(6.0, 1.0);
         let t = row(ui, key, line, false);
         let at = vec2(line.x + 24.0, line.cy());
-        let back = if on { BLUE } else { ui.fill_soft() };
+        let back = if on { accent() } else { ui.fill_soft() };
         ui.circle(at, 15.0, back);
         let ink = ui.ink();
         ui.icon(glyph, at, 16.5, if on { WHITE } else { ink }, Face::IconFill);
@@ -208,7 +208,7 @@ impl Control {
                         ui.round(l, l.h / 2.0, c);
                         let ink = ui.ink();
                         self.field.draw(ui, cx, id("password"), rect(l.x + 14.0, l.y, l.w - 96.0, l.h), &TextStyle::new(13.5, 500).color(ink), if wrong { tr("Parola yanlış, yeniden dene", "Wrong password, try again") } else { tr("Parola", "Password") }, true);
-                        if text_button(ui, id("join"), rect(l.right() - 78.0, l.y + 3.0, 75.0, l.h - 6.0), tr("Bağlan", "Join"), Some(BLUE)).click { self.join(cx); }
+                        if text_button(ui, id("join"), rect(l.right() - 78.0, l.y + 3.0, 75.0, l.h - 6.0), tr("Bağlan", "Join"), Some(accent())).click { self.join(cx); }
                     }
                 },
             }
@@ -283,6 +283,19 @@ impl Control {
             }
             self.rule(ui, r);
         }
+        self.label(ui, r, tr("Sonra kapat", "Shut down later"));
+        if let Some(p) = cx.services.planned.clone() {
+            let left = p.at.saturating_duration_since(std::time::Instant::now()).as_secs();
+            cx.redraw_in(1000);
+            if self.entry(ui, r, id("planned"), icon::CLOCK_COUNTDOWN, true, sv::planned_name(p.what), &format!("{} · {}", sv::span(left), tr("vazgeçmek için tıkla", "click to cancel")), &[(icon::X, 13.0)]).click { cx.services.planned = None; }
+        } else {
+            let l = r.cut_top(40.0).inset_xy(12.0, 5.0);
+            let w = (l.w - 18.0) / 4.0;
+            for (i, (m, name)) in [(15u64, tr("15 dk", "15 min")), (30, tr("30 dk", "30 min")), (60, tr("1 saat", "1 hour")), (120, tr("2 saat", "2 hours"))].into_iter().enumerate() {
+                if text_button(ui, id(("later", m)), rect(l.x + i as f32 * (w + 6.0), l.y, w, l.h), name, None).click { sv::plan(cx, "off", m * 60); }
+            }
+        }
+        self.rule(ui, r);
         for (what, g, name) in [("lock", icon::LOCK, tr("Kilitle", "Lock")), ("sleep", icon::MOON, tr("Uyut", "Sleep")), ("restart", icon::ARROW_CLOCKWISE, tr("Yeniden başlat", "Restart")), ("off", icon::POWER, tr("Bilgisayarı kapat", "Shut down")), ("sign-out", icon::SIGN_OUT, tr("Oturumu kapat", "Sign out"))] {
             if self.entry(ui, r, id(("power", what)), g, false, name, "", &[]).click {
                 cx.act(Action::HideAll);
