@@ -22,6 +22,8 @@ pub enum Key {
     Centre,
     Search,
     Number { n: u8, shift: bool },
+    /// Windows is about to take a picture of the screen; the key goes on to it.
+    Picture,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -42,6 +44,8 @@ static SWITCHING: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Vec<Key>> = Mutex::new(vec![]);
 static HOTKEY: AtomicBool = AtomicBool::new(false);
 static SINK: Mutex<Option<Sink<()>>> = Mutex::new(None);
+/// No hotkey will follow: what is pending has to be done at once.
+static NOW: AtomicBool = AtomicBool::new(false);
 
 fn wants(bit: u32) -> bool { WANTED.load(Relaxed) & 1 << bit != 0 }
 
@@ -59,8 +63,17 @@ fn tell(k: Key, then: &[(VIRTUAL_KEY, bool)]) {
     // Held together with other keys it is no hotkey of ours.
     let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
     let odd = held(VK_CONTROL) || held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN));
-    if (odd || !HOTKEY.load(Relaxed)) && let Ok(s) = SINK.lock() && let Some(s) = &*s { s(()); }
+    // Told in both ways: should the hotkey get lost (the key was let go of too soon), it is still done a moment later,
+    // and never waits for the next press.
+    if odd || !HOTKEY.load(Relaxed) { NOW.store(true, Relaxed); }
+    if let Ok(s) = SINK.lock() && let Some(s) = &*s { s(()); }
 }
+
+/// Whether to do what is pending now, or to give the hotkey a moment to arrive.
+pub fn at_once() -> bool { NOW.swap(false, Relaxed) }
+
+/// For the stage: as if it had been pressed.
+pub fn pretend(k: Key) { if let Ok(mut p) = PENDING.lock() { p.push(k); } }
 
 /// What was pressed since the last call; asked for when the hotkey (or the sink) says so.
 pub fn pending() -> Vec<Key> { PENDING.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default() }
@@ -76,6 +89,11 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let down = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
         let stop = LRESULT(1);
 
+        if !up && (key == VK_SNAPSHOT || key.0 == 0x53 && WIN.load(Relaxed) && down(VK_SHIFT)) {
+            if let Ok(mut p) = PENDING.lock() { p.push(Key::Picture); }
+            NOW.store(true, Relaxed);
+            if let Ok(s) = SINK.lock() && let Some(s) = &*s { s(()); }
+        }
         if key == VK_LWIN || key == VK_RWIN {
             if !up {
                 // Not down until now: a new press, even if the last release was missed (the lock screen).

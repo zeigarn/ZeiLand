@@ -27,8 +27,7 @@ impl View for PreviewView {
         let (mut x, mut y, mut wide) = (pad, pad, 0.0f32);
         self.cells.clear();
         for h in windows {
-            let r = zei_shell::windows::seen_rect(h);
-            let shape = if r.h > 40.0 && !cx.windows.get(h).is_some_and(|w| w.minimized) { (r.w / r.h).clamp(0.8, 1.9) } else { 1.6 };
+            let shape = zei_shell::windows::shape(h).clamp(0.8, 1.9);
             let w = (height * shape).max(150.0);
             if x > pad && x + w > most { x = pad; y += HEAD + height + gap; }
             self.cells.push((h, rect(x, y, w, HEAD + height)));
@@ -63,7 +62,8 @@ impl View for PreviewView {
                 let k = (place.w / s.x).min(place.h / s.y);
                 Rect::centered(place.center(), s.x * k, s.y * k)
             });
-            if w.minimized {
+            // Windows keeps the picture of a minimised window too.
+            if self.live.get(&h).is_none_or(|p| p.size().is_none()) {
                 let c = ui.fill_soft();
                 ui.round(place, 10.0, c);
                 if let Some(img) = cx.icon(&w.app) { ui.image(&img, Rect::centered(place.center(), 52.0, 52.0), 0.9, 0.0); }

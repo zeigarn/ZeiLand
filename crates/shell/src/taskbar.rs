@@ -52,7 +52,12 @@ pub fn take(note: &Path, program: &Path) -> std::io::Result<Taken> {
         fs::write(note, if hides_itself() { "auto-hide" } else { "always" })?;
     }
     // Through a helper that ends at once, so that ending our whole family of processes does not end the guard.
-    Command::new(program).args(["--guard-start", &std::process::id().to_string()]).arg(note).creation_flags(DETACHED).spawn()?.wait()?;
+    // One is enough, however often the user changes their mind.
+    static GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !GUARDED.load(std::sync::atomic::Ordering::Relaxed) {
+        Command::new(program).args(["--guard-start", &std::process::id().to_string()]).arg(note).creation_flags(DETACHED).spawn()?.wait()?;
+        GUARDED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let taken = Taken { note: note.to_owned() };
     set_hides_itself(true); // gives its strip of the screen back to the windows
     taken.keep_hidden();

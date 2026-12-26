@@ -14,7 +14,7 @@ pub struct Switch { pub list: Vec<isize>, pub chosen: usize, /** The pointer cho
 impl Switch {
     pub fn begin(cx: &Cx) -> Switch {
         let mut list = cx.windows.recent.clone();
-        // Minimised windows stand at the end, as nothing of them can be seen now.
+        // Minimised windows stand at the end.
         list.sort_by_key(|h| cx.windows.get(*h).is_some_and(|w| w.minimized));
         Switch { list, chosen: 0, mouse: None }
     }
@@ -33,10 +33,7 @@ const TITLE: f32 = 34.0;
 impl Switcher {
     /// Rows of cards of one height, each as wide as its window's shape asks.
     fn arrange(&mut self, cx: &Cx, most: Vec2) {
-        let shape = |h: &isize| {
-            let r = zei_shell::windows::seen_rect(*h);
-            if r.h > 40.0 && !cx.windows.get(*h).is_some_and(|w| w.minimized) { (r.w / r.h).clamp(0.7, 2.1) } else { 1.6 }
-        };
+        let shape = |h: &isize| zei_shell::windows::shape(*h).clamp(0.7, 2.1);
         let shapes: Vec<f32> = cx.switch.list.iter().map(shape).collect();
         let (pad, gap) = (18.0, 14.0);
         let mut height = 176.0;
@@ -110,7 +107,7 @@ impl View for Switcher {
 
             let live = self.live.get_mut(h);
             if live.is_none() && let Some(p) = Preview::new(room.hwnd, *h) { self.live.insert(*h, p); }
-            if let Some(p) = self.live.get_mut(h) && !w.minimized {
+            if let Some(p) = self.live.get_mut(h) && p.size().is_some() {
                 ui.glass(&Glass::hole(Shape::new(place, 12.0)));
                 p.place(ui.to_px(place), room.open);
             } else {

@@ -115,6 +115,8 @@ struct Stored { time: u64, inner: Vec<u8> }
 
 const HEAD: [u8; 4] = [0x43, 0x42, 0x01, 0x00]; // "CB", version 1
 const ON: [u8; 2] = [0x10, 0x00]; // field 0, a number, 0
+const BY_HAND: [u8; 2] = [0xD0, 0x0A]; // field 10, a number
+const WHEN: [u8; 2] = [0xC6, 0x14]; // field 20, a large number
 
 impl Stored {
     /// Only exactly the known shape: writing it again gives the same bytes.
@@ -145,13 +147,20 @@ impl Stored {
         (fields[0] >> 5 != 0 || fields[0] <= 1).then_some(false)
     }
 
+    /// As Settings writes it when its own button is pressed: on (field 0), by hand (field 10), and when (field 20, in
+    /// steps of 100 ns since 1601). Without the last two Windows stores it but does not act on it. What else is there stays.
     fn switched(&self, on: bool, now: u64) -> Option<Stored> {
-        let mut inner = self.inner.clone();
-        match (self.on()?, on) {
-            (false, true) => { inner.splice(4..4, ON); }
-            (true, false) => { inner.drain(4..6); }
-            _ => {}
-        }
+        let was = self.on()?;
+        let mut rest = &self.inner[4 + if was { ON.len() } else { 0 }..];
+        if let Some(r) = rest.strip_prefix(&BY_HAND) { rest = r.get(1..)?; }
+        if let Some(r) = rest.strip_prefix(&WHEN) { rest = number(r)?.1; }
+        let mut inner = HEAD.to_vec();
+        if on { inner.extend(ON); }
+        inner.extend(BY_HAND);
+        inner.push(2);
+        inner.extend(WHEN);
+        push_number(&mut inner, (now + 11_644_473_600) * 10_000_000);
+        inner.extend(rest);
         // Windows takes the newer of two entries.
         Some(Stored { time: now.max(self.time + 1), inner })
     }
@@ -299,17 +308,23 @@ mod tests {
         assert_eq!((read(LIT).on(), read(DEVICE).on()), (Some(true), Some(false)));
     }
 
+    /// Written by Settings itself on Windows 11 26H2: its button pressed for on, and switched off again.
+    const BY_SETTINGS: &str = "43 42 01 00 0A 02 01 00 2A 06 EE B0 C0 D9 06 2A 2B 0E 15 43 42 01 00 10 00 D0 0A 02 C6 14 90 B0 A5 E8 91 AE E5 EE 01 00 00 00 00";
+
     #[test]
     fn night_light_is_switched() {
-        let lit = Stored::parse(&hex(LIT)).unwrap();
-        let off = lit.switched(false, 1_800_000_000).unwrap();
+        // From never used to on: the same fields in the same order as Settings writes them, only the moment differs.
+        let on = Stored::parse(&hex(PLAIN)).unwrap().switched(true, 1_798_314_094).unwrap();
+        let theirs = Stored::parse(&hex(BY_SETTINGS)).unwrap();
+        assert_eq!((on.time, on.on(), on.inner.len()), (theirs.time, Some(true), theirs.inner.len()));
+        assert_eq!(on.inner[..11], theirs.inner[..11]);
+        let when = |s: &Stored| number(&s.inner[11..]).unwrap().0 / 10_000_000;
+        assert!(when(&on).abs_diff(when(&theirs)) <= 2, "{} {}", when(&on), when(&theirs));
+        assert_eq!(Stored::parse(&on.bytes()), Some(on.clone()));
+        let off = theirs.switched(false, 1_800_000_000).unwrap();
         assert_eq!((off.on(), off.time, off.inner.len()), (Some(false), 1_800_000_000, 0x13));
-        // Back on again, only the time differs from before.
-        let again = off.switched(true, 5).unwrap();
-        assert_eq!((again.time, &again.inner), (1_800_000_001, &lit.inner));
-        assert_eq!(Stored::parse(&again.bytes()), Some(again));
-        let plain = Stored::parse(&hex(PLAIN)).unwrap().switched(true, 1_789_219_585).unwrap();
-        assert_eq!(plain.bytes(), hex("43 42 01 00 0A 02 01 00 2A 06 81 A6 95 D5 06 2A 2B 0E 07 43 42 01 00 10 00 00 00 00 00"));
+        let lit = Stored::parse(&hex(LIT)).unwrap();
+        assert_eq!((lit.switched(false, 5).unwrap().time, lit.switched(false, 5).unwrap().on()), (lit.time + 1, Some(false)));
     }
 
     #[test]

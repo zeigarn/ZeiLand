@@ -218,6 +218,19 @@ pub fn seen_rect(h: isize) -> Rect {
     to_rect(r)
 }
 
+/// Width by height, also of a minimised window: as it will be when it comes back.
+pub fn shape(h: isize) -> f32 {
+    let r = if unsafe { IsIconic(hwnd(h)) }.as_bool() {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe {
+            let _ = GetWindowPlacement(hwnd(h), &mut p);
+            if p.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0 && GetMonitorInfoW(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), &mut info).as_bool() { to_rect(info.rcWork) } else { to_rect(p.rcNormalPosition) }
+        }
+    } else { seen_rect(h) };
+    if r.w > 40.0 && r.h > 40.0 { r.w / r.h } else { 1.6 }
+}
+
 /// Something in front fills a whole screen: a game, a film, a presentation. Returns that screen.
 pub fn full_screen() -> Option<isize> {
     unsafe {
@@ -232,8 +245,14 @@ pub fn full_screen() -> Option<isize> {
         let mut r = RECT::default();
         if !GetMonitorInfoW(m, &mut info).as_bool() || GetWindowRect(h, &mut r).is_err() { return None; }
         let a = info.rcMonitor;
-        (r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom && !is_cloaked(h)).then_some(m.0 as isize)
+        (r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom && !is_cloaked(h) && !picks_on_screen(h)).then_some(m.0 as isize)
     }
+}
+
+/// Covers the screen only for a moment, to let something be chosen on it: a part of the screen, a colour, a length.
+pub fn picks_on_screen(h: HWND) -> bool {
+    process_path(window_process(h)).and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+        .is_some_and(|n| matches!(n.as_str(), "snippingtool.exe" | "screenclippinghost.exe" | "sharex.exe" | "lightshot.exe" | "greenshot.exe" | "powertoys.colorpickerui.exe" | "powertoys.measuretoolui.exe" | "powertoys.powerocr.exe" | "magnify.exe" | "textinputhost.exe"))
 }
 
 /// A game has the screen for itself alone: nothing of ours can show over it, and trying may knock it out of full screen.

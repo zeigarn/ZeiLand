@@ -62,6 +62,10 @@ pub struct Program {
     /// The always-on display that any input ends is shown since then.
     aod_since: Option<Instant>,
     started: Instant, lost: bool,
+    /// Keys were pressed whose hotkey has not come yet.
+    keys_at: Option<Instant>,
+    /// Windows is taking a picture of the screen since then: for once we may be seen on it.
+    pictured: Option<Instant>,
     /// When the calendar, the timers and the like were last looked after.
     cared: Instant,
     /// When the list of programs was last read, and when we last made sure to be the taskbar others find.
@@ -74,9 +78,10 @@ pub fn run(args: &[String]) -> Result<()> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     }
     host::register()?;
-    let stage = args.iter().any(|a| a.starts_with("--do="));
+    // `--real`: the same play, but on the real screen, beside what is there.
+    let stage = args.iter().any(|a| a.starts_with("--do=")) && !args.iter().any(|a| a == "--real");
     host::STAGE.store(stage, std::sync::atomic::Ordering::Relaxed);
-    let trying = stage || args.iter().any(|a| a == "--try");
+    let trying = stage || args.iter().any(|a| a == "--try" || a == "--real");
     // Beside the normal desktop, for a look, any number may run.
     let _only = if trying { None } else { match start::only(args) { Some(o) => Some(o), None => return Ok(()) } };
     let base = start::data();
@@ -99,7 +104,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
+        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -459,7 +464,7 @@ impl Program {
             let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
-            let next = [look, self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.keys_at, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -474,8 +479,14 @@ impl Program {
             "settings" => self.act(Action::Show(Panel::Settings, at)), "clipboard" => self.act(Action::Show(Panel::Clipboard, at)), "launcher" => self.act(Action::Show(Panel::Launcher, at)), "centre" => self.act(Action::Show(Panel::Centre, at)),
             "switcher" => { self.cx.switch = Switch::begin(&self.cx); self.act(Action::Show(Panel::Switcher, at)); }
             g if g.ends_with(".gif") => { self.cx.settings.gif_path = Some(g.to_owned()); self.redraw(); }
+            "win" => { zei_shell::keys::pretend(Key::Start); self.keys_pressed(); }
             "day" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Day),
             "aod" => self.cx.show_aod = true, "welcome" => self.cx.show_welcome = true, "light" => { self.cx.dark = false; self.redraw(); }
+            // The windows of a program, by a part of its id, over the middle of the dock.
+            p if p.starts_with("peek:") => if let Some(app) = self.cx.windows.list.iter().find(|w| w.app.to_lowercase().contains(&p[5..])).map(|w| w.app.clone()) {
+                let i = &self.cx.screens[0].info; let at = At { screen: 0, x: i.area.cx(), y: i.work.bottom() - 90.0 * i.scale };
+                self.cx.preview = Some((app, at)); self.act(Action::Show(Panel::Preview, at));
+            },
             other => { crate::script::pretend_notice(&mut self.cx, other); self.redraw(); }
         }
     }
@@ -492,6 +503,12 @@ impl Program {
                 self.look_around();
                 if changed { self.redraw(); }
             }
+        }
+        if self.keys_at.is_some_and(|t| t <= now) { self.keys_pressed(); }
+        if self.pictured.is_some_and(|t| t.elapsed().as_millis() > 1200) && !wins::picks_on_screen(unsafe { GetForegroundWindow() }) {
+            self.pictured = None;
+            for s in &self.slots { if matches!(s.role, Role::Panel(_) | Role::Tip) { s.window.hide_from_capture(true); } }
+            self.redraw();
         }
         if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
         for s in &mut self.slots { if s.again.is_some_and(|t| t <= now) { s.again = None; s.window.dirty = true; } }
@@ -549,7 +566,7 @@ impl Program {
             let Some(info) = self.cx.screens.get(screen).map(|s| (s.wall.clone(), s.info.clone())) else { continue };
             let (mut behind, info) = info;
             if live {
-                if self.slots[i].role == Role::Dock { self.slots[i].window.hide_from_capture(true); }
+                if self.slots[i].role == Role::Dock && self.pictured.is_none() { self.slots[i].window.hide_from_capture(true); }
                 match self.see(screen) {
                     Some(Some(picture)) => behind = picture,
                     // The first picture is on its way; opening a moment later beats a jump in the glass.
@@ -622,7 +639,8 @@ impl Program {
         }
         let s = self.seeing.get_mut(&screen)?;
         s.last_used = Instant::now();
-        if s.capture.update(&s.picture) { s.ready = true; }
+        // While we may be seen, the glass keeps what it had: it would see itself.
+        if (self.pictured.is_none() || !s.ready) && s.capture.update(&s.picture) { s.ready = true; }
         if s.ready { Some(Some(s.picture.clone())) } else if s.since.elapsed().as_millis() < 120 { Some(None) } else { None }
     }
 
@@ -667,6 +685,7 @@ impl Program {
             Raw::Focus(h, false) => if let Some(i) = find(&self.slots, h) && let Role::Panel(p) = self.slots[i].role && Self::kind(p) == Kind::Active {
                 // Gone to another window of ours (a menu over a panel) is not gone away.
                 let front = unsafe { GetForegroundWindow().0 as isize };
+                if wins::picks_on_screen(unsafe { GetForegroundWindow() }) { return; }
                 if find(&self.slots, front).is_none() { for p in self.cx.open.clone() { if Self::kind(p) == Kind::Active && !self.panel(p).is_some_and(|i| self.slots[i].view.stays()) { self.hide(p); } } }
                 else if p == Panel::Menu && front != h { self.hide(p); }
             },
@@ -700,6 +719,7 @@ impl Program {
     }
 
     fn keys_pressed(&mut self) {
+        self.keys_at = None;
         for k in zei_shell::keys::pending() {
             let screen = self.cx.screen_in_use();
             let at = self.cx.middle_of(screen);
@@ -739,6 +759,7 @@ impl Program {
                     if let Some(h) = to { wins::activate(h); }
                 },
                 Key::SwitchCancel => self.hide(Panel::Switcher),
+                Key::Picture => { self.pictured = Some(Instant::now()); for s in &self.slots { s.window.hide_from_capture(false); } }
             }
         }
     }
@@ -757,7 +778,7 @@ impl Program {
                 for s in &mut self.slots { if s.window.visible && s.role != Role::Bar && s.view.live(&self.cx) { s.window.dirty = true; } }
                 return;
             }
-            Event::Keys => self.keys_pressed(),
+            Event::Keys => if zei_shell::keys::at_once() { self.keys_pressed() } else { self.keys_at = Some(Instant::now() + Duration::from_millis(45)); return; },
             Event::Gif(file, frames) => if self.cx.gif.0.as_ref() == Some(&file) {
                 // Only what is really no GIF is given up; a drive may just not be there yet.
                 if frames.is_empty() && std::fs::File::open(&file).is_ok() { self.cx.settings.gif_path = None; self.cx.save(); self.cx.island.tell(island::Notice::long("gif", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Bu GIF okunamadı", "This GIF could not be read"))); }
