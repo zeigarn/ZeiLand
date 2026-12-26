@@ -180,9 +180,19 @@ pub fn program_name(path: &Path) -> String {
     }
 }
 
+/// A copy that is only being tried must never start a program: on the user's screen it would open for real.
+static STARTS_NOTHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn start_nothing() { STARTS_NOTHING.store(true, std::sync::atomic::Ordering::Relaxed); }
+fn only_said(target: &str) -> bool {
+    let only = STARTS_NOTHING.load(std::sync::atomic::Ordering::Relaxed);
+    if only { eprintln!("would start {target}"); }
+    only
+}
+
 /// Opens anything as Explorer would. `elevated`: we run as administrator, and what we start should not; Explorer is
 /// asked to open it, which it does as the signed-in user.
 pub fn open(target: &str, elevated: bool) {
+    if only_said(target) { return; }
     let target = target.to_owned();
     crate::util::worker("open", move || unsafe {
         if elevated {
@@ -220,6 +230,7 @@ unsafe fn as_user(target: &str, arguments: &str) -> Result<()> {
 
 /// Starts a program with arguments.
 pub fn start(target: &str, arguments: &str, elevated: bool) {
+    if only_said(target) { return; }
     let (target, arguments) = (target.to_owned(), arguments.to_owned());
     crate::util::worker("start", move || unsafe { if !elevated || as_user(&target, &arguments).is_err() { execute(&target, &arguments); } });
 }
@@ -270,6 +281,7 @@ pub fn to_bin(files: &[PathBuf], owner: isize) {
 
 /// Shows a file selected in its folder.
 pub fn reveal(path: &Path) {
+    if only_said(&path.to_string_lossy()) { return; }
     let path = path.to_owned();
     crate::util::worker("reveal", move || {
         use std::os::windows::process::CommandExt;
@@ -279,6 +291,7 @@ pub fn reveal(path: &Path) {
 
 /// As administrator; Windows asks first.
 pub fn open_as_admin(path: &Path) {
+    if only_said(&path.to_string_lossy()) { return; }
     let file = HSTRING::from(path);
     crate::util::worker("admin", move || unsafe {
         let mut info = SHELLEXECUTEINFOW {

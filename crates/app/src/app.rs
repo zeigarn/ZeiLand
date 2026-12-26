@@ -104,6 +104,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let stage = args.iter().any(|a| a.starts_with("--do=")) && !args.iter().any(|a| a == "--real");
     host::STAGE.store(stage, std::sync::atomic::Ordering::Relaxed);
     let trying = stage || args.iter().any(|a| a == "--try" || a == "--real");
+    if trying { zei_shell::apps::start_nothing(); }
     // Beside the normal desktop, for a look, any number may run.
     let _only = if trying { None } else { match start::only(args) { Some(o) => Some(o), None => return Ok(()) } };
     let base = start::data();

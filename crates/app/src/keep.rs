@@ -63,7 +63,7 @@ pub fn seen(cx: &mut Cx) {
     let gone: Vec<isize> = known.keys().copied().filter(|h| !places::exists(*h)).collect();
     for h in gone {
         let Some(k) = known.remove(&h) else { continue };
-        if cx.keep.drawer == Some(h) { (cx.keep.drawer, cx.keep.out) = (None, false); }
+        if cx.keep.drawer == Some(h) { (cx.keep.drawer, cx.keep.out, cx.keep.called) = (None, false, None); }
         cx.keep.snoozed.retain(|s| s.window != h);
         cx.keep.closed.retain(|c| c.app != k.app || c.title != k.title);
         cx.keep.closed.push(Closed { app: k.app, title: k.title, stand: k.stand });
@@ -148,10 +148,12 @@ pub fn drawer_app(cx: &Cx) -> Option<String> {
 pub fn drawer(cx: &mut Cx) {
     if cx.services.stage { return; }
     let Some(app) = drawer_app(cx) else { return };
-    if cx.keep.drawer.is_some_and(|h| !places::exists(h) || !cx.windows.get(h).is_none_or(|w| w.app.eq_ignore_ascii_case(&app))) { (cx.keep.drawer, cx.keep.out) = (None, false); }
+    if cx.keep.drawer.is_some_and(|h| !places::exists(h) || !cx.windows.get(h).is_none_or(|w| w.app.eq_ignore_ascii_case(&app))) { (cx.keep.drawer, cx.keep.out, cx.keep.called) = (None, false, None); }
     match cx.keep.drawer {
         Some(_) if cx.keep.out => put_away(cx),
         Some(h) => pull_out(cx, h),
+        // Pressed again while the program is still on its way: one is enough.
+        None if cx.keep.called.is_some_and(|t| t.elapsed().as_secs() < 8) => {}
         None => {
             cx.keep.called = Some(Instant::now());
             // A window that is open already is taken, if there is just one; otherwise the drawer gets one of its own.
