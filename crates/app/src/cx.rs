@@ -280,6 +280,8 @@ pub trait View {
     /// Not handled (false): Escape closes the panel.
     fn key(&mut self, _k: KeyPress, _cx: &mut Cx) -> bool { false }
     fn typed(&mut self, _c: char, _cx: &mut Cx) {}
+    /// Files dropped at a point of the view.
+    fn files(&mut self, _at: Vec2, _files: Vec<PathBuf>, _cx: &mut Cx) {}
     /// Its glass shows what is really behind it, not only the wallpaper.
     fn live(&self, _cx: &Cx) -> bool { true }
     /// Stays open when the user clicks somewhere else.

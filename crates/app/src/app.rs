@@ -201,6 +201,7 @@ impl Program {
             let (k, standing) = (info.scale, self.taken.is_some());
             let add = |slots: &mut Vec<Slot>, role: Role, name: &str, area: Rect, view: Box<dyn View>, strip: Option<(bool, f32)>| -> Result<()> {
                 let window = Window::new(&self.cx.gpu, name, area, k, Kind::Passive, true)?;
+                if role == Role::Dock { window.take_files(); }
                 let strip = strip.filter(|_| standing).map(|(top, h)| {
                     let mut s = taskbar::Strip::new(window.hwnd, top);
                     s.reserve(info.area, (h * k).round());
@@ -615,6 +616,7 @@ impl Program {
                 if let Some(s) = self.slots.get_mut(i) { s.window.dirty = true; }
             },
             Raw::Char(h, c) => if let Some(i) = find(&self.slots, h) { self.slots[i].view.typed(c, &mut self.cx); self.slots[i].window.dirty = true; },
+            Raw::Files(h, p) => { let files = host::dropped(); if let Some(i) = find(&self.slots, h) && !files.is_empty() { let k = self.slots[i].window.scale; self.slots[i].view.files(vec2(p.x / k, p.y / k), files, &mut self.cx); self.redraw(); } }
             Raw::Focus(h, false) => if let Some(i) = find(&self.slots, h) && let Role::Panel(p) = self.slots[i].role && Self::kind(p) == Kind::Active {
                 // Gone to another window of ours (a menu over a panel) is not gone away.
                 let front = unsafe { GetForegroundWindow().0 as isize };

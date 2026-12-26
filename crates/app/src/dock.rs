@@ -27,6 +27,8 @@ pub struct Dock {
     /// The program under the pointer since when, and since when there is none.
     over: Option<(String, Instant)>,
     left: Option<Instant>,
+    /// Where everything stood in the last frame.
+    places: Vec<(Item, f32, f32)>,
 }
 
 impl Dock {
@@ -62,6 +64,29 @@ impl Dock {
 
 impl View for Dock {
     fn live(&self, cx: &Cx) -> bool { cx.screens.iter().any(|s| s.covered) }
+
+    /// On a program: opened with it. On the bin: thrown away. Between them a program finds a place of its own.
+    fn files(&mut self, at: Vec2, files: Vec<std::path::PathBuf>, cx: &mut Cx) {
+        if crate::host::on_stage() { return; }
+        let item = self.places.iter().find(|p| at.x >= p.1 && at.x < p.1 + p.2).map(|p| p.0.clone());
+        let program = |f: &std::path::PathBuf| f.extension().is_some_and(|e| ["exe", "lnk", "url"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+        match item {
+            Some(Item::Own("own:bin")) => zei_shell::apps::to_bin(&files, 0),
+            Some(Item::App(a)) if !files.iter().all(program) => match cx.apps.by_id(&a) {
+                Some(app) => zei_shell::apps::open_with(app, &files, cx.elevated),
+                None => if let Some(p) = a.strip_prefix("path:") { let app = zei_shell::App { id: a.clone(), target: Some(p.into()), ..Default::default() }; zei_shell::apps::open_with(&app, &files, cx.elevated); },
+            },
+            _ => {
+                let pins = cx.settings.dock_pins.get_or_insert_default();
+                for f in files.iter().filter(|f| program(f)) {
+                    let real = if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) { zei_shell::apps::link_target(f).unwrap_or_else(|| f.clone()) } else { f.clone() };
+                    let id = cx.apps.by_path(&real).map_or_else(|| format!("path:{}", real.display()), |a| a.id.clone());
+                    if !pins.iter().any(|p| p.eq_ignore_ascii_case(&id)) { pins.push(id); }
+                }
+                cx.save();
+            }
+        }
+    }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let size = cx.settings.dock_size;
@@ -116,6 +141,7 @@ impl View for Dock {
         if ui.inside() && swell > 0.01 { glass.glow = Some((mouse, 130.0, 0.055 * (swell / cx.settings.dock_magnify.max(0.01)))); }
         ui.glass(&glass);
 
+        self.places = { let mut x = x0; self.shown.iter().zip(widths.iter().zip(&grown)).map(|(s, (w, k))| { let p = (s.item.clone(), x, w * k); x += w * k; p }).collect() };
         let mut x = x0;
         let mut label: Option<(String, f32, f32)> = None;
         let mut over: Option<(String, At)> = None;

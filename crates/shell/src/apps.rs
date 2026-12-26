@@ -4,16 +4,16 @@ use ::windows::{
     Win32::{
 
         Storage::{EnhancedStorage::*, FileSystem::*},
-        System::{Com::*, Registry::*},
+        System::{Com::*, Registry::*, Variant::VARIANT},
         UI::Shell::*,
     },
-    core::{HSTRING, Interface, PCWSTR, Result, w},
+    core::{BSTR, HSTRING, Interface, PCWSTR, Result, w},
 };
 
 use crate::util::{known_folder, take};
 
 /// A program that can be started: from the Start menu's "all apps", or a game from a library that keeps its own list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
     /// What Windows groups and starts it by ("Brave", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), or a game's address.
     pub id: String,
@@ -186,15 +186,79 @@ pub fn open(target: &str, elevated: bool) {
     let target = target.to_owned();
     crate::util::worker("open", move || unsafe {
         if elevated {
-            let _ = std::process::Command::new("explorer.exe").arg(&target).spawn();
+            if as_user(&target, "").is_err() { let _ = std::process::Command::new("explorer.exe").arg(&target).spawn(); }
             return;
         }
-        let file = HSTRING::from(target);
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC, lpFile: PCWSTR(file.as_ptr()),
-            nShow: ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0, ..Default::default()
+        execute(&target, "");
+    });
+}
+
+unsafe fn execute(target: &str, arguments: &str) {
+    let (file, arguments) = (HSTRING::from(target), HSTRING::from(arguments));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC, lpFile: PCWSTR(file.as_ptr()), lpParameters: PCWSTR(arguments.as_ptr()),
+        nShow: ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0, ..Default::default()
+    };
+    unsafe { let _ = ShellExecuteExW(&mut info); }
+}
+
+/// Has the desktop's own window, which belongs to the signed-in user, open it. (A command line for explorer.exe would
+/// stumble over addresses with a question and could not carry arguments.)
+unsafe fn as_user(target: &str, arguments: &str) -> Result<()> {
+    unsafe {
+        let _ = ::windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(::windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        let (desktop, nothing, mut h) = (VARIANT::from(CSIDL_DESKTOP as i32), VARIANT::default(), 0);
+        let view = windows.FindWindowSW(&desktop, &nothing, SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)?;
+        let services: IServiceProvider = view.cast()?;
+        let browser: IShellBrowser = services.QueryService(&SID_STopLevelBrowser)?;
+        let folder: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+        let shell: IShellDispatch2 = folder.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
+        shell.ShellExecute(&BSTR::from(target), &VARIANT::from(BSTR::from(arguments)), &nothing, &nothing, &VARIANT::from(::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0))
+    }
+}
+
+/// Opens files with one program, as when they are dropped on its icon.
+pub fn open_with(app: &App, files: &[PathBuf], elevated: bool) {
+    let (id, target, files) = (app.id.clone(), app.target.clone(), files.to_vec());
+    crate::util::worker("open with", move || unsafe {
+        let program = target.filter(|t| t.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+        match program {
+            // Explorer opens folders and shows files where they are.
+            Some(p) if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")) => for f in files { if f.is_dir() { open(&f.to_string_lossy(), elevated); } else { reveal(&f); } },
+            Some(p) => {
+                let list: Vec<String> = files.iter().map(|f| format!("\"{}\"", f.display())).collect();
+                let (p, list) = (p.to_string_lossy().into_owned(), list.join(" "));
+                if !elevated || as_user(&p, &list).is_err() { execute(&p, &list); }
+            }
+            None => {
+                let activate = || -> Result<()> {
+                    let manager: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)?;
+                    for f in &files {
+                        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(f.as_path()), None)?;
+                        let list: IShellItemArray = SHCreateShellItemArrayFromShellItem(&item)?;
+                        manager.ActivateForFile(&HSTRING::from(&id), &list, w!("open"))?;
+                    }
+                    Ok(())
+                };
+                if activate().is_err() { for f in &files { open(&f.to_string_lossy(), elevated); } }
+            }
+        }
+    });
+}
+
+/// Moves files to the recycle bin, the way Windows does it, with its own questions where it has some.
+pub fn to_bin(files: &[PathBuf], owner: isize) {
+    let files = files.to_vec();
+    crate::util::worker("recycle", move || unsafe {
+        let act = || -> Result<()> {
+            let work: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+            work.SetOperationFlags(FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE)?;
+            if owner != 0 { let _ = work.SetOwnerWindow(crate::util::hwnd(owner)); }
+            for f in &files { let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(f.as_path()), None)?; work.DeleteItem(&item, None)?; }
+            work.PerformOperations()
         };
-        let _ = ShellExecuteExW(&mut info);
+        let _ = act();
     });
 }
 
@@ -271,6 +335,19 @@ pub fn link_target(link: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Starts a hidden console on the real desktop: `cargo test -p zei-shell -- --ignored`
+    #[test]
+    #[ignore]
+    fn opens_as_the_signed_in_user() {
+        let file = std::env::temp_dir().join(format!("zeiland as user {}.txt", std::process::id()));
+        unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); as_user("powershell.exe", &format!("-NoProfile -WindowStyle Hidden -Command \"Set-Content -LiteralPath '{}' -Value 'a b?c=d'\"", file.display())).unwrap(); }
+        let since = std::time::Instant::now();
+        while !file.exists() && since.elapsed().as_secs() < 15 { std::thread::sleep(std::time::Duration::from_millis(100)); }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(fs::read_to_string(&file).unwrap().trim(), "a b?c=d");
+        let _ = fs::remove_file(&file);
+    }
 
     #[test]
     fn reads_valves_format() {

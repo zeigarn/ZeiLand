@@ -7,7 +7,7 @@ use windows::{
         Foundation::*,
         Graphics::{Dwm::DwmFlush, Gdi::*},
         System::{LibraryLoader::*, Threading::*},
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::{PCWSTR, Result, s, w},
 };
@@ -26,6 +26,8 @@ pub enum Raw {
     Key(isize, KeyPress),
     Char(isize, char),
     Focus(isize, bool),
+    /// Files were dropped there; `dropped` hands them over.
+    Files(isize, zei_core::Vec2),
     /// Everything else a window gets that someone may want: message, wparam, lparam.
     Other(isize, u32, usize, isize),
 }
@@ -46,6 +48,9 @@ pub fn hear(window: isize, f: impl Fn(u32, usize, isize) + 'static) { HEAR.set(S
 /// nothing takes the keyboard, and the pointer is a pretended one.
 pub static STAGE: AtomicBool = AtomicBool::new(false);
 pub fn on_stage() -> bool { STAGE.load(Ordering::Relaxed) }
+
+thread_local! { static DROPPED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(vec![]) }; }
+pub fn dropped() -> Vec<std::path::PathBuf> { DROPPED.take() }
 
 pub fn next() -> Option<Raw> { QUEUE.with_borrow_mut(|q| q.pop_front()) }
 pub fn push(r: Raw) {
@@ -89,6 +94,21 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 let held = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
                 push(Raw::Key(id, KeyPress { code: wp.0 as u16, ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) }));
                 if m == WM_KEYDOWN { return LRESULT(0); }
+            }
+            WM_DROPFILES => {
+                let drop = HDROP(wp.0 as _);
+                let mut p = POINT::default();
+                let _ = DragQueryPoint(drop, &mut p);
+                let files = (0..DragQueryFileW(drop, u32::MAX, None)).map(|i| {
+                    let mut name = vec![0u16; DragQueryFileW(drop, i, None) as usize + 1];
+                    DragQueryFileW(drop, i, Some(&mut name));
+                    name.pop();
+                    std::path::PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&name))
+                }).collect();
+                DragFinish(drop);
+                DROPPED.set(files);
+                push(Raw::Files(id, vec2(p.x as f32, p.y as f32)));
+                return LRESULT(0);
             }
             WM_CHAR => {
                 let unit = wp.0 as u16;
@@ -183,6 +203,13 @@ impl Window {
         self.ui.pointer(Pointer::Leave);
         self.ui.cancel();
         unsafe { let _ = ShowWindow(self.h(), SW_HIDE); }
+    }
+    /// Files may be dropped on it, also from Explorer when we have more rights than it.
+    pub fn take_files(&self) {
+        unsafe {
+            for m in [WM_DROPFILES, WM_COPYDATA, 0x0049] { let _ = ChangeWindowMessageFilterEx(self.h(), m, MSGFLT_ALLOW, None); }
+            DragAcceptFiles(self.h(), true);
+        }
     }
     pub fn to_top(&self) { unsafe { let _ = SetWindowPos(self.h(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
     pub fn take_focus(&self) {
