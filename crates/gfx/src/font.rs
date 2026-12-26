@@ -62,6 +62,32 @@ pub(crate) struct Fonts {
     clock: u64,
 }
 
+/// Where a sign asks to be drawn as a picture (U+FE0F after it, or several joined to one): start and length. Our own
+/// font has a plain heart too, and would be asked first.
+fn pictures(text: &[u16]) -> Vec<(u32, u32)> {
+    const PICTURE: u16 = 0xFE0F;
+    const JOINED: u16 = 0x200D;
+    let mut out = vec![];
+    let mut i = 0;
+    while i < text.len() {
+        let one = |i: usize| if (0xD800..0xDC00).contains(&text[i]) && i + 1 < text.len() { 2 } else { 1 };
+        let start = i;
+        i += one(i);
+        let mut picture = false;
+        while i < text.len() {
+            match text[i] {
+                PICTURE | 0x20E3 => { picture = true; i += 1; }
+                JOINED if i + 1 < text.len() => { picture = true; i += 1; i += one(i); }
+                // The tones of skin.
+                0xD83C if i + 1 < text.len() && (0xDFFB..=0xDFFF).contains(&text[i + 1]) => i += 2,
+                _ => break,
+            }
+        }
+        if picture { out.push((start as u32, (i - start) as u32)); }
+    }
+    out
+}
+
 const LOCALE: PCWSTR = windows::core::w!("");
 
 impl Fonts {
@@ -144,6 +170,11 @@ impl Fonts {
                 layout.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
             }
             if matches!(key.format.face, Face::Text | Face::Mono) {
+                for (at, n) in pictures(&wide) {
+                    let range = DWRITE_TEXT_RANGE { startPosition: at, length: n };
+                    layout.SetFontCollection(&self.system, range)?;
+                    layout.SetFontFamilyName(windows::core::w!("Segoe UI Emoji"), range)?;
+                }
                 let dots = match self.ellipsis.get(&key.format) {
                     Some(d) => d.clone(),
                     None => {
@@ -161,4 +192,15 @@ impl Fonts {
     }
 
     pub fn clear_cache(&mut self) { self.layouts.clear(); self.ellipsis.clear(); self.formats.clear(); }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_the_signs_that_are_pictures() {
+        let of = |s: &str| super::pictures(&s.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(of("a \u{2764}\u{FE0F} b"), [(2, 2)]);
+        assert_eq!(of("\u{2764}\u{FE0F}\u{200D}\u{1F525}!"), [(0, 5)]);
+        assert_eq!((of("1\u{FE0F}\u{20E3}"), of("\u{2764} \u{1F600}")), (vec![(0, 3)], vec![]));
+    }
 }

@@ -7,21 +7,29 @@ use zei_gfx::icon;
 use crate::{cx::{Action, Cx}, tr};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Face { App(String), File(String), Glyph(char, Color) }
+pub enum Face { App(String), File(String), Glyph(char, Color), Sign(&'static str) }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Run {
     App(String), Window(isize), Open(String), Copy(String), Command(&'static str), Timer(u64), Task(String),
+    /// An emoji or a sign, typed where the user was; copied with Ctrl.
+    Type(String),
+    /// Closes all windows of a program, or ends it.
+    Quit { app: String, force: bool },
+    /// Percent of loudness, or of light.
+    Sound(u8), Light(u8),
+    /// A page of our own settings, or a search in them.
+    Page(crate::settings_ui::Page), Setting(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Group { Best, Apps, Windows, Actions, Settings, Files, Web }
+pub enum Group { Best, Apps, Windows, Actions, Settings, Symbols, Files, Web }
 
 impl Group {
     pub fn name(self) -> &'static str {
         match self {
             Group::Best => tr("En iyi sonuç", "Top hit"), Group::Apps => tr("Uygulamalar", "Apps"), Group::Windows => tr("Açık pencereler", "Open windows"),
-            Group::Actions => tr("Eylemler", "Actions"), Group::Settings => tr("Ayarlar", "Settings"), Group::Files => tr("Dosyalar", "Files"), Group::Web => tr("Web", "Web"),
+            Group::Actions => tr("Eylemler", "Actions"), Group::Settings => tr("Ayarlar", "Settings"), Group::Symbols => tr("Emoji ve simgeler", "Emoji and symbols"), Group::Files => tr("Dosyalar", "Files"), Group::Web => tr("Web", "Web"),
         }
     }
 }
@@ -30,7 +38,7 @@ impl Group {
 pub struct Hit { pub title: String, pub sub: String, pub face: Face, pub group: Group, pub score: f32, pub run: Run }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Mode { #[default] All, Apps, Files, Actions }
+pub enum Mode { #[default] All, Apps, Files, Actions, Symbols }
 
 
 pub fn search(cx: &mut Cx, query: &str, mode: Mode) -> Vec<Hit> {
@@ -61,6 +69,8 @@ pub fn search(cx: &mut Cx, query: &str, mode: Mode) -> Vec<Hit> {
     crate::services::find_more(cx, q, mode, &mut hits);
     if mode == Mode::All {
         understood(cx, q, &mut hits);
+        told(cx, q, &mut hits);
+        if q.chars().count() > 2 { for (s, x) in zei_brain::symbols::find(q, !crate::english(), 2) { if s > 60.0 { hits.push(sign(x, s * 0.45)); } } }
         let address = q.contains('.') && !q.contains(' ') && q.rsplit('.').next().is_some_and(|t| (2..=12).contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphabetic())) || q.starts_with("http");
         if address { hits.push(Hit { title: q.into(), sub: tr("Siteyi aç", "Open website").into(), face: Face::Glyph(icon::GLOBE, rgb(0x0A84FF)), group: Group::Web, score: 78.0, run: Run::Open(if q.contains("://") { q.into() } else { format!("https://{q}") }) }); }
         hits.push(Hit { title: q.into(), sub: tr("Web'de ara", "Search the web").into(), face: Face::Glyph(icon::MAGNIFYING_GLASS, rgb(0x0A84FF)), group: Group::Web, score: 1.0, run: Run::Open(format!("{}{}", cx.settings.search_web, encode(q))) });
@@ -77,6 +87,54 @@ pub fn search(cx: &mut Cx, query: &str, mode: Mode) -> Vec<Hit> {
     let first = 1.min(kept.len());
     kept[first..].sort_by_key(|h| h.group);
     kept
+}
+
+fn sign(s: &'static zei_brain::symbols::Symbol, score: f32) -> Hit { Hit { title: s.name(!crate::english()).into(), sub: tr("Yaz", "Type").into(), face: Face::Sign(s.text), group: Group::Symbols, score, run: Run::Type(s.text.into()) } }
+
+/// Sites that can be asked directly: the short word, a space, and what to look for.
+const SITES: &[(&[&str], &str, &str)] = &[
+    (&["yt", "youtube"], "YouTube", "https://www.youtube.com/results?search_query="), (&["w", "vp", "wiki"], "Vikipedi", "https://tr.wikipedia.org/w/index.php?search="),
+    (&["gh", "github"], "GitHub", "https://github.com/search?q="), (&["harita", "map", "maps"], "Google Haritalar", "https://www.google.com/maps/search/"),
+    (&["cevir", "ceviri", "translate"], "Google Çeviri", "https://translate.google.com/?sl=auto&tl=tr&op=translate&text="), (&["resim", "img", "gorsel"], "Google Görseller", "https://www.google.com/search?udm=2&q="),
+];
+
+/// Short orders: "kapat brave", "zorla kapat ...", "ses 40", "parlaklık 60", "yt ...", and our own settings.
+fn told(cx: &Cx, q: &str, hits: &mut Vec<Hit>) {
+    let plain = zei_core::text::folded(q);
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    if let [what, n] = words.as_slice() && let Ok(n) = n.trim_matches('%').parse::<u8>() && n <= 100 {
+        let hit = |title: &str, glyph: char, run: Run| Hit { title: format!("{title} %{n}"), sub: tr("Ayarla", "Set").into(), face: Face::Glyph(glyph, rgb(0x0A84FF)), group: Group::Best, score: 310.0, run };
+        if ["ses", "volume", "vol", "sound"].contains(what) { hits.push(hit(tr("Ses", "Volume"), icon::SPEAKER_HIGH, Run::Sound(n))); }
+        if ["parlaklik", "isik", "brightness"].contains(what) && !cx.services.monitors.is_empty() { hits.push(hit(tr("Parlaklık", "Brightness"), icon::SUN, Run::Light(n))); }
+    }
+    if let Some((first, rest)) = q.split_once(' ') && !rest.trim().is_empty() {
+        let first = zei_core::text::folded(first);
+        if let Some((_, name, url)) = SITES.iter().find(|s| s.0.contains(&first.as_str())) {
+            hits.push(Hit { title: rest.trim().into(), sub: format!("{name} · {}", tr("Ara", "Search")), face: Face::Glyph(icon::GLOBE, rgb(0x0A84FF)), group: Group::Web, score: 260.0, run: Run::Open(format!("{url}{}", encode(rest.trim()))) });
+        }
+    }
+    // The order may stand before or after the name.
+    const END: [&str; 5] = ["kapat", "bitir", "kill", "quit", "close"];
+    if words.len() > 1 && let Some(at) = words.iter().position(|w| END.contains(w)) && (at == words.len() - 1 || at == 0 || words[0] == "zorla") {
+        let force = words.contains(&"zorla") || matches!(words[at], "bitir" | "kill");
+        let name = words.iter().filter(|w| !END.contains(w) && **w != "zorla").copied().collect::<Vec<_>>().join(" ");
+        let mut seen: Vec<&str> = vec![];
+        for w in &cx.windows.list {
+            if seen.contains(&w.app.as_str()) { continue; }
+            seen.push(&w.app);
+            let app = cx.app_name(&w.app);
+            let Some(s) = zei_core::text::score(&name, &app).filter(|_| !name.is_empty()) else { continue };
+            let n = cx.windows.of(&w.app).count();
+            let sub = if force { tr("Zorla kapat; kaydedilmeyen işler gider", "Force quit; unsaved work is lost").to_owned() } else if n > 1 { format!("{} ({n})", tr("Bütün pencerelerini kapat", "Close all its windows")) } else { tr("Kapat", "Close").into() };
+            hits.push(Hit { title: app, sub, face: Face::App(w.app.clone()), group: Group::Best, score: 150.0 + s, run: Run::Quit { app: w.app.clone(), force } });
+        }
+    }
+    for (page, glyph, color, turkish, english) in crate::settings_ui::PAGES {
+        if let Some(s) = [turkish, english].iter().filter_map(|n| score(q, n)).reduce(f32::max) {
+            hits.push(Hit { title: tr(turkish, english).into(), sub: tr("ZeiLand ayarı", "ZeiLand setting").into(), face: Face::Glyph(glyph, rgb(color)), group: Group::Settings, score: s * 0.62, run: Run::Page(page) });
+        }
+    }
+    if plain.chars().count() > 2 { hits.push(Hit { title: q.into(), sub: tr("ZeiLand ayarlarında ara", "Look in the ZeiLand settings").into(), face: Face::Glyph(icon::GEAR_SIX, rgb(0x8E8E93)), group: Group::Settings, score: 2.0, run: Run::Setting(q.into()) }); }
 }
 
 /// What is not looked up but worked out: sums, money, timers, tasks; and Windows' settings by their names.
@@ -153,9 +211,30 @@ pub fn run(cx: &mut Cx, hit: &Run, other: bool) {
         Run::Command(c) => crate::services::command(cx, c),
         Run::Timer(s) => crate::services::start_timer(cx, *s),
         Run::Task(line) => crate::agenda::add_line(cx, line),
+        Run::Type(t) => write(cx, t, other),
+        Run::Quit { app, force } => for (h, pid) in cx.windows.of(app).map(|w| (w.hwnd, zei_shell::windows::ending(w.hwnd))).collect::<Vec<_>>() {
+            if crate::host::on_stage() { continue; }
+            match pid { Some(p) if *force => zei_shell::windows::end_process(p), _ => zei_shell::windows::close(h) }
+        },
+        Run::Sound(n) => cx.services.set_volume(*n as f32 / 100.0),
+        Run::Light(n) => for m in cx.services.monitors.clone() { cx.services.set_brightness(&m.id, *n); },
+        Run::Page(p) => crate::settings_ui::open_at(cx, *p),
+        Run::Setting(q) => { cx.settings_find = Some(q.clone()); crate::services::open_settings(cx); }
     }
 }
 
+
+/// Types an emoji where the user was, once the search is out of the way; or copies it.
+pub fn write(cx: &mut Cx, text: &str, copy: bool) {
+    cx.settings.symbols.retain(|s| s != text);
+    cx.settings.symbols.insert(0, text.to_owned());
+    cx.settings.symbols.truncate(36);
+    cx.save();
+    if copy { return crate::clip_text::set(text); }
+    if crate::host::on_stage() { return; }
+    let text = text.to_owned();
+    zei_shell::util::worker("type", move || { std::thread::sleep(std::time::Duration::from_millis(160)); zei_shell::keys::write(&text); });
+}
 
 #[cfg(test)]
 mod tests {

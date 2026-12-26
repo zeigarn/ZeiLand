@@ -10,16 +10,34 @@ const WIDE: f32 = 700.0;
 const FIELD: f32 = 58.0;
 const COLUMNS: usize = 7;
 const CELL: Vec2 = vec2(96.0, 98.0);
+/// Emoji to a row, and how large the place of one is.
+const SIGNS: usize = 13;
+const SIGN: f32 = 52.0;
 
 #[derive(Default)]
-pub struct Launcher { field: Field, hits: Vec<Hit>, chosen: usize, mode: Mode, asked: String, show: bool, listed: usize }
+pub struct Launcher { field: Field, hits: Vec<Hit>, chosen: usize, mode: Mode, asked: String, show: bool, listed: usize, signs: Vec<&'static zei_brain::symbols::Symbol> }
 
 impl Launcher {
     fn look(&mut self, cx: &mut Cx) {
         let q = self.field.text();
+        if self.mode == Mode::Symbols {
+            let all = zei_brain::symbols::all();
+            self.signs = if q.trim().is_empty() {
+                // Those used last come first, then all of them.
+                let used = cx.settings.symbols.iter().filter_map(|u| all.iter().find(|s| s.text == u));
+                used.chain(all).collect()
+            } else { zei_brain::symbols::find(&q, !crate::english(), 400).into_iter().map(|f| f.1).collect() };
+            if q != self.asked { self.chosen = 0; self.asked = q; }
+            self.chosen = self.chosen.min(self.signs.len().saturating_sub(1));
+            return;
+        }
         self.hits = find::search(cx, &q, self.mode);
         if q != self.asked { self.chosen = 0; self.asked = q; }
         self.chosen = self.chosen.min(self.hits.len().saturating_sub(1));
+    }
+    fn take(&self, cx: &mut Cx, s: &'static zei_brain::symbols::Symbol, copy: bool) {
+        cx.act(Action::Hide(Panel::Launcher));
+        cx.act(Action::Do(Box::new(move |cx| find::write(cx, s.text, copy))));
     }
     fn go(&mut self, cx: &mut Cx, i: usize, other: bool) {
         if let Some(h) = self.hits.get(i) { let run = h.run.clone(); cx.act(Action::Hide(Panel::Launcher)); cx.act(Action::Do(Box::new(move |cx| find::run(cx, &run, other)))); }
@@ -54,22 +72,28 @@ impl View for Launcher {
         self.asked.clear();
         self.show = false;
         crate::services::search_opened(cx);
-        if let Some(q) = cx.search_for.take() { self.field.set(&q); self.look(cx); }
+        if let Some(q) = cx.search_for.take() { if q == ":" { self.mode = Mode::Symbols; } else { self.field.set(&q); } self.look(cx); }
     }
 
-    fn typed(&mut self, c: char, cx: &mut Cx) { if self.field.typed(c) { self.look(cx); self.show = true; } }
+    fn typed(&mut self, c: char, cx: &mut Cx) {
+        // A colon first asks for an emoji, as it does in most chats.
+        if c == ':' && self.field.is_empty() && self.mode == Mode::All { self.mode = Mode::Symbols; self.look(cx); return; }
+        if self.field.typed(c) { self.look(cx); self.show = true; }
+    }
 
     fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
         let typing = !self.field.is_empty() || self.mode != Mode::All;
-        let (n, step) = if typing { (self.hits.len(), 1) } else { (self.listed, COLUMNS) };
+        let (n, step) = if self.mode == Mode::Symbols { (self.signs.len(), SIGNS) } else if typing { (self.hits.len(), 1) } else { (self.listed, COLUMNS) };
         self.show = true;
         match k.code {
+            0x1B | 0x08 if self.mode != Mode::All && self.field.is_empty() => { self.mode = Mode::All; self.look(cx); self.chosen = 0; }
             0x1B if typing => { self.field.set(""); self.mode = Mode::All; self.look(cx); self.chosen = 0; }
             0x28 if n > 0 => self.chosen = if self.chosen + step < n { self.chosen + step } else if typing { 0 } else { self.chosen },
             0x26 if n > 0 => self.chosen = if self.chosen >= step { self.chosen - step } else if typing { n - 1 } else { self.chosen },
-            0x27 if !typing && n > 0 => self.chosen = (self.chosen + 1).min(n - 1),
-            0x25 if !typing && n > 0 => self.chosen = self.chosen.saturating_sub(1),
-            0x09 => { self.mode = match self.mode { Mode::All => Mode::Apps, Mode::Apps => Mode::Files, Mode::Files => Mode::Actions, Mode::Actions => Mode::All }; self.look(cx); }
+            0x27 if (!typing || self.mode == Mode::Symbols) && n > 0 => self.chosen = (self.chosen + 1).min(n - 1),
+            0x25 if (!typing || self.mode == Mode::Symbols) && n > 0 => self.chosen = self.chosen.saturating_sub(1),
+            0x09 => { self.mode = match self.mode { Mode::All => Mode::Apps, Mode::Apps => Mode::Files, Mode::Files => Mode::Actions, Mode::Actions => Mode::Symbols, Mode::Symbols => Mode::All }; self.look(cx); }
+            0x0D if self.mode == Mode::Symbols => if let Some(s) = self.signs.get(self.chosen) { self.take(cx, s, k.ctrl); },
             0x0D if typing => self.go(cx, self.chosen, k.ctrl),
             0x0D => if let Some(a) = Self::programs(cx).0.get(self.chosen) { cx.launch(a); cx.act(Action::Hide(Panel::Launcher)); },
             _ => { let used = self.field.key(k); if used { self.look(cx); } return used; }
@@ -87,15 +111,15 @@ impl View for Launcher {
         let apart = ui.spring_from(id("drops"), 0.0, if typing { 0.0 } else { 1.0 }, Feel::new(0.5, 0.74));
         let drop = FIELD;
         let gap = 14.0;
-        let field_w = lerp(all.w, all.w - (drop + gap) * 3.0, apart.clamp(0.0, 1.1));
+        let field_w = lerp(all.w, all.w - (drop + gap) * 4.0, apart.clamp(0.0, 1.1));
         ui.zoom(vec2(all.cx(), all.y + FIELD / 2.0), 0.92 + 0.08 * open);
         let field = rect(all.x, all.y, field_w, FIELD);
         let mut g = panel_glass(ui, cx, field, FIELD / 2.0);
         g.blend = lerp(26.0, 12.0, apart.clamp(0.0, 1.0));
-        let modes = [(Mode::Apps, icon::SQUARES_FOUR, tr("Uygulamalar", "Apps")), (Mode::Files, icon::FOLDER_SIMPLE, tr("Dosyalar", "Files")), (Mode::Actions, icon::LIGHTNING, tr("Eylemler", "Actions"))];
-        let places: Vec<Rect> = (0..3).map(|i| {
+        let modes = [(Mode::Apps, icon::SQUARES_FOUR, tr("Uygulamalar", "Apps")), (Mode::Files, icon::FOLDER_SIMPLE, tr("Dosyalar", "Files")), (Mode::Actions, icon::LIGHTNING, tr("Eylemler", "Actions")), (Mode::Symbols, icon::SMILEY, tr("Emoji ve simgeler", "Emoji and symbols"))];
+        let places: Vec<Rect> = (0..4).map(|i| {
             let k = ((apart - i as f32 * 0.04) / (1.0 - i as f32 * 0.04)).max(0.0);
-            rect(lerp(all.right() - drop, all.right() - (drop + gap) * (3 - i) as f32 + gap, k), all.y, drop, drop)
+            rect(lerp(all.right() - drop, all.right() - (drop + gap) * (4 - i) as f32 + gap, k), all.y, drop, drop)
         }).collect();
         if apart > 0.02 { for p in &places { g.shapes.push(Shape::capsule(*p)); } }
         ui.glass(&g);
@@ -131,13 +155,13 @@ impl View for Launcher {
 
         // ---- Below: the programs, or what was found ----
         let below = rect(all.x, all.y + FIELD + 12.0, all.w, all.h - FIELD - 12.0);
-        let wanted = if typing { self.results_height().min(below.h) } else { below.h };
+        let wanted = if self.mode == Mode::Symbols { below.h.min(self.signs.len().div_ceil(SIGNS).max(1) as f32 * SIGN + 52.0) } else if typing { self.results_height().min(below.h) } else { below.h };
         let h = ui.spring_from(id("below"), below.h * 0.9, wanted, Feel::SMOOTH).max(0.0);
         let body = rect(below.x, below.y, below.w, h);
         if h > 24.0 {
             let g = panel_glass(ui, cx, body, 26.0);
             ui.glass(&g);
-            if typing { self.results(ui, cx, body, room); } else { self.grid(ui, cx, body, room); }
+            if self.mode == Mode::Symbols { self.symbols(ui, cx, body); } else if typing { self.results(ui, cx, body, room); } else { self.grid(ui, cx, body, room); }
         }
         self.show = false;
         Some(room.all())
@@ -145,6 +169,36 @@ impl View for Launcher {
 }
 
 impl Launcher {
+    fn symbols(&mut self, ui: &mut Ui, cx: &mut Cx, body: Rect) {
+        let (ink, soft) = (ui.ink(), ui.soft());
+        if self.signs.is_empty() { return ui.text(tr("Sonuç yok", "Nothing found"), body, &TextStyle::new(14.0, 500).color(soft).center()); }
+        let foot = 34.0;
+        let view = rect(body.x, body.y + 1.0, body.w, body.h - foot);
+        let key = id("signs");
+        if self.show { scroll_to(ui, key, view.h, (self.chosen / SIGNS) as f32 * SIGN, SIGN + 14.0); }
+        let y0 = view.y + 7.0 - scroll_begin(ui, key, view, self.signs.len().div_ceil(SIGNS) as f32 * SIGN + 14.0);
+        let left = body.x + (body.w - SIGNS as f32 * SIGN) / 2.0;
+        let (mut near, mut taken) = (None, None);
+        let first = ((view.y - y0) / SIGN).max(0.0) as usize * SIGNS;
+        for (i, s) in self.signs.iter().enumerate().skip(first).take(((view.h / SIGN) as usize + 2) * SIGNS) {
+            let r = rect(left + (i % SIGNS) as f32 * SIGN, y0 + (i / SIGNS) as f32 * SIGN, SIGN, SIGN);
+            let t = ui.touch(id(("sign", i)), r);
+            let hot = ui.glow_of(id(("sign", i)), t.hot);
+            if i == self.chosen { let c = ui.fill_soft(); ui.round(r.inset(2.0), 12.0, c.fade(1.9)); } else if hot > 0.01 { let c = ui.fill_soft(); ui.round(r.inset(2.0), 12.0, c.fade(hot)); }
+            ui.text(s.text, r, &TextStyle::new(27.0, 480).color(ink).center());
+            if t.hot { near = Some(*s); }
+            if t.click || t.right { taken = Some((*s, t.right)); }
+        }
+        scroll_end(ui);
+        // The name of what is under the pointer, or chosen.
+        if let Some(s) = near.or(self.signs.get(self.chosen).copied()) {
+            let line = rect(body.x + 20.0, body.bottom() - foot, body.w - 40.0, foot - 4.0);
+            ui.text(s.name(!crate::english()), rect(line.x, line.y, line.w - 230.0, line.h), &TextStyle::new(13.0, 580).color(ink));
+            ui.text(tr("Enter yazar  ·  Ctrl+Enter kopyalar", "Enter types  ·  Ctrl+Enter copies"), line, &TextStyle::new(11.5, 480).color(soft).right());
+        }
+        if let Some((s, copy)) = taken { self.take(cx, s, copy); }
+    }
+
     fn grid(&mut self, ui: &mut Ui, cx: &mut Cx, body: Rect, room: Room) {
         let (ids, top) = Self::programs(cx);
         self.listed = ids.len();
@@ -223,6 +277,7 @@ impl Launcher {
             match &x.face {
                 find::Face::App(a) => if let Some(img) = cx.icon(a) { ui.image(&img, at, 1.0, 0.0); },
                 find::Face::File(f) => if let Some(img) = cx.file_icon(f) { ui.image(&img, at, 1.0, 0.0); },
+                find::Face::Sign(s) => { let ink = ui.ink(); ui.text(s, at.inset(-6.0), &TextStyle::new(size * 0.82, 480).color(ink).center()); }
                 find::Face::Glyph(g, c) => { ui.squircle(at, size * 0.24, *c); ui.icon(*g, at.center(), size * 0.58, WHITE, Face::IconFill); }
             }
             let left = r.x + size + if best { 22.0 } else { 26.0 };

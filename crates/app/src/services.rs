@@ -637,6 +637,7 @@ pub fn command(cx: &mut Cx, key: &str) {
             let at = cx.middle_of(cx.screen_in_use());
             if cx.open.contains(&Panel::Overview) { cx.act(Action::Hide(Panel::Overview)); } else { cx.overview_app = Some(app); cx.act(Action::Show(Panel::Overview, at)); }
         },
+        "symbols" => { cx.search_for = Some(":".into()); let at = cx.middle_of(cx.screen_in_use()); cx.act(Action::Show(Panel::Launcher, at)); }
         "bin" => if let Some(b) = &cx.services.bin { b.empty(0); },
         "task-manager" => cx.act(Action::Open("taskmgr.exe".into())),
         "settings" => open_settings(cx),

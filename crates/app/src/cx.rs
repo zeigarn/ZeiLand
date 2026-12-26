@@ -140,6 +140,8 @@ pub struct Cx {
     pub offered: Option<Rect>,
     /// The page the settings open on.
     pub settings_page: Option<crate::settings_ui::Page>,
+    /// What the settings are to look for when they open.
+    pub settings_find: Option<String>,
     pub island: crate::island::Live,
     /// The page the control centre opens on.
     pub control_page: crate::control::Page,
@@ -175,7 +177,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), offered: None, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), offered: None, settings_page: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);

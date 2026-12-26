@@ -14,7 +14,7 @@ const LEFT: f32 = 216.0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Scenes, Day, Search, Shortcuts, Display, About }
 
-const PAGES: [(Page, char, u32, &str, &str); 12] = [
+pub const PAGES: [(Page, char, u32, &str, &str); 12] = [
     (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
     (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Scenes, icon::MOON_STARS, 0xBF5AF2, "Modlar", "Scenes"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
     (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
@@ -629,7 +629,8 @@ impl View for SettingsView {
     }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
-        if let Some(p) = cx.settings_page.take() { self.page = p; }
+        if let Some(p) = cx.settings_page.take() { self.page = p; (self.find, self.seeking) = (Field::default(), false); }
+        if let Some(q) = cx.settings_find.take() { self.find.set(&q); self.seeking = true; }
         if let Some(c) = cx.recorded.take() { self.pressed(cx, c); }
         let all = room.all().inset(SIDE);
         ui.zoom(all.center(), 0.94 + 0.06 * room.open);

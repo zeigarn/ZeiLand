@@ -167,6 +167,13 @@ pub fn press(keys: &[u16]) {
     unsafe { SendInput(&all, size_of::<INPUT>() as i32); }
 }
 
+/// Types a text into the window in front, letter by letter, whatever the keyboard has.
+pub fn write(text: &str) {
+    let one = |unit: u16, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: unit, dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, time: 0, dwExtraInfo: OURS } } };
+    let all: Vec<INPUT> = text.encode_utf16().flat_map(|u| [one(u, false), one(u, true)]).collect();
+    unsafe { SendInput(&all, size_of::<INPUT>() as i32); }
+}
+
 /// No hotkey will come: what is pending has to be done now.
 pub fn at_once() -> bool { !HOTKEY.load(Relaxed) }
 

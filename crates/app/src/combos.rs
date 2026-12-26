@@ -21,6 +21,7 @@ pub const ALL: &[Entry] = &[
     e("screenshot", "PrintScreen", SELECTION, "Ekran görüntüsü", "Screenshot", 2),
     e("read-text", "Shift+Win+T", TEXT_T, "Ekrandaki metni kopyala", "Copy text from the screen", 2),
     e("colour", "Shift+Win+C", EYEDROPPER, "Ekrandan renk al", "Pick a colour from the screen", 2),
+    e("symbols", "", SMILEY, "Emoji ve simgeler", "Emoji and symbols", 0),
     e("dark", "", CIRCLE_HALF, "Koyu / açık görünüm", "Dark / light mode", 2),
     e("night", "", SUN_HORIZON, "Gece ışığı", "Night light", 2),
     e("work", "", BRIEFCASE, "Çalışma modu", "Work scene", 2),

@@ -107,6 +107,8 @@ pub struct Settings {
     /// What a scene has turned, and how it stood before: "off>on". Kept over a restart so that it is put back.
     pub scene_memory: std::collections::BTreeMap<String, String>,
     pub search_files: bool, pub search_web: String,
+    /// Emoji and signs used last, the newest first.
+    pub symbols: Vec<String>,
     pub clipboard: bool, pub clipboard_keep: u32, pub clipboard_pictures: bool,
     pub weather_place: Option<Place>, pub calendars: Vec<String>,
     /// Minutes before something in the calendar begins; None: no word.
@@ -146,7 +148,7 @@ impl Default for Settings {
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
             take_volume_keys: true, win_drag: true, quick_look: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
             scenes: [SceneKind::Work, SceneKind::Game, SceneKind::Evening].map(Scene::usual).to_vec(), scene_memory: Default::default(),
-            search_files: true, search_web: "https://www.google.com/search?q=".into(),
+            search_files: true, search_web: "https://www.google.com/search?q=".into(), symbols: vec![],
             clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),
         }
