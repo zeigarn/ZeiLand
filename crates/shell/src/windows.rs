@@ -205,6 +205,8 @@ pub fn hides(list: &[Win], screen: isize, free: Rect) -> bool {
     list.iter().any(|w| !w.minimized && w.screen == screen && { let r = seen_rect(w.hwnd); r.x <= free.x + 3.0 && r.y <= free.y + 3.0 && r.right() >= free.right() - 3.0 && r.bottom() >= free.bottom() - 3.0 })
 }
 
+/// The program a window belongs to, for ending it.
+pub fn process_of(h: isize) -> Option<u32> { Some(window_process(hwnd(h))).filter(|p| *p != 0) }
 pub fn activate(h: isize) {
     let h = hwnd(h);
     unsafe {

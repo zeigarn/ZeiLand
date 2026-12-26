@@ -67,6 +67,8 @@ pub enum Action {
     Save,
     /// Settings changed that the windows themselves depend on.
     Rebuild,
+    /// A window follows the pointer until the button is let go: its picture was dragged out of the dock.
+    Carry(isize),
     /// The island goes where the pointer is, along the top.
     MoveIsland,
     /// Starts again as administrator.

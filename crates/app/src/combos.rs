@@ -14,6 +14,8 @@ pub const ALL: &[Entry] = &[
     e("clipboard", "Win+V", CLIPBOARD_TEXT, "Pano", "Clipboard", 0),
     e("control", "Win+A", SLIDERS_HORIZONTAL, "Denetim merkezi", "Control centre", 0),
     e("centre", "Win+N", BELL, "Bildirimler ve takvim", "Notifications and calendar", 0),
+    e("volumes", "Ctrl+Win+V", SPEAKER_HIGH, "Uygulamaların sesi", "Volume of each app", 0),
+    e("tray", "Win+B", TRAY, "Arka plandaki programlar", "Programs in the background", 0),
     e("settings", "Shift+Win+I", GEAR_SIX, "ZeiLand ayarları", "ZeiLand settings", 0),
     e("guide", "Win+F1", KEYBOARD, "Bu liste", "This list", 0),
     e("overview", "Win+Tab", SQUARES_FOUR, "Bütün pencereler", "All windows", 1),

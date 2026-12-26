@@ -203,7 +203,7 @@ impl View for Dock {
             }
             if t.right { crate::bar::item_menu(cx, app.as_deref(), &key, room.desktop(vec2(x + cell / 2.0, body.y - 8.0))); }
             if t.click { self.over = None; cx.act(Action::Hide(Panel::Preview)); self.click(&item, &open, cx, room); }
-            if t.middle && let Some(a) = &app { cx.launch(a); }
+            if t.middle && let Some(a) = &app { if cx.settings.middle_closes && !open.is_empty() { for h in &open { cx.act(Action::Close(*h)); } } else { cx.launch(a); } }
             if t.wheel != 0.0 && open.len() > 1 {
                 let now = open.iter().position(|h| *h == cx.windows.active).unwrap_or(0) as i32;
                 let next = (now + if t.wheel > 0.0 { -1 } else { 1 }).rem_euclid(open.len() as i32);

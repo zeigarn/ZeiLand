@@ -146,13 +146,8 @@ impl View for Bar {
                 let (px, py) = (at.x as i32, at.y as i32);
                 if t.click { i.press(Press::Left, px, py); }
                 if t.middle { i.press(Press::Middle, px, py); }
-                if t.right {
-                    let i = i.clone();
-                    if self.all_tray && !i.tip.is_empty() || kept {
-                        // The program's own menu first; ours only with nothing else to show it.
-                        i.press(Press::Right, px, py);
-                    } else { i.press(Press::Right, px, py); }
-                }
+                // The program's own menu; with Shift ours.
+                if t.right { if zei_shell::keys::shift_held() { own_tray_menu(cx, i, at); } else { i.press(Press::Right, px, py); } }
                 if t.hot && !i.tip.is_empty() { cx.tip(&i.tip, at); }
                 x -= w;
             }
@@ -162,6 +157,35 @@ impl View for Bar {
         }
         Some(rect(0.0, 0.0, room.w, HEIGHT + if cx.settings.bar_glass { 10.0 } else { 0.0 }))
     }
+}
+
+fn tray_name(i: &zei_shell::tray::TrayIcon) -> String { i.tip.lines().next().map(str::trim).filter(|t| !t.is_empty()).map_or_else(|| tr("Adı yok", "No name").to_owned(), |t| t.chars().take(48).collect()) }
+
+/// What we can do with the icon of a program in the background.
+fn own_tray_menu(cx: &mut Cx, i: &zei_shell::tray::TrayIcon, at: crate::cx::At) {
+    let (key, kept, owner) = (i.key.clone(), cx.settings.tray_pinned.contains(&i.key), i.owner);
+    let mut m = Menu::new(false).head(tray_name(i)).item(if kept { icon::PUSH_PIN_SLASH } else { icon::PUSH_PIN }, if kept { tr("Çubukta durmasın", "Not always on the bar") } else { tr("Çubukta dursun", "Always on the bar") }, move |cx| {
+        if kept { cx.settings.tray_pinned.retain(|p| *p != key); } else { cx.settings.tray_pinned.push(key); }
+        cx.save();
+    });
+    if let Some(pid) = wins::process_of(owner) { m = m.rule().danger(icon::STOP, tr("Programı sonlandır", "End the program"), move |_| wins::end_process(pid)); }
+    m.open(cx, at);
+}
+
+/// The icons of programs in the background as a list, for the keyboard: Enter opens, the menu key shows the program's own menu.
+pub fn tray_menu(cx: &mut Cx) {
+    if cx.open.contains(&Panel::Menu) { return cx.act(Action::Hide(Panel::Menu)); }
+    let at = cx.corner_of(cx.screen_in_use());
+    let mut m = Menu::new(false).head(tr("Arka plandaki programlar", "Programs in the background"));
+    for i in cx.tray.clone().iter() {
+        let name = format!("tray:{}:{}", i.key, i.changed);
+        let picture = i.picture.clone();
+        let _ = cx.picture(&name, move || picture);
+        let (a, b, x, y) = (i.clone(), i.clone(), at.x as i32 - 160, at.y as i32);
+        m = m.tray(name, tray_name(i), move |_| a.press(Press::Left, x, y), move |_| b.press(Press::Right, x, y));
+    }
+    if cx.tray.is_empty() { m = m.item(icon::TRAY, tr("Hiçbiri yok", "There are none"), |_| {}); }
+    m.open(cx, at);
 }
 
 /// The menu of a program: its windows, and what can be done with it.
@@ -205,6 +229,22 @@ pub fn app_menu(cx: &mut Cx, app: &str, front: Option<isize>, at: crate::cx::At,
         if pinned { pins.retain(|p| !p.eq_ignore_ascii_case(&a)); } else { pins.push(a); }
         cx.save();
     });
+    if cx.apps.by_id(&app).is_some() {
+        let (a, first) = (app.clone(), cx.settings.start_pins.contains(&app));
+        m = m.item(if first { icon::PUSH_PIN_SLASH } else { icon::PUSH_PIN }, if first { tr("Aramada başta durmasın", "Not first in the search") } else { tr("Aramada başta dursun", "First in the search") }, move |cx| {
+            if first { cx.settings.start_pins.retain(|p| *p != a); } else { cx.settings.start_pins.push(a); }
+            cx.save();
+        });
+    }
+    if let Some(gone) = cx.apps.by_id(&app).filter(|a| a.id.contains('!') || a.target.is_some() || a.id.starts_with("steam://")).cloned() {
+        if gone.id.contains('!') { m = m.item(icon::GEAR_SIX, tr("Uygulama ayarları", "App settings"), |cx| cx.act(Action::Open("ms-settings:appsfeatures".into()))); }
+        m = m.item(icon::TRASH, tr("Bilgisayardan kaldır…", "Uninstall…"), move |cx| {
+            let name = gone.name.clone();
+            Menu::new(up).head(if crate::english() { format!("Uninstall {name}?") } else { format!("{name} kaldırılsın mı?") }).danger(icon::TRASH, tr("Kaldır", "Uninstall"), move |cx| {
+                zei_shell::remove::start(gone, cx.elevated, || zei_shell::apps::open("ms-settings:appsfeatures", false));
+            }).item(icon::ARROW_LEFT, tr("Vazgeç", "Cancel"), |_| {}).open(cx, at);
+        });
+    }
     if !windows.is_empty() {
         let all: Vec<isize> = windows.iter().map(|w| w.0).collect();
         let ending = wins::ending(all[0]);

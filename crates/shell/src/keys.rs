@@ -98,6 +98,8 @@ pub enum Key {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wanted { pub start: bool, pub switch: bool, pub numbers: bool, pub volume: bool, /** Windows can be dragged with the Windows key held. */ pub drag: bool, /** Space in a list of files. */ pub look: bool, pub combos: Vec<Combo> }
 
+pub fn shift_held() -> bool { unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 } }
+
 /// Marks what we type ourselves.
 const OURS: usize = 0x5A45_4931;
 /// A key no keyboard has. Pressed by us together with the held Windows or Alt key it arrives as a hotkey, and Windows

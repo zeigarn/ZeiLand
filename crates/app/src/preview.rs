@@ -76,6 +76,8 @@ impl View for PreviewView {
                 ui.glass(&Glass::hole(Shape::new(fit, 9.0)));
                 p.place(ui.to_px(fit), room.open);
             }
+            // Taken out of the card, the window itself comes along.
+            if t.held && t.drag.is_some_and(|d| d.x.hypot(d.y) > 26.0) { cx.act(Action::Hide(Panel::Preview)); cx.act(Action::Carry(h)); return None; }
             if t.click { cx.act(Action::Hide(Panel::Preview)); cx.act(Action::Activate(h)); }
             if t.middle { cx.act(Action::Close(h)); }
         }

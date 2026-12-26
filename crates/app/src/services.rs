@@ -645,6 +645,12 @@ pub fn command(cx: &mut Cx, key: &str) {
             let at = cx.middle_of(cx.screen_in_use());
             if cx.open.contains(&Panel::Overview) { cx.act(Action::Hide(Panel::Overview)); } else { cx.overview_app = Some(app); cx.act(Action::Show(Panel::Overview, at)); }
         },
+        "volumes" => {
+            let at = cx.corner_of(cx.screen_in_use());
+            cx.control_page = crate::control::Page::Sound;
+            cx.act(Action::Toggle(Panel::Control, at));
+        }
+        "tray" => crate::bar::tray_menu(cx),
         "drawer" => crate::keep::drawer(cx),
         "cards" => crate::settings_ui::open_at(cx, crate::settings_ui::Page::Cards),
         "arrange" => crate::keep::arrange(cx),

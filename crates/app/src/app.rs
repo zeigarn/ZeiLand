@@ -91,6 +91,7 @@ pub struct Program {
     /// When the calendar, the timers and the like were last looked after.
     cared: Instant,
     drawn: Vec<Role>,
+    carried: Option<zei_shell::drag::Carried>,
     /// When the list of programs was last read, and when we last made sure to be the taskbar others find.
     listed: Instant, in_front: Instant,
 }
@@ -128,7 +129,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), drawn: vec![], listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), drawn: vec![], carried: None, listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -235,7 +236,8 @@ impl Program {
         let mut all = combos::table(&self.cx);
         if !s.clipboard { all.retain(|c| c.1 != "clipboard"); }
         self.table = all.iter().map(|c| c.1).collect();
-        k.set(if self.full.is_some() { Wanted::default() } else {
+        let game = self.full.is_some();
+        k.set(if game && s.keys_in_games { Wanted { start: s.take_win_key, switch: s.take_alt_tab, combos: all.into_iter().map(|c| c.0).collect(), ..Wanted::default() } } else if game { Wanted::default() } else {
             // Without our own sign for it the volume keys stay with Windows, which has one.
             Wanted { start: s.take_win_key, switch: s.take_alt_tab, numbers: s.take_win_numbers, volume: s.take_volume_keys && s.show_volume, drag: s.win_drag, look: s.quick_look, combos: all.into_iter().map(|c| c.0).collect() }
         });
@@ -538,7 +540,7 @@ impl Program {
             if self.end_at.is_some_and(|t| t <= Instant::now()) { if std::env::args().any(|a| a == "--lose") { self.renew(); } break; }
             if self.end_on_input.as_ref().is_some_and(|(i, t)| i.since_input() + Duration::from_millis(300) < t.elapsed()) { break; }
 
-            let moving = { let _s = step("draw"); self.draw() };
+            let moving = { let _s = step("draw"); self.draw() } | self.carry();
             for (area, file) in self.script.as_mut().map(|s| std::mem::take(&mut s.shots)).unwrap_or_default() { self.shoot(area, &file); }
             for name in self.script.as_mut().map(|s| std::mem::take(&mut s.opens)).unwrap_or_default() { self.open_by_name(&name); }
             { let _s = step("actions"); for a in std::mem::take(&mut self.cx.actions) { self.act(a); } self.tip(); }
@@ -892,6 +894,22 @@ impl Program {
         w.show();
     }
 
+    /// True while a window is being carried.
+    fn carry(&mut self) -> bool {
+        let Some(c) = &mut self.carried else { return false };
+        let (at, held, escape) = zei_shell::drag::pointer_now();
+        let zone = c.go(at);
+        if let Some(z) = zone { self.offer(z); }
+        if held && !escape { return true; }
+        let Some(c) = self.carried.take() else { return false };
+        let window = c.window();
+        if escape { c.back(); } else { c.end(); }
+        self.offer(None);
+        self.dragged = 0;
+        wins::activate(window);
+        false
+    }
+
     /// Shows where a dragged window would go; its sheet lies right under that window.
     fn offer(&mut self, zone: Option<zei_shell::drag::Zone>) {
         self.cx.offered = zone.map(|z| z.area);
@@ -1140,11 +1158,16 @@ impl Program {
     fn act(&mut self, a: Action) {
         match a {
             // On the stage nothing of the real desktop is touched.
-            Action::Open(_) | Action::OpenAsAdmin(_) | Action::Reveal(_) | Action::Activate(_) | Action::Minimize(_) | Action::Maximize(_) | Action::Close(_) if host::on_stage() => {}
+            Action::Open(_) | Action::OpenAsAdmin(_) | Action::Reveal(_) | Action::Activate(_) | Action::Minimize(_) | Action::Maximize(_) | Action::Close(_) | Action::Carry(_) if host::on_stage() => {}
             Action::Open(target) => apps::open(&target, self.cx.elevated),
             Action::OpenAsAdmin(p) => apps::open_as_admin(&p),
             Action::Reveal(p) => apps::reveal(&p),
             Action::Activate(h) => wins::activate(h),
+            Action::Carry(h) => {
+                self.carried = zei_shell::drag::Carried::take(h, zei_shell::drag::pointer_now().0);
+                self.dragged = h;
+                wins::activate(h);
+            }
             Action::Minimize(h) => wins::minimize(h),
             Action::Maximize(h) => wins::toggle_maximized(h),
             Action::Close(h) => wins::close(h),

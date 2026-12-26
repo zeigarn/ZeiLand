@@ -241,6 +241,7 @@ impl SettingsView {
         f.toggle(tr("Her ekranda göster", "On every screen"), "", &mut s.dock_all_screens);
         f.group(tr("Simgeler", "Icons"));
         f.toggle(tr("Simgeleri kareye yerleştir", "Icons on tiles"), tr("Bütün simgeler aynı biçimde durur", "All icons get the same shape"), &mut s.dock_tiles);
+        f.toggle(tr("Orta tuş kapatır", "Middle click closes"), tr("Kapalıyken yeni pencere açar", "While off, it opens a new window"), &mut s.middle_closes);
         f.toggle(tr("Bildirim sayısı", "Number of notifications"), tr("Programa bakınca silinir", "Goes away once you look at the program"), &mut s.dock_badges);
         f.toggle(tr("Pencere önizlemesi", "Window previews"), "", &mut s.dock_previews);
         f.toggle(tr("Açılırken zıplasın", "Bounce when starting"), "", &mut s.dock_bounce);
@@ -386,7 +387,7 @@ impl SettingsView {
 
     fn keys(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Windows tuşu", "The Windows key"));
-        f.note(tr("Bu sayfadaki tuşlar, ZeiLand görev çubuğunun yerini aldığında geçerlidir. Tam ekran oyunda hepsi oyuna kalır.", "The keys on this page work while ZeiLand stands in for the taskbar. In a full-screen game they all belong to the game."));
+        f.note(tr("Bu sayfadaki tuşlar, ZeiLand görev çubuğunun yerini aldığında geçerlidir.", "The keys on this page work while ZeiLand stands in for the taskbar."));
         f.toggle(tr("Bir kez: arama ve uygulamalar", "Once: search and apps"), "", &mut s.take_win_key);
         if s.take_win_key { f.toggle(tr("İki kez: bütün pencereler", "Twice: all windows"), "", &mut s.double_win); }
         f.toggle(tr("Basılı tut: tuş listesi", "Held: what the keys do"), "", &mut s.hold_win);
@@ -395,6 +396,8 @@ impl SettingsView {
         f.toggle(tr("Win+1…9: dock'taki uygulamalar", "Win+1…9: apps in the dock"), "", &mut s.take_win_numbers);
         f.toggle(tr("Alt+Tab: pencere geçişi", "Alt+Tab: switching windows"), "", &mut s.take_alt_tab);
         f.toggle(tr("Ses tuşları", "Volume keys"), tr("Ses, Windows'un kutusu yerine adada görünür", "The volume shows on the island instead of in Windows' box"), &mut s.take_volume_keys);
+
+        f.toggle(tr("Tam ekran oyunda da çalışsınlar", "In full-screen games too"), tr("Kapalıyken oyunda bütün tuşlar oyuna kalır", "While off, every key belongs to the game"), &mut s.keys_in_games);
 
         let line = |this: &mut Self, f: &mut Form, id: &'static str, title: &str, now: String| {
             let mine = this.keys == Some(id);

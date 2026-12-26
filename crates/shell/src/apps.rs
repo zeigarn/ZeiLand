@@ -183,6 +183,7 @@ pub fn program_name(path: &Path) -> String {
 /// A copy that is only being tried must never start a program: on the user's screen it would open for real.
 static STARTS_NOTHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn start_nothing() { STARTS_NOTHING.store(true, std::sync::atomic::Ordering::Relaxed); }
+pub fn starts_nothing() -> bool { STARTS_NOTHING.load(std::sync::atomic::Ordering::Relaxed) }
 fn only_said(target: &str) -> bool {
     let only = STARTS_NOTHING.load(std::sync::atomic::Ordering::Relaxed);
     if only { eprintln!("would start {target}"); }

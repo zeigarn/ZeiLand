@@ -9,7 +9,7 @@ type Run = Box<dyn FnOnce(&mut Cx)>;
 
 pub enum Line {
     /** `file`: the file or, with "app:", the program whose icon stands before it. */
-    Item { text: String, icon: Option<char>, file: Option<String>, checked: bool, red: bool, run: Option<Run> },
+    Item { text: String, icon: Option<char>, file: Option<String>, checked: bool, red: bool, run: Option<Run>, /** For the right button and the menu key. */ second: Option<Run> },
     Head(String),
     Rule,
 }
@@ -20,20 +20,25 @@ pub struct Menu { pub lines: Vec<Line>, /** Opens upwards from its point. */ pub
 impl Menu {
     pub fn new(up: bool) -> Menu { Menu { lines: vec![], up } }
     pub fn item(mut self, icon: impl Into<Option<char>>, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
-        self.lines.push(Line::Item { text: text.into(), icon: icon.into(), file: None, checked: false, red: false, run: Some(Box::new(run)) });
+        self.lines.push(Line::Item { text: text.into(), icon: icon.into(), file: None, checked: false, red: false, run: Some(Box::new(run)), second: None });
         self
     }
     pub fn file(mut self, path: impl Into<String>, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
-        self.lines.push(Line::Item { text: text.into(), icon: None, file: Some(path.into()), checked: false, red: false, run: Some(Box::new(run)) });
+        self.lines.push(Line::Item { text: text.into(), icon: None, file: Some(path.into()), checked: false, red: false, run: Some(Box::new(run)), second: None });
         self
     }
     pub fn app(self, app: String, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu { self.file(format!("app:{app}"), text, run) }
+    /// A program in the background, by the name of its picture.
+    pub fn tray(mut self, picture: String, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static, second: impl FnOnce(&mut Cx) + 'static) -> Menu {
+        self.lines.push(Line::Item { text: text.into(), icon: None, file: Some(picture), checked: false, red: false, run: Some(Box::new(run)), second: Some(Box::new(second)) });
+        self
+    }
     pub fn check(mut self, on: bool, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
-        self.lines.push(Line::Item { text: text.into(), icon: None, file: None, checked: on, red: false, run: Some(Box::new(run)) });
+        self.lines.push(Line::Item { text: text.into(), icon: None, file: None, checked: on, red: false, run: Some(Box::new(run)), second: None });
         self
     }
     pub fn danger(mut self, icon: impl Into<Option<char>>, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
-        self.lines.push(Line::Item { text: text.into(), icon: icon.into(), file: None, checked: false, red: true, run: Some(Box::new(run)) });
+        self.lines.push(Line::Item { text: text.into(), icon: icon.into(), file: None, checked: false, red: true, run: Some(Box::new(run)), second: None });
         self
     }
     pub fn head(mut self, text: impl Into<String>) -> Menu { self.lines.push(Line::Head(text.into())); self }
@@ -78,7 +83,7 @@ impl View for MenuView {
             match l {
                 Line::Rule => { let c = ui.line_soft(); ui.fill(rect(r.x + 10.0, r.cy() - 0.5, r.w - 20.0, 1.0), c); }
                 Line::Head(t) => heading(ui, t, r.inset_xy(12.0, 0.0)),
-                Line::Item { text, icon, file, checked, red, run: job } => {
+                Line::Item { text, icon, file, checked, red, run: job, second } => {
                     let key = id(("menu", i));
                     let t = ui.touch(key, r);
                     if t.hot && ui.s.inside { self.chosen = Some(i); }
@@ -88,9 +93,9 @@ impl View for MenuView {
                     let ink = base.mix(WHITE, on);
                     let glyph = if *checked { Some(zei_gfx::icon::CHECK) } else { *icon };
                     if let Some(g) = glyph { ui.icon(g, vec2(r.x + 18.0, r.cy()), 15.0, ink, if *checked { Face::IconBold } else { Face::Icon }); }
-                    if let Some(img) = file.as_ref().and_then(|f| match f.strip_prefix("app:") { Some(a) => cx.icon(a), None => cx.file_icon(f) }) { ui.image(&img, Rect::centered(vec2(r.x + 18.0, r.cy()), 18.0, 18.0), 1.0, 0.0); }
+                    if let Some(img) = file.as_ref().and_then(|f| match f.split_once(':') { Some(("app", a)) => cx.icon(a), Some(("tray", _)) => cx.picture(f, || None), _ => cx.file_icon(f) }) { ui.image(&img, Rect::centered(vec2(r.x + 18.0, r.cy()), 18.0, 18.0), 1.0, 0.0); }
                     ui.text(text, rect(r.x + 34.0, r.y, r.w - 44.0, r.h), &TextStyle::new(13.5, 480).color(ink));
-                    if t.click { run = job.take(); }
+                    if t.click { run = job.take(); } else if t.right && second.is_some() { run = second.take(); }
                 }
             }
         }
@@ -108,6 +113,11 @@ impl View for MenuView {
             0x28 => self.chosen = Some(items[now.map_or(0, |n| (n + 1) % items.len())]),
             0x26 => self.chosen = Some(items[now.map_or(items.len() - 1, |n| (n + items.len() - 1) % items.len())]),
             0x0D | 0x20 => if let Some(Line::Item { run, .. }) = self.chosen.and_then(|c| m.lines.get_mut(c)) && let Some(run) = run.take() {
+                cx.act(Action::Hide(Panel::Menu));
+                cx.act(Action::Do(run));
+            },
+            // The key beside the right Ctrl, or Shift+F10.
+            c if c == 0x5D || c == 0x79 && k.shift => if let Some(Line::Item { second, .. }) = self.chosen.and_then(|c| m.lines.get_mut(c)) && let Some(run) = second.take() {
                 cx.act(Action::Hide(Panel::Menu));
                 cx.act(Action::Do(run));
             },

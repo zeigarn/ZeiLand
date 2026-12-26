@@ -152,6 +152,45 @@ impl Hold {
     }
 }
 
+/// A window whose picture was dragged out of the dock: it comes to the pointer and goes with it. On the main thread,
+/// which looks at the pointer itself, since the button was pressed in a window of ours.
+pub struct Carried { hold: Hold, before: WINDOWPLACEMENT }
+
+impl Carried {
+    pub fn take(window: isize, at: (i32, i32)) -> Option<Carried> {
+        let mut before = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        unsafe { GetWindowPlacement(h(window), &mut before).ok()?; }
+        let mut now = RECT::default();
+        let out = unsafe { GetWindowRect(h(window), &mut now).is_err() || IsIconic(h(window)).as_bool() || IsZoomed(h(window)).as_bool() };
+        let (w, tall) = size(if out { &before.rcNormalPosition } else { &now });
+        // Held by the middle of its title.
+        let start = RECT { left: at.0 - w / 2, top: at.1 - 16, right: at.0 - w / 2 + w, bottom: at.1 - 16 + tall };
+        let hold = Hold { window, how: How::Move, from: POINT { x: at.0, y: at.1 }, start, free: Some((w, tall)), moved: true, zone: None };
+        place(Job { window, to: start, sizes: true, restore: out, whole: false, grip: (0, 0) });
+        Some(Carried { hold, before })
+    }
+    pub fn window(&self) -> isize { self.hold.window }
+    /// Some: the place it is offered has changed.
+    pub fn go(&mut self, at: (i32, i32)) -> Option<Option<Zone>> {
+        let old = self.hold.zone;
+        self.hold.go(POINT { x: at.0, y: at.1 }, &|_| ());
+        (old != self.hold.zone).then_some(self.hold.zone)
+    }
+    pub fn end(self) { self.hold.end(); }
+    /// As if nothing had been: where and how it stood before.
+    pub fn back(self) { unsafe { let _ = SetWindowPlacement(h(self.hold.window), &self.before); } }
+}
+
+/// The pointer as it is this moment: its place, whether its main button is down, whether Esc is.
+pub fn pointer_now() -> ((i32, i32), bool, bool) {
+    unsafe {
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let down = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
+        ((p.x, p.y), down(if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON }), down(VK_ESCAPE))
+    }
+}
+
 fn offered(at: POINT) -> Option<Zone> {
     unsafe {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -244,5 +283,42 @@ mod tests {
         let r = rect(0.0, 0.0, 300.0, 300.0);
         assert_eq!((sides(r, vec2(10.0, 10.0)), sides(r, vec2(150.0, 290.0)), sides(r, vec2(290.0, 150.0))), ((-1, -1), (0, 1), (1, 0)));
         assert_eq!((sides(r, vec2(149.0, 151.0)), sides(r, vec2(151.0, 149.0))), ((-1, 1), (1, -1)));
+    }
+
+    /// A window of our own on a desktop nobody sees, carried by points that are only told.
+    #[test]
+    fn a_window_is_carried_and_put_down() {
+        use ::windows::{Win32::System::StationsAndDesktops::*, core::w};
+        unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(h, m, w, l) } }
+        std::thread::spawn(|| unsafe {
+            let desk = CreateDesktopW(w!("zei carry"), None, None, Default::default(), 0x1000_0000, None).unwrap();
+            SetThreadDesktop(desk).unwrap();
+            let class = WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: w!("zei carry"), ..Default::default() };
+            RegisterClassW(&class);
+            let w = CreateWindowExW(Default::default(), class.lpszClassName, w!("one"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 100, 500, 400, None, None, None, None).unwrap();
+            let pump = |ms: u64| { let t = std::time::Instant::now(); while t.elapsed().as_millis() < ms as u128 { let mut m = MSG::default(); while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } std::thread::sleep(std::time::Duration::from_millis(3)); } };
+            let stands = || { let mut r = RECT::default(); GetWindowRect(w, &mut r).unwrap(); (r.left, r.top, r.right - r.left, r.bottom - r.top) };
+            let was = stands();
+            let _ = ShowWindow(w, SW_MINIMIZE);
+            pump(60);
+            let mut c = Carried::take(w.0 as isize, (900, 700)).unwrap();
+            pump(120);
+            assert!(!IsIconic(w).as_bool(), "it comes out of the dock");
+            c.go((1000, 640));
+            pump(120);
+            assert_eq!(stands(), (1000 - was.2 / 2, 640 - 16, was.2, was.3), "held by its title, as large as before");
+            assert!(c.go((0, 600)).is_some_and(|z| z.is_some()), "the edge offers its half");
+            c.end();
+            pump(150);
+            assert!(seen_rect(w.0 as isize).x < 5.0 && stands().2 > was.2);
+            let mut c = Carried::take(w.0 as isize, (900, 300)).unwrap();
+            c.go((700, 500));
+            pump(100);
+            let here = stands();
+            c.back();
+            pump(100);
+            assert!(stands() != here, "Esc puts it back");
+            let _ = DestroyWindow(w);
+        }).join().unwrap();
     }
 }

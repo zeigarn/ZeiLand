@@ -28,7 +28,7 @@ features = [
   "Data_Pdf", "Data_Xml_Dom", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Radios",
   "Foundation", "Foundation_Collections", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11",
   "Graphics_Imaging", "Globalization", "Media", "Media_Control", "Media_Core", "Media_Ocr", "Media_Playback", "Security_Authorization_AppCapabilityAccess", "Storage", "Storage_Streams", "System", "UI_Notifications", "UI_Notifications_Management",
-  "ApplicationModel", "Win32_Storage_Packaging_Appx", "Win32_Storage", "Win32_Storage_IndexServer", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Devices_FunctionDiscovery", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_Properties",
+  "ApplicationModel", "Management_Deployment", "Win32_Storage_Packaging_Appx", "Win32_Storage", "Win32_Storage_IndexServer", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Devices_FunctionDiscovery", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_Properties",
   "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common",
   "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectComposition", "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging",

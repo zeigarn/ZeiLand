@@ -49,7 +49,11 @@ impl Launcher {
         top.sort_by_key(|t| std::cmp::Reverse(t.1));
         let mut ids: Vec<String> = top.into_iter().map(|t| t.0.clone()).collect();
         for p in cx.settings.dock_pins.iter().flatten() { if !ids.contains(p) && cx.apps.by_id(p).is_some() { ids.push(p.clone()); } }
-        ids.truncate(COLUMNS);
+        // What the user put there stands first, in as many rows as it takes.
+        let pins: Vec<String> = cx.settings.start_pins.iter().filter(|p| cx.apps.by_id(p).is_some()).cloned().collect();
+        ids.retain(|i| !pins.contains(i));
+        ids.truncate(COLUMNS - pins.len() % COLUMNS);
+        ids.splice(0..0, pins);
         let n = ids.len();
         ids.extend(cx.apps.list.iter().map(|a| a.id.clone()));
         (ids, n)
