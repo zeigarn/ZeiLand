@@ -8,3 +8,4 @@ license.workspace = true
 zei-core.workspace = true
 windows.workspace = true
 windows-core.workspace = true
+windows-collections.workspace = true
