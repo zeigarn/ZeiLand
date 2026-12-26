@@ -1,0 +1,461 @@
+//! The settings: a sheet of glass with the pages on the left. Every change applies at once.
+use zei_core::{Settings, motion::Feel, settings::*, *};
+use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
+use zei_machine::{autostart, update};
+use zei_shell::Screen;
+
+use crate::{cx::{Action, At, Cx, Room, View}, host::KeyPress, services as sv, tr, ui::{Ui, id}, widgets::*};
+
+const SIDE: f32 = 60.0;
+const W: f32 = 860.0;
+const H: f32 = 640.0;
+const LEFT: f32 = 216.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
+enum Page { #[default] General, Dock, Bar, Island, Player, Search, Shortcuts, Display, About }
+
+const PAGES: [(Page, char, u32, &str, &str); 9] = [
+    (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
+    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar ve tuşlar", "Player and keys"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
+    (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
+];
+
+#[derive(Default)]
+pub struct SettingsView { page: Page, content: f32, keys: bool, taken: bool, add: Field, adding: bool, starts: Option<bool>, sure: bool, moved: Vec2, from: Option<Vec2> }
+
+/// Lines of a page: a title, what it means, and something to set it with.
+struct Form<'x, 'a, 'b> { ui: &'x mut Ui<'a, 'b>, cx: &'x mut Cx, r: Rect, card: Option<Rect> }
+
+impl Form<'_, '_, '_> {
+    fn group(&mut self, title: &str) {
+        self.end();
+        if !title.is_empty() { let l = self.r.cut_top(30.0); heading(self.ui, title, l.inset_xy(14.0, 0.0)); }
+        self.card = Some(rect(self.r.x, self.r.y, self.r.w, 0.0));
+    }
+    fn end(&mut self) { if self.card.take().is_some() { self.r.cut_top(16.0); } }
+
+    /// One line; gives back the place for its control.
+    fn line(&mut self, title: &str, sub: &str) -> Rect {
+        let lines = if sub.is_empty() { 0.0 } else { (self.ui.measure(sub, &TextStyle::new(11.5, 480)).x / (self.r.w - 260.0)).ceil().clamp(1.0, 3.0) };
+        let h = 46.0 + (lines * 15.0 - 5.0).max(0.0);
+        let l = self.r.cut_top(h);
+        let c = self.ui.fill_soft().fade(0.55);
+        // Lines of a group stand on one card: round only at its ends.
+        self.ui.round(l.inset_xy(0.0, 1.0), 13.0, c);
+        let (ink, soft) = (self.ui.ink(), self.ui.soft());
+        let w = l.w - 250.0;
+        if sub.is_empty() { self.ui.text(title, rect(l.x + 14.0, l.y, w, l.h), &TextStyle::new(13.5, 540).color(ink)); }
+        else {
+            self.ui.text(title, rect(l.x + 14.0, l.y + 8.0, w, 18.0), &TextStyle::new(13.5, 540).color(ink));
+            self.ui.text(sub, rect(l.x + 14.0, l.y + 27.0, w + 20.0, lines * 15.0 + 2.0), &TextStyle::new(11.5, 480).lines(lines as u8 + 1).color(soft));
+        }
+        rect(l.right() - 234.0, l.y, 220.0, l.h)
+    }
+    fn toggle(&mut self, title: &str, sub: &str, v: &mut bool) -> bool {
+        let r = self.line(title, sub);
+        let hit = switch(self.ui, id(("set", title)), vec2(r.right() - 22.0, r.cy()), *v);
+        if hit { *v = !*v; }
+        hit
+    }
+    fn slide(&mut self, title: &str, sub: &str, glyph: char, range: (f32, f32), v: &mut f32) {
+        let r = self.line(title, sub);
+        let k = (*v - range.0) / (range.1 - range.0);
+        if let Some(n) = slider(self.ui, self.cx, id(("slide", title)), rect(r.x, r.cy() - 13.0, r.w, 26.0), k, glyph, false) { *v = range.0 + n * (range.1 - range.0); }
+    }
+    fn choose(&mut self, title: &str, sub: &str, options: &[&str], now: usize) -> Option<usize> {
+        let r = self.line(title, sub);
+        let w = options.iter().map(|o| self.ui.measure(o, &TextStyle::new(12.5, 600)).x + 22.0).fold(44.0, f32::max) * options.len() as f32;
+        segments(self.ui, id(("choose", title)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), options, now)
+    }
+    fn button(&mut self, title: &str, sub: &str, text: &str, color: Option<Color>) -> bool {
+        let r = self.line(title, sub);
+        let w = self.ui.measure(text, &TextStyle::new(13.0, 600)).x + 30.0;
+        text_button(self.ui, id(("button", title)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), text, color).click
+    }
+    fn note(&mut self, text: &str) {
+        let h = (self.ui.measure(text, &TextStyle::new(11.5, 480)).x / (self.r.w - 30.0)).ceil().max(1.0) * 15.0;
+        let l = self.r.cut_top(h + 10.0);
+        let c = self.ui.soft();
+        self.ui.text(text, rect(l.x + 14.0, l.y + 5.0, l.w - 28.0, h + 4.0), &TextStyle::new(11.5, 480).lines(6).color(c));
+    }
+}
+
+/// A choice among a few words, the chosen one on a drop that slides over.
+pub fn segments(ui: &mut Ui, key: crate::ui::Id, r: Rect, options: &[&str], now: usize) -> Option<usize> {
+    let back = ui.fill_soft();
+    ui.round(r, r.h / 2.0, back);
+    let w = r.w / options.len() as f32;
+    let at = ui.spring(key, now as f32, Feel::new(0.28, 0.82));
+    let thumb = if ui.dark { WHITE.alpha(0.24) } else { WHITE.alpha(0.95) };
+    ui.round(rect(r.x + 2.5 + at * w, r.y + 2.5, w - 5.0, r.h - 5.0), r.h / 2.0 - 2.5, thumb);
+    let mut picked = None;
+    for (i, o) in options.iter().enumerate() {
+        let cell = rect(r.x + i as f32 * w, r.y, w, r.h);
+        let t = ui.touch(id((key, i)), cell);
+        let hot = ui.glow_of(id((key, i)), t.hot);
+        let c = ui.soft().mix(ui.ink(), if i == now { 1.0 } else { hot * 0.7 });
+        ui.text(o, cell, &TextStyle::new(12.5, 600).color(c).center());
+        if t.click && i != now { picked = Some(i); }
+    }
+    picked
+}
+
+fn index<T: PartialEq>(all: &[T], v: &T) -> usize { all.iter().position(|a| a == v).unwrap_or(0) }
+
+impl SettingsView {
+    fn general(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Masaüstü", "Desktop"));
+        f.toggle(tr("Görev çubuğunun yerini al", "Take the taskbar's place"), tr("Dock, üst çubuk ve arama Windows'un görev çubuğunun, Başlat'ın ve Alt+Tab'ın yerine geçer. Kapatınca ya da ZeiLand kapanınca eskisi hemen geri gelir.", "Dock, menu bar and search stand in for Windows' taskbar, Start and Alt+Tab. Turned off, or when ZeiLand closes, they come straight back."), &mut s.shell);
+        let on = *self.starts.get_or_insert_with(|| if f.cx.services.stage { true } else { autostart::is_enabled() });
+        let mut want = on;
+        if f.toggle(tr("Windows ile başlat", "Start with Windows"), "", &mut want) { self.starts = Some(want); if !f.cx.services.stage { autostart::set(want, |_| {}); } }
+
+        f.group(tr("Görünüm", "Appearance"));
+        let looks = [zei_core::settings::Look::System, zei_core::settings::Look::Light, zei_core::settings::Look::Dark];
+        if let Some(i) = f.choose(tr("Renk", "Colours"), "", &[tr("Windows", "Windows"), tr("Açık", "Light"), tr("Koyu", "Dark")], index(&looks, &s.look)) { s.look = looks[i]; }
+        f.slide(tr("Cam", "Glass"), tr("Solda saydam, sağda mat", "Clear on the left, frosted on the right"), icon::DROP, (0.0, 1.0), &mut s.glass_strength);
+        f.toggle(tr("Animasyonlar", "Animations"), "", &mut s.animations);
+        if s.animations { let all = [0.75, 1.0, 1.4]; if let Some(i) = f.choose(tr("Hız", "Speed"), "", &[tr("Sakin", "Calm"), tr("Normal", "Normal"), tr("Hızlı", "Fast")], index(&all, &s.speed).min(2)) { s.speed = all[i]; } }
+
+        f.group(tr("Dil", "Language"));
+        let all = [None, Some("tr".to_owned()), Some("en".to_owned())];
+        if let Some(i) = f.choose(tr("Dil", "Language"), "", &["Windows", "Türkçe", "English"], index(&all, &s.language)) { s.language = all[i].clone(); }
+
+        f.group(tr("Davranış", "Behaviour"));
+        f.toggle(tr("Tam ekranda gizlen", "Hide in full screen"), tr("Oyun ve videoda hiçbir şey görünmez, tuşların hepsi oyuna kalır.", "Nothing shows over games and videos, and every key belongs to the game."), &mut s.hide_in_fullscreen);
+    }
+
+    fn dock(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Dock", "Dock"));
+        f.slide(tr("Boyut", "Size"), "", icon::ARROWS_OUT_SIMPLE, (36.0, 80.0), &mut s.dock_size);
+        f.slide(tr("Büyüme", "Magnification"), tr("İmlecin altındaki simge ne kadar büyüsün", "How much the icon under the pointer grows"), icon::MAGNIFYING_GLASS, (0.0, 1.0), &mut s.dock_magnify);
+        let all = [Hide::Never, Hide::Covered, Hide::Always];
+        if let Some(i) = f.choose(tr("Gizlen", "Hide"), "", &[tr("Hiç", "Never"), tr("Pencere gelince", "Under windows"), tr("Her zaman", "Always")], index(&all, &s.dock_hide)) { s.dock_hide = all[i]; }
+        f.toggle(tr("Her ekranda göster", "On every screen"), "", &mut s.dock_all_screens);
+        f.group(tr("Simgeler", "Icons"));
+        f.toggle(tr("Simgeleri kareye yerleştir", "Icons on tiles"), tr("Bütün simgeler aynı biçimde durur", "All icons get the same shape"), &mut s.dock_tiles);
+        f.toggle(tr("Pencere önizlemesi", "Window previews"), "", &mut s.dock_previews);
+        f.toggle(tr("Açılırken zıplasın", "Bounce when starting"), "", &mut s.dock_bounce);
+        f.toggle(tr("İndirilenler", "Downloads"), "", &mut s.dock_downloads);
+        f.toggle(tr("Geri dönüşüm kutusu", "Recycle bin"), "", &mut s.dock_bin);
+    }
+
+    fn bar(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Üst çubuk", "Menu bar"));
+        f.toggle(tr("Üst çubuk", "Menu bar"), "", &mut s.bar);
+        if s.bar {
+            f.toggle(tr("Cam arka plan", "Glass background"), "", &mut s.bar_glass);
+            f.toggle(tr("Her ekranda göster", "On every screen"), "", &mut s.bar_all_screens);
+            let all = [Hide::Never, Hide::Always];
+            if let Some(i) = f.choose(tr("Gizlen", "Hide"), "", &[tr("Hiç", "Never"), tr("Her zaman", "Always")], index(&all, &s.bar_hide)) { s.bar_hide = all[i]; }
+            f.group(tr("Üzerinde görünenler", "What it shows"));
+            f.toggle(tr("Öndeki uygulamanın adı", "Name of the app in front"), "", &mut s.bar_app_name);
+            f.toggle(tr("Tarih", "Date"), "", &mut s.bar_date);
+            f.toggle(tr("Saniye", "Seconds"), "", &mut s.bar_seconds);
+            f.toggle(tr("Hava durumu", "Weather"), "", &mut s.bar_weather);
+            f.toggle(tr("Klavye dili", "Keyboard language"), tr("Birden çok klavye varsa", "When there are several keyboards"), &mut s.bar_language);
+            f.toggle(tr("İşlemci kullanımı", "Processor load"), "", &mut s.bar_stats);
+        }
+        let icons = f.cx.tray.clone();
+        if !icons.is_empty() {
+            f.group(tr("Hep görünen simgeler", "Icons that always show"));
+            for i in icons.iter() {
+                let mut on = s.tray_pinned.contains(&i.key);
+                let name = i.tip.lines().next().unwrap_or_default().to_owned();
+                if f.toggle(if name.is_empty() { &i.key } else { &name }, "", &mut on) { if on { s.tray_pinned.push(i.key.clone()); } else { s.tray_pinned.retain(|k| *k != i.key); } }
+            }
+        }
+    }
+
+    fn island(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Adada görünenler", "On the island"));
+        f.toggle(tr("Çalan müzik ve video", "Music and video playing"), "", &mut s.show_media);
+        if s.show_media { f.toggle(tr("Sesle oynayan çubuklar", "Bars moving with the sound"), "", &mut s.animate_level_bars); }
+        f.toggle(tr("Ses düzeyi", "Volume"), "", &mut s.show_volume);
+        f.toggle(tr("Mikrofon ve kamera ışığı", "Microphone and camera lights"), "", &mut s.show_privacy_indicators);
+        f.toggle(tr("Aramalar", "Calls"), "Discord, Teams, Zoom, WhatsApp…", &mut s.show_calls);
+        f.toggle(tr("Windows bildirimleri", "Windows notifications"), "", &mut s.show_notifications);
+        f.toggle(tr("Ekran görüntüleri", "Screenshots"), "", &mut s.show_screenshots);
+        f.toggle(tr("Biten indirmeler", "Finished downloads"), "", &mut s.show_downloads);
+        f.toggle(tr("USB sürücüler", "USB drives"), "", &mut s.show_drives);
+        f.toggle(tr("Bluetooth ses aygıtları", "Bluetooth sound devices"), "", &mut s.show_bluetooth);
+        f.toggle(tr("Kablosuz fare, klavye, kulaklık", "Wireless mice, keyboards, headsets"), "", &mut s.show_wireless_devices);
+        if s.show_wireless_devices {
+            f.toggle(tr("Açılıp kapanınca haber ver", "Tell when they turn on or off"), "", &mut s.announce_wireless_connections);
+            for d in f.cx.services.air.clone() {
+                let mut on = !s.hidden_wireless_devices.contains(&d.id);
+                if f.toggle(if d.name.is_empty() { sv::air_name(d.kind) } else { &d.name }, "", &mut on) { if on { s.hidden_wireless_devices.retain(|i| *i != d.id); } else { s.hidden_wireless_devices.push(d.id.clone()); } }
+            }
+        }
+        f.toggle(tr("Şarj ve pil", "Charging and battery"), "", &mut s.show_power);
+        f.toggle("Caps Lock / Num Lock", "", &mut s.show_lock_keys);
+        f.group(tr("Sistem", "System"));
+        f.toggle(tr("Sistem göstergeleri", "System dials"), "", &mut s.show_stats);
+        if s.show_stats {
+            f.toggle(tr("İşlemci", "Processor"), "", &mut s.show_cpu);
+            if s.show_cpu { f.toggle(tr("İşlemci sıcaklığı", "Processor temperature"), tr("Yönetici yetkisi ve PawnIO sürücüsü gerekir", "Needs administrator rights and the PawnIO driver"), &mut s.show_cpu_temperature); }
+            f.toggle(tr("Ekran kartı", "Graphics card"), "", &mut s.show_gpu);
+            if s.show_gpu { f.toggle(tr("Ekran kartı sıcaklığı", "Graphics card temperature"), "", &mut s.show_gpu_temperature); }
+            f.toggle("RAM", "", &mut s.show_ram);
+        }
+        f.group(tr("Biçim", "Shape"));
+        let all = [0.9, 1.0, 1.1, 1.25];
+        if let Some(i) = f.choose(tr("Boyut", "Size"), "", &["%90", "%100", "%110", "%125"], index(&all, &s.island_scale)) { s.island_scale = all[i]; }
+        let all = [0, 220, 500];
+        if let Some(i) = f.choose(tr("İmleç gelince açılma", "Opening under the pointer"), "", &[tr("Hemen", "At once"), tr("Normal", "Normal"), tr("Yavaş", "Slow")], index(&all, &s.hover_delay_ms)) { s.hover_delay_ms = all[i]; }
+        if s.island_position != 0.5 && f.button(tr("Konum", "Position"), tr("Ctrl basılıyken sürükleyerek taşınır", "Move it by dragging with Ctrl held"), tr("Ortala", "Centre"), None) { s.island_position = 0.5; }
+        else if s.island_position == 0.5 { f.note(tr("Adayı taşımak için Ctrl basılıyken sürükle.", "Drag the island with Ctrl held to move it.")); }
+    }
+
+    fn player(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Açık ada", "The open island"));
+        let all = [0, 5, 10, 15, 30];
+        if let Some(i) = f.choose(tr("İleri / geri atlama", "Skip back / ahead"), "", &[tr("Yok", "Off"), "5", "10", "15", "30"], index(&all, &s.skip_seconds)) { s.skip_seconds = all[i]; }
+        f.toggle(tr("Zamanlayıcı düğmesi", "Timer button"), "", &mut s.show_timer_button);
+        f.toggle(tr("Ses düğmesi", "Sound button"), "", &mut s.show_sound_button);
+        f.toggle(tr("Mikrofon düğmesi", "Microphone button"), "", &mut s.show_mic_button);
+        f.toggle(tr("Süre dolunca ses çal", "Ring when time is up"), "", &mut s.timer_sound);
+        f.group(tr("Ses", "Sound"));
+        f.toggle(tr("Tekerlekle ses", "Volume by wheel"), tr("Adanın üzerinde tekerleği çevir", "Turn the wheel over the island"), &mut s.wheel_controls_volume);
+        let all = [1, 2, 5];
+        if let Some(i) = f.choose(tr("Bir adım", "One step"), "", &["%1", "%2", "%5"], index(&all, &s.wheel_step_percent)) { s.wheel_step_percent = all[i]; }
+        f.group(tr("Mikrofon kısayolu", "Microphone key"));
+        let text = if self.keys { tr("Tuşlara bas…", "Press the keys…").to_owned() } else if s.mic_mute_hotkey.is_empty() { tr("Yok", "None").into() } else { s.mic_mute_hotkey.clone() };
+        let sub = if self.taken { tr("Bu kısayolu başka bir program kullanıyor", "Another program uses these keys") } else if self.keys { tr("Esc vazgeçer, Backspace kaldırır", "Esc cancels, Backspace removes it") } else { "" };
+        if f.button(tr("Her yerden aç / kapat", "Mute from anywhere"), sub, &text, self.keys.then_some(BLUE)) { self.keys = !self.keys; }
+        let apps: Vec<String> = { let mut a: Vec<String> = f.cx.services.players.iter().map(|p| p.app.clone()).collect(); a.extend(s.hidden_media_apps.iter().cloned()); a.sort(); a.dedup(); a };
+        if !apps.is_empty() {
+            f.group(tr("Kaynaklar", "Sources"));
+            for a in apps {
+                let mut on = !s.hidden_media_apps.contains(&a);
+                let name = f.cx.app_name(&a);
+                if f.toggle(if name.is_empty() { &a } else { &name }, "", &mut on) { if on { s.hidden_media_apps.retain(|i| *i != a); } else { s.hidden_media_apps.push(a.clone()); } }
+            }
+        }
+    }
+
+    fn search(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Tuşlar", "Keys"));
+        f.note(tr("Yalnızca ZeiLand görev çubuğunun yerini aldığında geçerlidir.", "Only while ZeiLand stands in for the taskbar."));
+        for (name, sub, v) in [("Win", tr("Arama ve uygulamalar", "Search and apps"), &mut s.take_win_key), ("Alt+Tab", tr("Pencere geçişi", "Switching windows"), &mut s.take_alt_tab), ("Win+V", tr("Pano", "Clipboard"), &mut s.take_win_v),
+            ("Win+A", tr("Denetim merkezi", "Control centre"), &mut s.take_win_a), ("Win+N", tr("Bildirimler ve takvim", "Notifications and calendar"), &mut s.take_win_n), ("Win+1…9", tr("Dock'taki uygulamalar", "Apps in the dock"), &mut s.take_win_numbers)] { f.toggle(name, sub, v); }
+        f.group(tr("Arama", "Search"));
+        f.toggle(tr("Dosyalarda da ara", "Search files too"), "", &mut s.search_files);
+        let all = ["https://www.google.com/search?q=", "https://duckduckgo.com/?q=", "https://www.bing.com/search?q=", "https://search.brave.com/search?q="];
+        if let Some(i) = f.choose(tr("Web araması", "Web search"), "", &["Google", "Duck", "Bing", "Brave"], all.iter().position(|a| *a == s.search_web).unwrap_or(0)) { s.search_web = all[i].into(); }
+        f.group(tr("Pano", "Clipboard"));
+        f.toggle(tr("Pano geçmişi", "Clipboard history"), tr("Kopyaladıkların bu bilgisayarda kalır. Parola yöneticilerinin gizli işaretledikleri alınmaz.", "What you copy stays on this PC. What password managers mark as secret is left out."), &mut s.clipboard);
+        if s.clipboard {
+            f.toggle(tr("Resimleri de tut", "Keep pictures too"), "", &mut s.clipboard_pictures);
+            let all = [50, 200, 500];
+            if let Some(i) = f.choose(tr("Kaç kopya tutulsun", "How many to keep"), "", &["50", "200", "500"], index(&all, &s.clipboard_keep)) { s.clipboard_keep = all[i]; }
+        }
+    }
+
+    fn shortcuts(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Adadaki kısayollar", "Shortcuts on the island"));
+        let n = s.shortcuts.len();
+        let mut change: Option<(usize, i32)> = None;
+        for (i, x) in s.shortcuts.clone().iter().enumerate() {
+            let l = f.r.cut_top(46.0);
+            let c = f.ui.fill_soft().fade(0.55);
+            f.ui.round(l.inset_xy(0.0, 1.0), 13.0, c);
+            let img = match x.kind { ShortcutKind::App => f.cx.icon(&x.target), ShortcutKind::Website => None, _ => f.cx.file_icon(&x.target) };
+            let at = vec2(l.x + 28.0, l.cy());
+            match img { Some(p) => f.ui.image(&p, Rect::centered(at, 28.0, 28.0), 1.0, 0.0), None => { f.ui.squircle(Rect::centered(at, 28.0, 28.0), 7.0, BLUE); f.ui.icon(icon::GLOBE, at, 17.0, WHITE, Face::IconFill); } }
+            let ink = f.ui.ink();
+            f.ui.text(&x.name, rect(l.x + 54.0, l.y, l.w - 180.0, l.h), &TextStyle::new(13.5, 540).color(ink));
+            for (j, (g, d)) in [(icon::X, 0), (icon::CARET_DOWN, 1), (icon::CARET_UP, -1)].into_iter().enumerate() {
+                if d == -1 && i == 0 || d == 1 && i + 1 == n { continue; }
+                if plain_button(f.ui, id(("order", i, j)), vec2(l.right() - 24.0 - j as f32 * 32.0, l.cy()), 14.0, g, Face::IconBold).click { change = Some((i, d)); }
+            }
+        }
+        match change { Some((i, 0)) => { s.shortcuts.remove(i); } Some((i, d)) => s.shortcuts.swap(i, (i as i32 + d) as usize), None => {} }
+        if n == 0 { f.note(tr("Henüz kısayol yok.", "No shortcuts yet.")); }
+        if n >= 8 { f.note(tr("En çok sekiz kısayol sığar.", "There is room for eight.")); return; }
+        f.group(tr("Ekle", "Add"));
+        let l = f.r.cut_top(44.0);
+        let c = f.ui.fill_soft();
+        f.ui.round(l.inset_xy(0.0, 2.0), 20.0, c);
+        let ink = f.ui.ink();
+        self.adding = true;
+        self.add.draw(f.ui, f.cx, id("add"), l.inset_xy(18.0, 0.0), &TextStyle::new(13.5, 500).color(ink), tr("Uygulama adı, klasör yolu ya da site adresi", "App name, folder path or web address"), true);
+        let q = self.add.text();
+        let q = q.trim();
+        if q.is_empty() { return; }
+        let mut found: Vec<(Shortcut, String)> = vec![];
+        let path = std::path::Path::new(q);
+        if q.contains(['\\', '/']) && path.is_absolute() && path.exists() {
+            let name = path.file_stem().map_or(q.into(), |n| n.to_string_lossy().into_owned());
+            found.push((Shortcut { kind: if path.is_dir() { ShortcutKind::Folder } else { ShortcutKind::File }, target: q.into(), name }, tr("Dosya", "File").into()));
+        } else if q.contains('.') && !q.contains(' ') {
+            let bare = q.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
+            found.push((Shortcut { kind: ShortcutKind::Website, target: if q.contains("://") { q.into() } else { format!("https://{q}") }, name: bare.split('/').next().unwrap_or(bare).into() }, tr("Site", "Website").into()));
+        }
+        let mut apps: Vec<(f32, Shortcut)> = f.cx.apps.list.iter().filter_map(|a| zei_core::text::score(q, &a.name).map(|v| (v, Shortcut { kind: ShortcutKind::App, target: a.id.clone(), name: a.name.clone() }))).collect();
+        apps.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.extend(apps.into_iter().take(6).map(|a| (a.1, tr("Uygulama", "App").to_owned())));
+        for (x, what) in found {
+            let l = f.r.cut_top(42.0);
+            let t = row(f.ui, id(("found", &x.target)), l.inset_xy(0.0, 1.0), false);
+            let img = match x.kind { ShortcutKind::App => f.cx.icon(&x.target), ShortcutKind::Website => None, _ => f.cx.file_icon(&x.target) };
+            let at = vec2(l.x + 28.0, l.cy());
+            match img { Some(p) => f.ui.image(&p, Rect::centered(at, 26.0, 26.0), 1.0, 0.0), None => f.ui.icon(icon::GLOBE, at, 20.0, BLUE, Face::IconFill) }
+            let soft = f.ui.soft();
+            f.ui.text(&x.name, rect(l.x + 54.0, l.y, l.w - 180.0, l.h), &TextStyle::new(13.5, 540).color(ink));
+            f.ui.text(&what, rect(l.right() - 120.0, l.y, 106.0, l.h), &TextStyle::new(12.0, 480).color(soft).right());
+            if t.click { s.shortcuts.push(x); self.add = Field::default(); break; }
+        }
+    }
+
+    fn display(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Her zaman açık ekran", "Always on display"));
+        f.toggle(tr("Her zaman açık ekran", "Always on display"), tr("Karartılmış tam ekranda büyük bir saat", "A large clock on a dimmed full screen"), &mut s.aod_enabled);
+        if f.button(tr("Dene", "Try it"), tr("Fare oynayınca kapanır", "Closes when the mouse moves"), tr("Göster", "Show"), None) { f.cx.show_aod = true; }
+        if s.aod_enabled {
+            let all = [AodTrigger::Idle, AodTrigger::Always];
+            if let Some(i) = f.choose(tr("Ne zaman", "When"), "", &[tr("Boştayken", "When idle"), tr("Her zaman", "Always")], index(&all, &s.aod_trigger)) { s.aod_trigger = all[i]; }
+            if s.aod_trigger == AodTrigger::Idle {
+                let all = [1, 2, 5, 10];
+                if let Some(i) = f.choose(tr("Kaç dakika sonra", "After minutes"), "", &["1", "2", "5", "10"], index(&all, &s.aod_idle_minutes)) { s.aod_idle_minutes = all[i]; }
+            }
+            if f.cx.screens.len() > 1 {
+                let mut all: Vec<Option<String>> = vec![None, Some("*".into())];
+                all.extend(f.cx.screens.iter().map(|x| Some(x.info.device.clone())));
+                let names: Vec<String> = [tr("Adanınki", "The island's").to_owned(), tr("Hepsi", "All").into()].into_iter().chain((1..=f.cx.screens.len()).map(|n| n.to_string())).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                if let Some(i) = f.choose(tr("Ekran", "Screen"), "", &names, index(&all, &s.aod_screen)) { s.aod_screen = all[i].clone(); }
+            }
+        }
+        f.group(tr("Gösterilenler", "What it shows"));
+        for (name, v) in [(tr("Saat", "Clock"), &mut s.aod_clock), (tr("Tarih", "Date"), &mut s.aod_date), (tr("Çalan müzik", "Music playing"), &mut s.aod_media), (tr("Zamanlayıcı", "Timer"), &mut s.aod_timer), (tr("Pil", "Battery"), &mut s.aod_battery), (tr("Mikrofon ve kamera ışığı", "Microphone and camera lights"), &mut s.aod_privacy)] { f.toggle(name, "", v); }
+    }
+
+    fn about(&mut self, f: &mut Form, s: &mut Settings) {
+        f.r.cut_top(8.0);
+        let l = f.r.cut_top(120.0);
+        let at = Rect::centered(vec2(l.cx(), l.y + 40.0), 72.0, 72.0);
+        f.ui.squircle_gradient(at, 17.0, rgb(0x2C2C30), rgb(0x0A0A0C));
+        f.ui.text("Z", at, &TextStyle::new(42.0, 850).center());
+        let (ink, soft) = (f.ui.ink(), f.ui.soft());
+        f.ui.text(&format!("ZeiLand {}", env!("CARGO_PKG_VERSION")), rect(l.x, l.y + 82.0, l.w, 22.0), &TextStyle::new(17.0, 680).color(ink).center());
+        f.ui.text("ZEIGARN", rect(l.x, l.y + 104.0, l.w, 16.0), &TextStyle::new(11.5, 560).color(soft).center());
+        f.group(tr("Güncelleme", "Updates"));
+        let status = f.cx.services.updater.as_ref().map(|u| u.status());
+        let text = match status.as_ref().map(|s| (s.state, s.latest.clone().unwrap_or_default(), s.error)) {
+            Some((update::State::Checking, ..)) => tr("Bakılıyor…", "Checking…").to_owned(),
+            Some((update::State::Downloading, v, _)) => format!("{v} {}", tr("indiriliyor…", "is being downloaded…")),
+            Some((update::State::Ready, v, _)) => format!("{v} {}", tr("hazır, uygun bir anda kurulacak", "is ready and will be installed at a good moment")),
+            Some((update::State::Installing, v, _)) => format!("{v} {}", tr("kuruluyor…", "is being installed…")),
+            Some((update::State::UpToDate, ..)) => tr("Sürüm güncel", "Up to date").into(),
+            Some((update::State::Failed, _, e)) => match e { Some(update::Failure::Damaged) => tr("İndirilen dosya bozuktu, atıldı", "The download was damaged and thrown away"), Some(update::Failure::Denied) => tr("Kuruluma izin verilmedi", "The setup was not allowed to run"), _ => tr("GitHub'a ulaşılamadı", "GitHub could not be reached") }.into(),
+            _ => String::new(),
+        };
+        if f.button(tr("Yeni sürüm", "New version"), &text, tr("Şimdi bak", "Check now"), None) && let Some(u) = &f.cx.services.updater { u.check(true); }
+        f.toggle(tr("Kendiliğinden güncelle", "Update by itself"), tr("GitHub'daki sürümlere bakar, başka hiçbir yere bir şey göndermez.", "Looks at the releases on GitHub and sends nothing anywhere else."), &mut s.auto_update);
+        f.group("");
+        if f.button(tr("Kaynak kodu", "Source code"), "github.com/zeigarn/ZeiLand · MIT", tr("Aç", "Open"), None) { f.cx.act(Action::Open("https://github.com/zeigarn/ZeiLand".into())); }
+        if f.button(tr("Tanıtım", "Welcome guide"), "", tr("Göster", "Show"), None) { s.welcome_shown = false; f.cx.show_welcome = true; }
+        if f.button(tr("Ayarları sıfırla", "Reset settings"), tr("Kısayollar, dock ve GIF kalır", "Shortcuts, dock and GIF stay"), if self.sure { tr("Emin misin?", "Are you sure?") } else { tr("Sıfırla", "Reset") }, self.sure.then_some(RED)) {
+            if self.sure {
+                let old = std::mem::take(s);
+                *s = Settings { shortcuts: old.shortcuts, gif_path: old.gif_path, dock_pins: old.dock_pins, launches: old.launches, tray_pinned: old.tray_pinned, language: old.language, shell: old.shell, welcome_shown: true, last_run_version: old.last_run_version, other: old.other, ..Settings::default() };
+            }
+            self.sure = !self.sure;
+        }
+    }
+}
+
+impl View for SettingsView {
+    fn area(&mut self, _: &mut Cx, screen: &Screen, _: At) -> Rect {
+        let k = screen.scale;
+        let (w, h) = (((W + SIDE * 2.0) * k).round(), ((H.min(screen.area.h / k - 120.0) + SIDE * 2.0) * k).round());
+        let at = vec2(screen.area.cx() - w / 2.0 + self.moved.x, screen.area.cy() - h / 2.0 + self.moved.y);
+        rect(at.x.round(), at.y.round(), w, h)
+    }
+    fn opened(&mut self, _: &mut Cx) { (self.keys, self.taken, self.sure, self.starts) = (false, false, false, None); }
+    fn stays(&self) -> bool { true }
+
+    fn typed(&mut self, c: char, _: &mut Cx) { if self.page == Page::Shortcuts { self.add.typed(c); } }
+    fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
+        if self.keys {
+            match k.code {
+                0x1B => self.keys = false,
+                0x08 => { cx.settings.mic_mute_hotkey.clear(); cx.services.set_mic_key(""); self.keys = false; cx.save(); }
+                _ => if let Some(name) = sv::hotkey_name(k, unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x5B) } < 0) {
+                    self.taken = !cx.services.set_mic_key(&name);
+                    cx.settings.mic_mute_hotkey = name;
+                    self.keys = false;
+                    cx.save();
+                },
+            }
+            return true;
+        }
+        self.page == Page::Shortcuts && self.add.key(k)
+    }
+
+    fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
+        let all = room.all().inset(SIDE);
+        ui.zoom(all.center(), 0.94 + 0.06 * room.open);
+        let mut g = panel_glass(ui, cx, all, 28.0);
+        g.tint = g.tint.alpha((g.tint.a + 0.16).min(0.94));
+        ui.glass(&g);
+        ui.touch(id("sheet"), all);
+
+        // ---- The pages, on a piece of glass of their own ----
+        let side = rect(all.x + 10.0, all.y + 10.0, LEFT, all.h - 20.0);
+        let dark = ui.dark;
+        ui.glass(&Glass { shadow: 0.10, ..Glass::tile(Shape::new(side, 20.0), dark) });
+        if round_button(ui, id("close"), vec2(side.x + 24.0, side.y + 24.0), 8.0, ' ', Face::IconBold, Some(RED)).click { cx.act(Action::Hide(crate::cx::Panel::Settings)); }
+        let mut y = side.y + 50.0;
+        for (page, glyph, color, turkish, english) in PAGES {
+            let r = rect(side.x + 8.0, y, side.w - 16.0, 38.0);
+            let t = row(ui, id(("page", page)), r, page == self.page);
+            let i = Rect::centered(vec2(r.x + 22.0, r.cy()), 25.0, 25.0);
+            ui.squircle(i, 6.5, rgb(color));
+            ui.icon(glyph, i.center(), 16.0, WHITE, Face::IconFill);
+            let ink = ui.ink();
+            ui.text(tr(turkish, english), rect(r.x + 44.0, r.y, r.w - 50.0, r.h), &TextStyle::new(13.5, 560).color(ink));
+            if t.click { self.page = page; self.content = 0.0; self.keys = false; self.sure = false; ui.s.scrolls.remove(&id(("settings", page))); }
+            y += 41.0;
+        }
+
+        // ---- The page ----
+        let body = rect(side.right() + 18.0, all.y + 4.0, all.right() - side.right() - 30.0, all.h - 8.0);
+        let title = PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| tr(p.3, p.4));
+        let ink = ui.ink();
+        let head = rect(body.x, body.y, body.w, 50.0);
+        ui.text(title, rect(head.x + 14.0, head.y + 4.0, head.w, head.h), &TextStyle::new(20.0, 700).color(ink));
+        let view = rect(body.x, body.y + 52.0, body.w, body.h - 56.0);
+        let key = id(("settings", self.page));
+        let scroll = scroll_begin(ui, key, view, self.content);
+        let arrive = ui.spring_from(id(("arrive", self.page)), 0.0, 1.0, Feel::new(0.3, 1.0));
+        ui.save();
+        ui.fade(arrive);
+        let top = view.y - scroll + 14.0 * (1.0 - arrive);
+        let before = cx.settings.clone();
+        let mut s = before.clone();
+        let mut f = Form { ui, cx, r: rect(view.x, top, view.w - 10.0, 9000.0), card: None };
+        self.adding = false;
+        match self.page {
+            Page::General => self.general(&mut f, &mut s), Page::Dock => self.dock(&mut f, &mut s), Page::Bar => self.bar(&mut f, &mut s), Page::Island => self.island(&mut f, &mut s), Page::Player => self.player(&mut f, &mut s),
+            Page::Search => self.search(&mut f, &mut s), Page::Shortcuts => self.shortcuts(&mut f, &mut s), Page::Display => self.display(&mut f, &mut s), Page::About => self.about(&mut f, &mut s),
+        }
+        f.end();
+        let content = f.r.y - top + 10.0;
+        ui.restore();
+        scroll_end(ui);
+        if (content - self.content).abs() > 0.5 { self.content = content; ui.moving = true; }
+
+        if s != before { cx.settings = s; cx.changed(&before); }
+
+        // Taken by its head it moves.
+        let t = ui.touch(id("head"), rect(head.x, head.y, head.w, head.h));
+        if t.held {
+            let p = crate::host::pointer();
+            let from = *self.from.get_or_insert(p - self.moved);
+            if p - from != self.moved { self.moved = p - from; cx.act(Action::Show(crate::cx::Panel::Settings, At { screen: room.screen, x: 0.0, y: 0.0 })); }
+        } else { self.from = None; }
+        Some(room.all())
+    }
+}

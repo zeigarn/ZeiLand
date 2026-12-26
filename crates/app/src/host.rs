@@ -244,6 +244,12 @@ impl<T: Send + 'static> Mail<T> {
     }
 }
 
+/// While on, neither the screen nor the PC goes to sleep by itself.
+pub fn keep_screen_on(on: bool) {
+    use windows::Win32::System::Power::*;
+    unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }); }
+}
+
 /// Where the pointer is on the desktop.
 pub fn pointer() -> zei_core::Vec2 { let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } vec2(p.x as f32, p.y as f32) }
 

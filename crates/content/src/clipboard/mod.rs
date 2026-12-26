@@ -55,6 +55,13 @@ pub enum Kind {
     Files(Arc<[PathBuf]>),
 }
 
+impl Item {
+    /// One that was never copied: for pictures and tests of what shows them.
+    pub fn made_up(id: u64, at: SystemTime, source: &str, pinned: bool, kind: Kind) -> Item {
+        Item { id, at, source: source.into(), program: None, pinned, bytes: 0, kind, hash: 0, searched: String::new() }
+    }
+}
+
 /// Says what it is, never what is in it: that has no place in a log.
 impl fmt::Debug for Item {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

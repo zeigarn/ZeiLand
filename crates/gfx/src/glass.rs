@@ -46,6 +46,8 @@ pub struct Glass {
     pub glow: Option<(Vec2, f32, f32)>,
     /// Not glass at all: takes away what was drawn before, so that what lies under our window shows (live previews).
     pub cut: bool,
+    /// Nothing of it shows outside, in pixels; the painter sets this from its clips.
+    pub clip: Option<Rect>,
 }
 
 impl Glass {
@@ -56,7 +58,7 @@ impl Glass {
             tint: if dark { zei_core::rgb(0x16161A).alpha(0.30) } else { WHITE.alpha(0.30) },
             saturation: 1.45, brightness: if dark { 0.94 } else { 1.08 }, blur: 1.6, opacity: 1.0,
             bezel: 18.0, thickness: 26.0, dispersion: 0.10, rim: if dark { 0.62 } else { 0.85 }, rim_width: 1.5,
-            shadow: 0.30, shadow_soft: 26.0, shadow_down: 7.0, inner: 0.05, glow: None, cut: false,
+            shadow: 0.30, shadow_soft: 26.0, shadow_down: 7.0, inner: 0.05, glow: None, cut: false, clip: None,
         }
     }
     /// Panels with text on them: softer behind, so everything stays easy to read.
@@ -196,7 +198,8 @@ impl GlassPipeline {
         if around.is_empty() { return; }
         around = around.inset(-(g.shadow_soft + 2.0 + g.blend));
         around.h += g.shadow_down.max(0.0);
-        let around = around.intersect(&zei_core::rect(0.0, 0.0, size.0 as f32, size.1 as f32));
+        let mut around = around.intersect(&zei_core::rect(0.0, 0.0, size.0 as f32, size.1 as f32));
+        if let Some(c) = &g.clip { around = around.intersect(c); }
         if around.is_empty() { return; }
 
         let mut shapes = [[0.0; 4]; MAX_SHAPES * 2];

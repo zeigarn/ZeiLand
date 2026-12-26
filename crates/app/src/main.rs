@@ -1,9 +1,11 @@
 //! ZeiLand: a desktop shell for Windows with a Dynamic Island.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod aod;
 mod app;
 mod bar;
 mod clip_text;
+mod clipboard;
 mod control;
 mod cx;
 mod dock;
@@ -16,10 +18,12 @@ mod menu;
 mod preview;
 mod script;
 mod services;
+mod settings_ui;
 mod switcher;
 mod time;
 mod tip;
 mod ui;
+mod welcome;
 mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};

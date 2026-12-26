@@ -21,7 +21,7 @@ pub enum Event {
 
 /// Windows that open over everything and close again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Switcher, Menu, Preview }
+pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Welcome, Switcher, Menu, Preview }
 
 /// Where a panel opens from, in pixels of the desktop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +66,10 @@ pub struct Cx {
     pub elevated: bool,
     /// Runs beside Windows' taskbar and changes nothing.
     pub trying: bool,
+    /// The window that had the keyboard before one of ours took it.
+    pub before: isize,
+    /// Where our files are kept.
+    pub data: PathBuf,
     pub screens: Vec<ScreenState>,
     pub apps: Apps,
     pub apps_ready: bool,
@@ -88,6 +92,7 @@ pub struct Cx {
     pub island: crate::island::Live,
     /// The page the control centre opens on.
     pub control_page: crate::control::Page,
+    pub show_aod: bool, pub show_welcome: bool,
     /// The window being drawn: its screen and where it stands.
     pub drawing: (usize, Rect),
     colors: HashMap<String, zei_core::Color>,
@@ -100,16 +105,16 @@ pub struct Cx {
 }
 
 impl Cx {
-    pub fn new(gpu: Gpu, settings: Settings, trying: bool, wake: Wake, post: impl Fn(Event) + Send + Sync + Clone + 'static) -> Cx {
+    pub fn new(gpu: Gpu, settings: Settings, trying: bool, data: PathBuf, wake: Wake, post: impl Fn(Event) + Send + Sync + Clone + 'static) -> Cx {
         let (icon_thread, wanted) = std::sync::mpsc::channel::<(String, String, bool)>();
         let send = post.clone();
         zei_shell::util::worker("icons", move || {
             while let Ok((key, source, tile)) = wanted.recv() { send(Event::Icon(key, crate::icons::load(&source, tile))); }
         });
-        let services = crate::services::Services::start(&settings, crate::host::on_stage(), move |n| post(Event::Services(n)));
+        let services = crate::services::Services::start(&settings, crate::host::on_stage(), data.clone(), move |n| post(Event::Services(n)));
         let mut cx = Cx {
-            gpu, settings, dark: true, elevated: false, trying, screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, island: Default::default(), control_page: Default::default(), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake, again: None,
         };
         cx.pick_theme(false);
@@ -188,6 +193,17 @@ impl Cx {
 
     pub fn act(&mut self, a: Action) { self.actions.push(a); }
     pub fn save(&mut self) { self.act(Action::Save); }
+    /// The settings were `old` until just now: does what follows from the difference.
+    pub fn changed(&mut self, old: &Settings) {
+        let s = &self.settings;
+        let shape = |s: &Settings| (s.dock_size, s.dock_all_screens, s.dock_hide, s.bar, s.bar_all_screens, s.bar_hide, s.island_scale, s.island_position, s.shell);
+        let rebuild = shape(s) != shape(old);
+        if s.dock_tiles != old.dock_tiles { self.icons.clear(); self.asked.clear(); }
+        if self.settings.language != old.language { crate::set_english(match self.settings.language.as_deref() { Some(l) => l == "en", None => !crate::app::windows_speaks_turkish() }); }
+        if self.settings.look != old.look { let light = self.services.look.is_some_and(|l| !l.dark_system); self.pick_theme(light); }
+        if rebuild { self.act(Action::Rebuild); }
+        self.save();
+    }
 
     pub fn launch(&mut self, app: &str) {
         self.launching.insert(app.to_owned(), Instant::now());
@@ -228,4 +244,6 @@ pub trait View {
     fn typed(&mut self, _c: char, _cx: &mut Cx) {}
     /// Its glass shows what is really behind it, not only the wallpaper.
     fn live(&self, _cx: &Cx) -> bool { true }
+    /// Stays open when the user clicks somewhere else.
+    fn stays(&self) -> bool { false }
 }

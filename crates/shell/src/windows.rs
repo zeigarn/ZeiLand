@@ -237,6 +237,9 @@ pub fn full_screen() -> Option<isize> {
 }
 
 /// Ends a program without asking it; unsaved work is lost.
+/// A game has the screen for itself alone: nothing of ours can show over it, and trying may knock it out of full screen.
+pub fn holds_the_screen() -> bool { unsafe { ::windows::Win32::UI::Shell::SHQueryUserNotificationState() }.is_ok_and(|s| s == ::windows::Win32::UI::Shell::QUNS_RUNNING_D3D_FULL_SCREEN) }
+
 pub fn end_process(pid: u32) {
     if pid == 0 || pid == std::process::id() { return; }
     unsafe {

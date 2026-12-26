@@ -14,6 +14,11 @@ pub(crate) struct Layer { pub glass: Vec<Glass>, pub list: Option<ID2D1CommandLi
 #[derive(Clone, Copy)]
 struct State { scale: f32, dx: f32, dy: f32, alpha: f32 }
 
+/// A clip in effect, with the scaling it was made in: a piece of glass in between interrupts the drawing, and then all
+/// of them are set again.
+#[derive(Clone, Copy)]
+struct Clip { r: Rect, round: Option<f32>, state: State }
+
 /// Draws in design units. Glass goes under everything drawn after it and over everything drawn before.
 pub struct Painter<'a> {
     gpu: Gpu,
@@ -22,7 +27,7 @@ pub struct Painter<'a> {
     drawn: bool,
     state: State,
     stack: Vec<State>,
-    clips: u32,
+    clips: Vec<Clip>,
     _frame: PhantomData<&'a ()>,
 }
 
@@ -32,7 +37,7 @@ impl Painter<'_> {
     pub(crate) fn new(gpu: &Gpu, scale: f32) -> Result<Painter<'static>> {
         let mut p = Painter {
             gpu: gpu.clone(), layers: vec![], list: None, drawn: false, state: State { scale, dx: 0.0, dy: 0.0, alpha: 1.0 },
-            stack: vec![], clips: 0, _frame: PhantomData,
+            stack: vec![], clips: vec![], _frame: PhantomData,
         };
         p.open()?;
         Ok(p)
@@ -47,6 +52,7 @@ impl Painter<'_> {
             self.list = Some(list);
         }
         self.drawn = false;
+        for c in self.clips.clone() { self.set_clip(&c); }
         self.apply();
         Ok(())
     }
@@ -54,6 +60,7 @@ impl Painter<'_> {
     fn close(&mut self) -> Result<()> {
         unsafe {
             let d = &self.gpu.0.d2d;
+            for c in self.clips.iter().rev() { if c.round.is_some() { d.PopLayer(); } else { d.PopAxisAlignedClip(); } }
             let result = d.EndDraw(None, None);
             d.SetTarget(None);
             result?;
@@ -71,6 +78,7 @@ impl Painter<'_> {
     }
 
     pub(crate) fn finish(mut self) -> Result<Vec<Layer>> {
+        debug_assert!(self.clips.is_empty());
         self.close()?;
         Ok(std::mem::take(&mut self.layers))
     }
@@ -112,22 +120,28 @@ impl Painter<'_> {
     pub fn fade(&mut self, k: f32) { self.state.alpha *= k.clamp(0.0, 1.0); }
 
     pub fn clip(&mut self, r: Rect) {
-        self.clips += 1;
-        unsafe { self.gpu.0.d2d.PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        let c = Clip { r, round: None, state: self.state };
+        self.set_clip(&c);
+        self.clips.push(c);
     }
-    pub fn unclip(&mut self) {
-        if self.clips > 0 { self.clips -= 1; unsafe { self.gpu.0.d2d.PopAxisAlignedClip() }; }
+    pub fn unclip(&mut self) { if self.clips.pop().is_some() { unsafe { self.gpu.0.d2d.PopAxisAlignedClip() }; } }
+    fn set_clip(&self, c: &Clip) {
+        let s = c.state;
+        unsafe { self.gpu.0.d2d.SetTransform(&Matrix3x2 { M11: s.scale, M12: 0.0, M21: 0.0, M22: s.scale, M31: s.dx, M32: s.dy }) };
+        match c.round {
+            None => unsafe { self.gpu.0.d2d.PushAxisAlignedClip(&d2d_rect(c.r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) },
+            Some(radius) => self.clip_layer(c.r, radius),
+        }
     }
     /// Clips to rounded corners; dearer than `clip`, for scrolling lists and pictures inside panels.
     pub fn clip_round(&mut self, r: Rect, radius: f32) {
-        unsafe {
-            let Ok(g) = self.gpu.0.d2d_factory.CreateRoundedRectangleGeometry(&rounded(r, radius)) else { return self.clip_layer(r, None) };
-            let g = windows::core::Interface::cast::<ID2D1Geometry>(&g).ok();
-            self.clip_layer(r, g);
-        }
+        let c = Clip { r, round: Some(radius), state: self.state };
+        self.set_clip(&c);
+        self.clips.push(c);
     }
-    fn clip_layer(&mut self, r: Rect, mask: Option<ID2D1Geometry>) {
+    fn clip_layer(&self, r: Rect, radius: f32) {
         unsafe {
+            let mask = self.gpu.0.d2d_factory.CreateRoundedRectangleGeometry(&rounded(r, radius)).ok().and_then(|g| windows::core::Interface::cast::<ID2D1Geometry>(&g).ok());
             let params = D2D1_LAYER_PARAMETERS1 {
                 contentBounds: d2d_rect(r), geometricMask: std::mem::ManuallyDrop::new(mask), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                 maskTransform: Matrix3x2::identity(), opacity: 1.0, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE,
@@ -136,17 +150,18 @@ impl Painter<'_> {
             drop(std::mem::ManuallyDrop::into_inner(params.geometricMask));
         }
     }
-    pub fn unclip_round(&mut self) { unsafe { self.gpu.0.d2d.PopLayer() }; }
+    pub fn unclip_round(&mut self) { if self.clips.pop().is_some() { unsafe { self.gpu.0.d2d.PopLayer() }; } }
 
     // ---- Glass ----
 
-    /// Not inside a clip: glass is drawn by itself, between what was drawn before and after.
+    /// Drawn by itself, between what was drawn before and after. Clips cut it too, though without their round corners.
     pub fn glass(&mut self, g: &Glass) {
         if self.drawn {
             if self.close().is_err() || self.open().is_err() { return; }
         }
         let s = self.state;
         let mut g = g.clone();
+        for c in &self.clips { let r = c.r.times(c.state.scale).offset(c.state.dx, c.state.dy); g.clip = Some(g.clip.map_or(r, |o| o.intersect(&r))); }
         g.opacity *= s.alpha;
         if g.opacity <= 0.002 { return; }
         for shape in &mut g.shapes {

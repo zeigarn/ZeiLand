@@ -13,6 +13,7 @@ zei-core.workspace = true
 zei-gfx.workspace = true
 zei-shell.workspace = true
 zei-audio.workspace = true
+zei-content.workspace = true
 zei-devices.workspace = true
 zei-machine.workspace = true
 windows.workspace = true

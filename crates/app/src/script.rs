@@ -7,12 +7,12 @@ use zei_shell::Win;
 
 use crate::{cx::Cx, host::{self, KeyPress, Raw}, ui::{Button, Pointer}};
 
-pub struct Script { steps: std::vec::IntoIter<String>, pub next: Instant, at: (f32, f32), over: isize, pub shots: Vec<(Rect, String)> }
+pub struct Script { steps: std::vec::IntoIter<String>, pub next: Instant, at: (f32, f32), over: isize, pub shots: Vec<(Rect, String)>, pub opens: Vec<String> }
 
 impl Script {
     pub fn new(text: &str) -> Script {
         let steps: Vec<String> = text.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
-        Script { steps: steps.into_iter(), next: Instant::now() + Duration::from_millis(100), at: (0.0, 0.0), over: 0, shots: vec![] }
+        Script { steps: steps.into_iter(), next: Instant::now() + Duration::from_millis(100), at: (0.0, 0.0), over: 0, shots: vec![], opens: vec![] }
     }
 
     /// Does what is due. True at the end.
@@ -40,6 +40,7 @@ impl Script {
                 "z" => point(Pointer::Wheel(at, n.first().copied().unwrap_or(-1.0))),
                 "k" => host::push(Raw::Key(last, KeyPress { code: n.first().copied().unwrap_or(0.0) as u16, ctrl: false, shift: false, alt: false })),
                 "t" => for c in rest.chars() { host::push(Raw::Char(last, c)); },
+                "o" => { self.opens.push(rest.to_owned()); return false; }
                 "w" => { self.next = Instant::now() + Duration::from_millis(n.first().copied().unwrap_or(100.0) as u64); return false; }
                 "s" => if let ([x, y, w, h], Some(file)) = (n.as_slice(), rest.rsplit(' ').next()) {
                     self.shots.push((zei_core::rect(*x, *y, *w, *h), file.to_owned()));
@@ -109,6 +110,16 @@ pub fn pretend_services(s: &mut crate::services::Services) {
     s.blue = bluetooth::State { power: bluetooth::Power::On, devices: vec![blue("Kulaklık", bluetooth::Kind::Headphones, true, Some(84)), blue("Oyun kolu", bluetooth::Kind::Controller, false, None)] };
     s.monitors = vec![brightness::Monitor { id: "m".into(), name: "Ekran".into(), internal: false, percent: 70 }];
     s.air = vec![wireless::Device { id: "x".into(), name: "Fare".into(), kind: wireless::Kind::Mouse, connected: true, battery: Some(76), charging: false }, wireless::Device { id: "y".into(), name: "Klavye".into(), kind: wireless::Kind::Keyboard, connected: true, battery: Some(18), charging: false }];
+    let ago = |s: u64| std::time::SystemTime::now() - Duration::from_secs(s);
+    let text = |id, s, from: &str, pinned, t: &str| Arc::new(zei_content::Item::made_up(id, ago(s), from, pinned, zei_content::Kind::Text { text: t.into(), styled: id % 2 == 0 }));
+    let thumb = zei_gfx::decode_bytes(&picture(), 256).unwrap_or(Pixels::new(8, 8));
+    s.clips = Arc::new([
+        text(1, 20, "Not Defteri", false, "Toplantı salı günü saat 14.00'te. Sunumun son hâlini pazartesi akşamına kadar gönder, böylece birlikte bakabiliriz."),
+        Arc::new(zei_content::Item::made_up(2, ago(300), "Ekran Alıntısı", false, zei_content::Kind::Picture { file: "a.png".into(), w: 1920, h: 1080, thumb: Arc::new(thumb) })),
+        text(3, 900, "Brave", false, "https://github.com/zeigarn/ZeiLand"), text(4, 4000, "Brave", true, "#5E5CE6"),
+        Arc::new(zei_content::Item::made_up(5, ago(9000), "Dosya Gezgini", false, zei_content::Kind::Files(Arc::new([r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()])))),
+        text(6, 90000, "PowerShell", false, "git log --oneline --graph --all"),
+    ]);
     s.stats = Some(zei_machine::stats::Stats { cpu: 0.23, cpu_temperature: Some(zei_machine::cpu_temp::Reading::Value(52.0)), memory: zei_machine::stats::Memory { used: 14 << 30, total: 32 << 30 }, gpu: Some(0.41), gpu_temperature: Some(48.0), network: None, disk: None });
 }
 
@@ -128,3 +139,17 @@ fn picture() -> std::sync::Arc<[u8]> {
     b.into()
 }
 fn lerp(a: f32, b: f32, t: f32) -> i32 { zei_core::lerp(a, b, t) as i32 }
+
+/// Something happens that did not.
+pub fn pretend_notice(cx: &mut Cx, what: &str) {
+    use crate::{island::{Face, Notice}, widgets::*};
+    use zei_gfx::icon;
+    cx.island.tell(match what {
+        "volume" => Notice { level: Some(0.45), ..Notice::short("volume", Face::Glyph(icon::SPEAKER_LOW, zei_core::WHITE), "") },
+        "headset" => Notice { battery: Some((84, false)), ..Notice::long("device", Face::Glyph(icon::HEADPHONES, BLUE), "Kulaklık").sub("Bağlandı") },
+        "file" => Notice::long("file", Face::File("a.pdf".into()), "ders-notları.pdf").sub("İndirildi · 2,4 MB").button("Aç", |_| {}).button("Klasör", |_| {}),
+        "ask" => Notice { lines: 1, ..Notice::long("zei", Face::Glyph(icon::QUESTION, ORANGE), "Hangi klasöre kaydedeyim?") }.button("Belgeler", |_| {}).button("Masaüstü", |_| {}).button("İndirilenler", |_| {}).seconds(9.0),
+        "ring" => Notice::long("ring", Face::Glyph(icon::BELL, ORANGE), "Süre doldu").sub("5:00").button("Tamam", |_| {}),
+        _ => Notice::short("mic", Face::Glyph(icon::MICROPHONE_SLASH, RED), "Mikrofon kapalı").sub("Ctrl+Alt+K"),
+    });
+}

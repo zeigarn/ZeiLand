@@ -156,7 +156,7 @@ impl Island {
                 ui.icon(*g, at, if size > 26.0 { size * 0.56 } else { size }, c.fade(breath), Letters::IconFill);
             }
             Face::App(a) => if let Some(i) = cx.icon(a) { ui.image(&i, r, 1.0, 0.0); },
-            Face::File(f) => if let Some(i) = cx.file_icon(f) { ui.image(&i, r, 1.0, 0.0); },
+            Face::File(f) => match cx.file_icon(f) { Some(i) => ui.image(&i, r, 1.0, 0.0), None => ui.icon(icon::FILE, at, size * 0.8, SOFT, Letters::IconFill) },
             Face::Picture(p, name) => { let p = p.clone(); if let Some(i) = cx.picture(name, move || Some((*p).clone())) { ui.image_cover(&i, r, 1.0, size * 0.18); } }
             Face::Battery(n, mains) => battery(ui, r, *n, *mains),
         }
@@ -172,7 +172,8 @@ impl Island {
         let words = ui.measure(&n.title, &TextStyle::new(14.0, 640)).x.max(ui.measure(&n.sub, &TextStyle::new(12.0, 500)).x);
         let (row, rows) = self.button_rows(ui, n);
         let beside = n.buttons.len() <= 2 && n.lines == 1;
-        let w = words.min(400.0) + 78.0 + if n.battery.is_some() { 48.0 } else { 0.0 } + if beside { row } else { 0.0 };
+        let buttons = if beside { 0.0 } else { row.max(if rows > 1.0 { 440.0 } else { 0.0 }) };
+        let w = words.min(400.0).max(buttons) + 78.0 + if n.battery.is_some() { 48.0 } else { 0.0 } + if beside { row } else { 0.0 };
         let h = 60.0 + (n.lines as f32 - 1.0) * 18.0 + if beside { 0.0 } else { rows * 34.0 };
         vec2(w.clamp(230.0, 520.0), h)
     }

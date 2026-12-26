@@ -84,6 +84,8 @@ impl Fonts {
             let system = write.GetSystemFontCollection(false, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)?;
             let tabular = write.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            // What is on by default is off once features are listed: the colon that stands in the middle of a time.
+            for tag in [DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES, DWRITE_FONT_FEATURE_TAG_KERNING] { tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: tag, parameter: 1 })?; }
             Ok(Fonts { write, ours, system, formats: HashMap::new(), layouts: HashMap::new(), ellipsis: HashMap::new(), tabular, clock: 0 })
         }
     }

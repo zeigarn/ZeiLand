@@ -4,6 +4,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
 use windows::Win32::{Foundation::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 use zei_audio::{Audio, AudioEvent, Device, Microphone, MixerApp, Player, PlayerCommand, PrivacyState, Volume};
+use zei_content::{Access, Bin, BinState, Clipboard, ClipboardEvent, Files, FilesEvent, Item, Limits, Notification, NotificationEvent, Notifications, Screenshot, ScreenshotEvent, Screenshots};
 use zei_core::{Settings, rgb};
 use zei_devices::{Bluetooth, Brightness, Downloads, Drives, LockKeys, Wifi, Wireless, bluetooth, brightness, downloads, drives, lock_keys, wifi, wireless};
 use zei_gfx::icon;
@@ -15,6 +16,7 @@ pub enum News {
     Sound(AudioEvent), Look(appearance::Event), Power(power::Event), Stats(stats::Stats), Apps(processes::Event),
     Wifi(wifi::Event), Bluetooth(bluetooth::Event), Brightness, Wireless(wireless::Event),
     Download(downloads::Finished), Drive(drives::Event), Key(lock_keys::Pressed),
+    Clip(ClipboardEvent), Shot(ScreenshotEvent), Note(NotificationEvent), File(FilesEvent), Bin(BinState),
     Update(update::Status), Zei(assistant::Event), Night(bool), Quiet(bool),
 }
 
@@ -79,6 +81,12 @@ pub struct Services {
     pub monitors: Vec<brightness::Monitor>,
     wireless: Option<Wireless>, pub air: Vec<wireless::Device>,
     downloads: Option<Downloads>,
+    clipboard: Option<Clipboard>, pub clips: Arc<[Arc<Item>]>,
+    shots: Option<Screenshots>, shot: Option<Screenshot>,
+    notes: Option<Notifications>, pub notifications: Arc<[Arc<Notification>]>, pub notes_access: Access,
+    files: Option<Files>, looking: (String, u64), found: Arc<[zei_content::Hit]>, news: bool,
+    bin: Option<Bin>, pub bin_state: BinState,
+    data: std::path::PathBuf,
     zei: Option<assistant::Link>,
     pub updater: Option<update::Updater>,
     pub timer: Option<Timer>, pub rung: Option<Instant>,
@@ -89,20 +97,23 @@ pub struct Services {
 }
 
 impl Services {
-    pub fn start(settings: &Settings, stage: bool, post: impl Fn(News) + Send + Sync + Clone + 'static) -> Services {
+    pub fn start(settings: &Settings, stage: bool, data: std::path::PathBuf, post: impl Fn(News) + Send + Sync + Clone + 'static) -> Services {
         let post: Post = Arc::new(post);
         let mut s = Services {
             stage, post, window: 0, ears: Rc::default(), audio: None, volume: Volume::default(), mic: Microphone::default(), outputs: Arc::new([]), inputs: Arc::new([]),
             mixer: Arc::new([]), players: Arc::new([]), player: None, privacy: PrivacyState::default(), metering: None,
             power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
             heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
-            downloads: None, zei: None, updater: None, timer: None, rung: None, mic_key: String::new(), password: None,
+            downloads: None, clipboard: None, clips: Arc::new([]), shots: None, shot: None, notes: None, notifications: Arc::new([]), notes_access: Access::Unknown,
+            files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, timer: None, rung: None, mic_key: String::new(), password: None,
         };
         if stage { crate::script::pretend_services(&mut s); return s; }
         s.audio = Some(Audio::start(s.sink(News::Sound)));
         s.watcher = appearance::Watcher::new(s.sink(News::Look)).ok();
         s.wifi = Some(Wifi::start(s.sink(News::Wifi)));
         s.bluetooth = Some(Bluetooth::start(s.sink(News::Bluetooth)));
+        s.notes = Some(Notifications::start(s.sink(News::Note)));
+        s.bin = Some(Bin::start(s.sink(News::Bin)));
         s.power = power::status();
         s.mode = power::mode();
         s.zei = assistant::Link::new(env!("CARGO_PKG_VERSION"), s.sink(News::Zei)).ok();
@@ -144,6 +155,13 @@ impl Services {
             if let Some(w) = &self.wireless { w.enable(true); }
             self.air.clear();
         }
+        let limits = Limits { count: s.clipboard_keep as usize, ..Limits::default() };
+        if s.clipboard != self.clipboard.is_some() {
+            self.clipboard = s.clipboard.then(|| Clipboard::start(self.data.join("clipboard"), limits, self.sink(News::Clip)));
+            if self.clipboard.is_none() { self.clips = Arc::new([]); }
+        } else if let Some(c) = &self.clipboard { c.set_limits(limits); }
+        if s.show_screenshots != self.shots.is_some() { self.shots = s.show_screenshots.then(|| Screenshots::start(self.sink(News::Shot))); }
+        if !s.search_files { self.files = None; }
         if let Some(w) = &self.wireless { w.watch_connections(s.announce_wireless_connections); }
         let parts = stats::Parts { gpu: s.show_gpu, cpu_temperature: s.wants_cpu_temperature(), network: true, disk: true };
         match &self.sampler { Some(p) => p.set_parts(parts), None => self.sampler = Some(stats::Sampler::new(parts, self.sink(News::Stats))) }
@@ -226,6 +244,15 @@ impl Services {
 
     /// Percent of the default output if it is a Bluetooth device.
     pub fn output(&self) -> Option<&Device> { self.outputs.iter().find(|d| d.default) }
+
+    // ---- Clipboard, notifications, the bin ----
+
+    pub fn paste(&self, id: u64, window: isize, plain: bool) { if let Some(c) = &self.clipboard { c.paste(id, window, plain); } }
+    pub fn copy_clip(&self, id: u64) { if let Some(c) = &self.clipboard { c.copy(id, false); } }
+    pub fn pin_clip(&self, id: u64, on: bool) { if let Some(c) = &self.clipboard { c.pin(id, on); } }
+    pub fn forget_clip(&self, id: u64) { if let Some(c) = &self.clipboard { c.remove(id); } }
+    pub fn clear_clips(&self) { if let Some(c) = &self.clipboard { c.clear(false); } }
+    pub fn notes(&self) -> Option<&Notifications> { self.notes.as_ref() }
 
     // ---- The microphone key ----
 
@@ -363,6 +390,44 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             if s.state == update::State::Installing { cx.island.tell(Notice::short("update", Face::Glyph(icon::ARROWS_CLOCKWISE, BLUE), tr("Güncelleme kuruluyor", "Installing update")).seconds(4.0)); }
         }
         News::Zei(e) => crate::island::zei(cx, e),
+        News::Clip(e) => {
+            if let Some(c) = &cx.services.clipboard { cx.services.clips = c.list(); }
+            match e {
+                ClipboardEvent::Failed { why, .. } => {
+                    let text = match why { zei_content::Failure::Gone => tr("Kopya artık yok", "The copy is gone"), zei_content::Failure::Busy => tr("Pano başka bir programda takılı", "Another program holds the clipboard"), zei_content::Failure::NoWindow => tr("Kopyalandı, Ctrl+V ile yapıştır", "Copied, paste it with Ctrl+V") };
+                    cx.island.tell(Notice::short("clip", Face::Glyph(icon::CLIPBOARD_TEXT, ORANGE), text));
+                }
+                // Pictures of things that left the history are not needed either.
+                ClipboardEvent::Changed => cx.forget_pictures("clip:"),
+                _ => {}
+            }
+        }
+        News::Shot(ScreenshotEvent::Taken(s)) => {
+            let (open, name) = (s.file.clone(), format!("shot:{:?}", s.at));
+            cx.forget_pictures("shot:");
+            cx.island.tell(Notice::long("shot", Face::Picture(s.picture.clone(), name), tr("Ekran görüntüsü", "Screenshot")).sub(format!("{} × {}", s.w, s.h)).seconds(6.0)
+                .button(tr("Aç", "Open"), move |cx| cx.act(Action::Open(open.to_string_lossy().into_owned())))
+                .button(tr("Kaydet", "Save"), |cx| if let (Some(p), Some(s)) = (&cx.services.shots, &cx.services.shot) { p.save(s, tr("Ekran görüntüsü", "Screenshot")); }));
+            cx.services.shot = Some(s);
+        }
+        News::Shot(ScreenshotEvent::Saved(to)) => {
+            let ok = to.is_some();
+            let mut n = Notice::long("shot", Face::Glyph(if ok { icon::CHECK_CIRCLE } else { icon::WARNING_CIRCLE }, if ok { GREEN } else { RED }), if ok { tr("Kaydedildi", "Saved") } else { tr("Kaydedilemedi", "Could not be saved") });
+            if let Some(p) = to { n = n.sub(tr("Resimler › Ekran Görüntüleri", "Pictures › Screenshots")).button(tr("Klasör", "Folder"), move |cx| cx.act(Action::Reveal(p.clone()))); }
+            cx.island.tell(n);
+        }
+        News::Note(e) => {
+            if let Some(n) = &cx.services.notes { (cx.services.notifications, cx.services.notes_access) = (n.list(), n.access()); }
+            if let NotificationEvent::Arrived(n) = e && cx.settings.show_notifications && cx.services.quiet != Some(true) {
+                let face = if n.icon.is_some() { note_face(&n) } else { Face::App(n.app_id.clone()) };
+                let app = n.app_id.clone();
+                cx.island.tell(Notice::long("note", face, if n.title.is_empty() { n.app.clone() } else { n.title.clone() }).sub(n.body.first().cloned().unwrap_or_else(|| n.app.clone())).seconds(5.0)
+                    .button(tr("Aç", "Open"), move |cx| open_app(cx, &app)));
+            }
+        }
+        News::File(FilesEvent::Found { id, hits, .. }) => if cx.services.looking.1 == id { cx.services.found = hits; cx.services.news = true; } else { return false; },
+        News::File(FilesEvent::Recent(hits)) => { cx.services.found = hits; cx.services.news = true; }
+        News::Bin(b) => cx.services.bin_state = b,
     }
     true
 }
@@ -550,6 +615,7 @@ pub fn command(cx: &mut Cx, key: &str) {
             let open: Vec<isize> = cx.windows.list.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
             for h in open { cx.act(Action::Minimize(h)); }
         }
+        "bin" => if let Some(b) = &cx.services.bin { b.empty(0); },
         "task-manager" => cx.act(Action::Open("taskmgr.exe".into())),
         "settings" => open_settings(cx),
         _ => {}
@@ -578,11 +644,33 @@ fn ring(on: bool) {
 /// The weather now: its sign, the temperature, the place.
 pub fn weather(_: &Cx) -> Option<(char, String, String)> { None }
 
-pub fn find_more(_: &mut Cx, _: &str, _: Mode, _: &mut Vec<Hit>) {}
-pub fn found_more(_: &Cx) -> bool { false }
-pub fn search_opened(_: &mut Cx) {}
-#[allow(dead_code)]
-fn unused(_: find::Group) {}
+/// The picture a notification came with.
+pub fn note_face(n: &Notification) -> Face { match &n.icon { Some(i) => Face::Picture(i.clone(), format!("note:{}", n.app_id)), None => Face::App(n.app_id.clone()) } }
+/// Brings a program to the front, or starts it.
+pub fn open_app(cx: &mut Cx, app: &str) {
+    let open = cx.windows.of(app).map(|w| w.hwnd).next();
+    match open { Some(h) => cx.act(Action::Activate(h)), None => cx.launch(app) }
+}
+
+/// Adds what the program itself does not know: files. They come a moment later, and then this is asked again.
+pub fn find_more(cx: &mut Cx, q: &str, mode: Mode, hits: &mut Vec<Hit>) {
+    if !cx.settings.search_files || !matches!(mode, Mode::All | Mode::Files) || (q.chars().count() < 2 && mode != Mode::Files) { return; }
+    if cx.services.looking.0 != q {
+        if cx.services.files.is_none() && !cx.services.stage { cx.services.files = Some(Files::start(cx.services.sink(News::File))); }
+        let id = cx.services.files.as_ref().map_or(0, |f| f.search(q, if mode == Mode::Files { 60 } else { 12 }));
+        cx.services.looking = (q.to_owned(), id);
+        // The last list stays until the new one is there: a flicker with every letter would be worse.
+    }
+    for (i, f) in cx.services.found.clone().iter().enumerate() {
+        // The list is ranked already; names the words fit come among the other hits, contents after them.
+        let base = zei_core::text::score(q, &f.name).unwrap_or(24.0) * if f.by_contents { 0.4 } else { 0.72 };
+        let folder = f.path.parent().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()).unwrap_or_default();
+        hits.push(Hit { title: f.name.clone(), sub: folder, face: find::Face::File(f.path.to_string_lossy().into_owned()), group: find::Group::Files, score: base - i as f32 * 0.2, run: find::Run::Open(f.path.to_string_lossy().into_owned()) });
+    }
+}
+/// Something has been found since the last question.
+pub fn found_more(cx: &mut Cx) -> bool { std::mem::take(&mut cx.services.news) }
+pub fn search_opened(cx: &mut Cx) { (cx.services.looking, cx.services.found, cx.services.news) = ((String::new(), 0), Arc::new([]), false); }
 
 #[cfg(test)]
 mod tests {

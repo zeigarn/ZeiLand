@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use zei_core::{motion::Feel, *};
+use zei_core::{motion::Feel, settings::Hide, *};
 use zei_gfx::{Glass, Shape, TextStyle};
 
 use crate::{cx::{Action, At, Cx, Panel, Room, View}, ui::{Ui, id}};
@@ -22,6 +22,8 @@ pub struct Dock {
     /// The item being carried and where its middle is.
     carried: Option<(String, Vec2)>,
     started: bool,
+    /// Since when nobody has touched it, while it may go aside.
+    rest: Option<Instant>,
     /// The program under the pointer since when, and since when there is none.
     over: Option<(String, Instant)>,
     left: Option<Instant>,
@@ -69,6 +71,14 @@ impl View for Dock {
         if self.carried.is_none() { self.update(Self::wanted(cx, room.screen)); }
 
         // At rest: how wide everything is, and where it stands.
+        // Out of the way when the user wants it so; the lowest line of the screen brings it back.
+        let cover = cx.screens.get(room.screen).is_some_and(|s| s.covered);
+        let aside = match cx.settings.dock_hide { Hide::Never => false, Hide::Covered => cover, Hide::Always => true };
+        let busy = ui.inside() || self.carried.is_some() || [Panel::Preview, Panel::Menu, Panel::Launcher].iter().any(|p| cx.open.contains(p));
+        if busy || !aside { self.rest = None; }
+        let hidden = aside && !busy && { let since = *self.rest.get_or_insert_with(Instant::now); let ms = since.elapsed().as_millis() as u64; if ms < 450 && self.started { cx.redraw_in(460 - ms); false } else { true } };
+        let away = ui.spring(id("dock away"), hidden as u8 as f32, Feel::new(0.36, 1.0));
+        if away > 0.001 { ui.translate(0.0, away * (height + margin + 24.0)); }
         let still_opening = !self.started;
         self.started = true;
         let widths: Vec<f32> = self.shown.iter().map(|s| {
@@ -224,6 +234,7 @@ impl View for Dock {
 
         // Only the dock itself takes the pointer while it rests; more while it swells or something is carried.
         let above = if near || swell > 0.01 || self.carried.is_some() { size * cx.settings.dock_magnify + 60.0 + if self.carried.is_some() { room.h } else { 0.0 } } else { 30.0 };
+        if away > 0.6 { return Some(rect(0.0, room.h - 2.0, room.w, 2.0)); }
         let r = body.inset_xy(-34.0, 0.0);
         Some(rect(r.x, r.y - above, r.w, r.h + above + margin).intersect(&rect(0.0, 0.0, room.w, room.h)))
     }
