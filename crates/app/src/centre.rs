@@ -30,7 +30,7 @@ pub struct Centre {
 }
 
 /// 0 is Monday, as Windows has it.
-fn first_day() -> u32 {
+pub fn first_day() -> u32 {
     let mut v = [0u16; 2];
     let n = unsafe { GetLocaleInfoEx(None, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER, Some(&mut v)) };
     if n == 0 { 0 } else { v[0] as u32 % 7 }

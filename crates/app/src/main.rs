@@ -19,6 +19,7 @@ mod host;
 mod icons;
 mod island;
 mod launcher;
+mod cards;
 mod keep;
 mod look;
 mod menu;

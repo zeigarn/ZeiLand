@@ -7,12 +7,12 @@ use zei_shell::Win;
 
 use crate::{cx::Cx, host::{self, KeyPress, Raw}, tr, ui::{Button, Pointer}};
 
-pub struct Script { steps: std::vec::IntoIter<String>, pub next: Instant, at: (f32, f32), over: isize, pub shots: Vec<(Rect, String)>, pub opens: Vec<String> }
+pub struct Script { steps: std::vec::IntoIter<String>, pub next: Instant, at: (f32, f32), over: isize, down: bool, pub shots: Vec<(Rect, String)>, pub opens: Vec<String> }
 
 impl Script {
     pub fn new(text: &str) -> Script {
         let steps: Vec<String> = text.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
-        Script { steps: steps.into_iter(), next: Instant::now() + Duration::from_millis(100), at: (0.0, 0.0), over: 0, shots: vec![], opens: vec![] }
+        Script { steps: steps.into_iter(), next: Instant::now() + Duration::from_millis(100), at: (0.0, 0.0), over: 0, down: false, shots: vec![], opens: vec![] }
     }
 
     /// Does what is due. True at the end.
@@ -23,7 +23,9 @@ impl Script {
             let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
             if let ("m", [x, y, ..]) = (what, n.as_slice()) {
                 self.at = (*x, *y);
-                let over = windows.iter().rev().find(|w| w.1.contains(vec2(*x, *y))).map_or(0, |w| w.0);
+                host::AT.set(vec2(*x, *y));
+                // As with Windows, the window it was pressed in keeps it until it is let go of.
+                let over = if self.down { self.over } else { windows.iter().rev().find(|w| w.1.contains(vec2(*x, *y))).map_or(0, |w| w.0) };
                 if over != self.over && self.over != 0 { host::push(Raw::Pointer(self.over, Pointer::Leave)); }
                 self.over = over;
             }
@@ -31,6 +33,7 @@ impl Script {
             let at = vec2(self.at.0 - area.x, self.at.1 - area.y);
             let point = |p: Pointer| host::push(Raw::Pointer(self.over, p));
             let last = windows.last().map_or(0, |w| w.0);
+            match what { "d" => self.down = true, "u" => self.down = false, _ => {} }
             match what {
                 "m" => point(Pointer::Move(at)),
                 "d" => point(Pointer::Down(Button::Left, at)),

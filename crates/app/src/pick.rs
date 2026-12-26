@@ -6,6 +6,7 @@ use windows::{Win32::{System::Com::*, UI::Shell::{Common::COMDLG_FILTERSPEC, *}}
 
 /// One to read. `kind` is the ending, without the dot.
 pub fn open(title: &str, kind: &'static str, done: impl FnOnce(Option<PathBuf>) + Send + 'static) { ask(title, kind, None, done); }
+pub fn open_picture(title: &str, done: impl FnOnce(Option<PathBuf>) + Send + 'static) { ask(title, "jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif;*.heic;*.avif", None, done); }
 /// A place for a new one, with a name to begin with.
 pub fn save(title: &str, kind: &'static str, name: String, done: impl FnOnce(Option<PathBuf>) + Send + 'static) { ask(title, kind, Some(name), done); }
 

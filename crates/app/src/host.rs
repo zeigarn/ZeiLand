@@ -93,6 +93,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 let _ = ScreenToClient(h, &mut p);
                 pointer(Pointer::Wheel(vec2(p.x as f32, p.y as f32), (wp.0 >> 16) as i16 as f32 / 120.0));
             }
+            // A card stays under every window, whoever wants to lift it; only we do.
+            WM_WINDOWPOSCHANGING if LOW.with_borrow(|l| l.contains(&id)) => { let p = &mut *(lp.0 as *mut WINDOWPOS); if p.flags & SWP_NOZORDER == Default::default() && !LIFT.get() { p.hwndInsertAfter = HWND_BOTTOM; } return LRESULT(0); }
             WM_MOUSEACTIVATE => {
                 let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
                 return LRESULT(if ex & WS_EX_NOACTIVATE.0 != 0 { MA_NOACTIVATE } else { MA_ACTIVATE } as isize);
@@ -141,6 +143,16 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         DefWindowProcW(h, m, wp, lp)
     }
 }
+
+thread_local! {
+    static LOW: RefCell<std::collections::HashSet<isize>> = RefCell::default();
+    static LIFT: Cell<bool> = const { Cell::new(false) };
+    /// The pretended pointer of the stage.
+    pub static AT: Cell<zei_core::Vec2> = const { Cell::new(zei_core::Vec2::ZERO) };
+}
+
+/// The window has the keyboard.
+pub fn has_keys(h: isize) -> bool { on_stage() || unsafe { GetForegroundWindow() }.0 as isize == h }
 
 const CLASS: PCWSTR = w!("ZeiLand");
 
@@ -206,7 +218,19 @@ impl Window {
         self.dirty = true;
         self.last = None;
         if on_stage() { return; }
-        unsafe { let _ = SetWindowPos(self.h(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+        let low = LOW.with_borrow(|l| l.contains(&self.hwnd));
+        unsafe { let _ = SetWindowPos(self.h(), Some(if low { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+    }
+    /// Lies on the desktop, under all windows, from now on.
+    pub fn lie_low(&self) { LOW.with_borrow_mut(|l| l.insert(self.hwnd)); }
+    /// When the desktop itself comes to the front (Win+D) it covers what lies on it: then up over it, else down again.
+    pub fn lift(&self, up: bool) {
+        LIFT.set(true);
+        unsafe {
+            let _ = SetWindowPos(self.h(), Some(if up { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if !up { let _ = SetWindowPos(self.h(), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        }
+        LIFT.set(false);
     }
     pub fn hide(&mut self) {
         if !self.visible { return; }
@@ -251,7 +275,7 @@ impl Window {
     }
 }
 
-impl Drop for Window { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.h()); } } }
+impl Drop for Window { fn drop(&mut self) { let _ = LOW.try_with(|l| l.borrow_mut().remove(&self.hwnd)); unsafe { let _ = DestroyWindow(self.h()); } } }
 
 /// How other threads wake this one: a message in the channel and a flag Windows can wait for.
 pub struct Mail<T> { sender: mpsc::Sender<T>, receiver: mpsc::Receiver<T>, wake: Wake }
@@ -299,7 +323,7 @@ pub fn keep_screen_on(who: Awake, on: bool) {
 }
 
 /// Where the pointer is on the desktop.
-pub fn pointer() -> zei_core::Vec2 { let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } vec2(p.x as f32, p.y as f32) }
+pub fn pointer() -> zei_core::Vec2 { if on_stage() { return AT.get(); } let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } vec2(p.x as f32, p.y as f32) }
 
 /// Handles what Windows has for this thread. False: the program should end.
 pub fn pump() -> bool {

@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 
 use windows::{
-    Win32::Graphics::{Direct2D::{Common::*, *}, DirectWrite::DWRITE_TEXT_METRICS},
+    Win32::Graphics::{Direct2D::{Common::*, *}, DirectWrite::{DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_METRICS}},
     core::Result,
 };
 use windows_numerics::{Matrix3x2, Vector2};
@@ -342,6 +342,24 @@ impl Painter<'_> {
 }
 
 impl Gpu {
+    /// Where the cursor stands before the letter `at` (counted as Windows counts, in UTF-16): its top and its height.
+    pub fn caret(&self, text: &str, style: &TextStyle, width: f32, at: u32) -> (Vec2, f32) {
+        let style = TextStyle { align: Align::Left, ..*style };
+        // An empty text has a cursor all the same.
+        let Ok(layout) = self.0.fonts.borrow_mut().layout(if text.is_empty() { " " } else { text }, &style, width, 4000.0) else { return (Vec2::ZERO, style.size) };
+        let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        unsafe { let _ = layout.HitTestTextPosition(at, false, &mut x, &mut y, &mut m); }
+        (vec2(x, y), if m.height > 0.0 { m.height } else { style.size * 1.25 })
+    }
+    /// The letter at a point of the text, or the one after it on its right half.
+    pub fn letter_at(&self, text: &str, style: &TextStyle, width: f32, p: Vec2) -> u32 {
+        let style = TextStyle { align: Align::Left, ..*style };
+        let Ok(layout) = self.0.fonts.borrow_mut().layout(text, &style, width, 4000.0) else { return 0 };
+        let (mut after, mut inside, mut m) = (Default::default(), Default::default(), DWRITE_HIT_TEST_METRICS::default());
+        unsafe { let _ = layout.HitTestPoint(p.x, p.y, &mut after, &mut inside, &mut m); }
+        m.textPosition + if after.as_bool() { m.length } else { 0 }
+    }
+
     /// The size of a text; with several lines, wrapped at `width`.
     pub fn measure(&self, text: &str, style: &TextStyle, width: f32) -> Vec2 {
         if text.is_empty() { return Vec2::ZERO; }

@@ -106,9 +106,10 @@ pub fn row(ui: &mut Ui, key: Id, r: Rect, chosen: bool) -> Touch {
 
 /// What can be typed into. The text is kept as characters, so the cursor never stands inside one.
 #[derive(Default, Clone)]
-pub struct Field { chars: Vec<char>, cursor: usize, mark: Option<usize>, scroll: f32 }
+pub struct Field { chars: Vec<char>, cursor: usize, mark: Option<usize>, scroll: f32, /** Several lines. */ many: bool, /** Lines the cursor is still to go up or down. */ lines: i32 }
 
 impl Field {
+    pub fn many() -> Field { Field { many: true, ..Default::default() } }
     pub fn text(&self) -> String { self.chars.iter().collect() }
     pub fn is_empty(&self) -> bool { self.chars.is_empty() }
     pub fn set(&mut self, s: &str) { self.chars = s.chars().collect(); self.cursor = self.chars.len(); self.mark = None; }
@@ -124,7 +125,7 @@ impl Field {
     pub fn insert(&mut self, s: &str) {
         self.cut();
         // A field is no place for a whole document: measuring it for every frame would stop everything.
-        for c in s.chars().take(2000usize.saturating_sub(self.chars.len())).map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()) { self.chars.insert(self.cursor, c); self.cursor += 1; }
+        for c in s.chars().take(2000usize.saturating_sub(self.chars.len())).map(|c| if c == '\t' || c == '\n' && !self.many { ' ' } else { c }).filter(|c| !c.is_control() || *c == '\n').collect::<Vec<_>>() { self.chars.insert(self.cursor, c); self.cursor += 1; }
     }
     pub fn typed(&mut self, c: char) -> bool {
         if c.is_control() { return false; }
@@ -139,6 +140,13 @@ impl Field {
             else { while i < s.chars.len() && s.chars[i] != ' ' { i += 1; } while i < s.chars.len() && s.chars[i] == ' ' { i += 1; } }
             i
         };
+        if self.many {
+            match k.code {
+                0x0D => { self.insert("\n"); return true; }
+                0x26 | 0x28 => { if k.shift { self.mark.get_or_insert(self.cursor); } else { self.mark = None; } self.lines += if k.code == 0x26 { -1 } else { 1 }; return true; }
+                _ => {}
+            }
+        }
         let (n, old) = (self.chars.len(), self.cursor);
         let to = match (k.code, k.ctrl) {
             (0x25, false) => self.range().filter(|_| !k.shift).map_or(old.saturating_sub(1), |r| r.0),
@@ -160,6 +168,55 @@ impl Field {
         if k.shift { self.mark.get_or_insert(old); } else { self.mark = None; }
         self.cursor = to;
         true
+    }
+
+    /// A sheet to write on: the lines break at its edge, and it scrolls when there are more than fit.
+    pub fn draw_many(&mut self, ui: &mut Ui, cx: &mut Cx, key: Id, r: Rect, style: &TextStyle, hint: &str, focused: bool) -> Touch {
+        let text = self.text();
+        // DirectWrite counts in UTF-16.
+        let wide = |chars: &[char]| chars.iter().map(|c| c.len_utf16() as u32).sum::<u32>();
+        let narrow = |chars: &[char], n: u32| { let mut at = 0; chars.iter().position(|c| { let here = at; at += c.len_utf16() as u32; here >= n }).unwrap_or(chars.len()) };
+        let t = ui.touch(key, r);
+        let gpu = cx.gpu.clone();
+        let (mut at, mut tall) = gpu.caret(&text, style, r.w, wide(&self.chars[..self.cursor]));
+        if self.lines != 0 {
+            let to = vec2(at.x, at.y + tall * (0.5 + self.lines as f32));
+            self.lines = 0;
+            self.cursor = narrow(&self.chars, gpu.letter_at(&text, style, r.w, to));
+            (at, tall) = gpu.caret(&text, style, r.w, wide(&self.chars[..self.cursor]));
+        }
+        let all = gpu.measure(&text, style, r.w).y;
+        if t.wheel != 0.0 { self.scroll = (self.scroll - t.wheel * 40.0).clamp(0.0, (all - r.h).max(0.0)); }
+        if t.held && focused {
+            let p = ui.mouse();
+            let i = narrow(&self.chars, gpu.letter_at(&text, style, r.w, vec2(p.x - r.x, p.y - r.y + self.scroll)));
+            if t.drag.is_none() { self.mark = Some(i); }
+            self.cursor = i;
+            (at, tall) = gpu.caret(&text, style, r.w, wide(&self.chars[..self.cursor]));
+        }
+        if focused && t.wheel == 0.0 { self.scroll = self.scroll.clamp((at.y + tall - r.h).max(0.0), at.y.max(0.0)); }
+        ui.clip(r.inset(-2.0));
+        if self.chars.is_empty() { let c = ui.faint(); ui.text(hint, r, &TextStyle { color: c, ..*style }); }
+        if let Some((a, b)) = self.range() {
+            // One bar for each line it runs over.
+            let (mut p, h) = gpu.caret(&text, style, r.w, wide(&self.chars[..a]));
+            let (end, _) = gpu.caret(&text, style, r.w, wide(&self.chars[..b]));
+            for _ in 0..60 {
+                let last = p.y + h * 0.5 > end.y;
+                let x = if last { end.x } else { r.w };
+                ui.round(rect(r.x + p.x, r.y + p.y - self.scroll, (x - p.x).max(3.0), h), 3.0, BLUE.alpha(0.4));
+                if last { break; }
+                p = vec2(0.0, p.y + h);
+            }
+        }
+        ui.text(&text, rect(r.x, r.y - self.scroll, r.w, 4000.0), style);
+        if focused {
+            let ms = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() % 1060;
+            if ms < 530 { ui.round(rect(r.x + at.x - 0.9, r.y + at.y - self.scroll + 1.0, 1.8, tall - 2.0), 0.9, BLUE); }
+            cx.redraw_in((530 - ms % 530) as u64);
+        }
+        ui.unclip();
+        t
     }
 
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, key: Id, r: Rect, style: &TextStyle, hint: &str, focused: bool) {

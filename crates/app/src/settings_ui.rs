@@ -8,15 +8,15 @@ use crate::{combos, cx::{Action, At, Cx, Room, View}, host::KeyPress, scenes, se
 
 const SIDE: f32 = 60.0;
 const W: f32 = 860.0;
-const H: f32 = 640.0;
+const H: f32 = 676.0;
 const LEFT: f32 = 216.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
-pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Windows, Scenes, Day, Search, Shortcuts, Display, About }
+pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Windows, Cards, Scenes, Day, Search, Shortcuts, Display, About }
 
-pub const PAGES: [(Page, char, u32, &str, &str); 13] = [
+pub const PAGES: [(Page, char, u32, &str, &str); 14] = [
     (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
-    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Windows, icon::APP_WINDOW, 0x32ADE6, "Pencereler", "Windows"), (Page::Scenes, icon::MOON_STARS, 0xBF5AF2, "Modlar", "Scenes"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
+    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Windows, icon::APP_WINDOW, 0x32ADE6, "Pencereler", "Windows"), (Page::Cards, icon::CARDS, 0xFFCC00, "Masaüstü kartları", "Desktop cards"), (Page::Scenes, icon::MOON_STARS, 0xBF5AF2, "Modlar", "Scenes"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
     (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
 ];
 
@@ -404,6 +404,23 @@ impl SettingsView {
         }
     }
 
+    fn cards(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group("");
+        if f.toggle(tr("Kartları göster", "Show the cards"), tr("Pencerelerin altında, masaüstünde dururlar. Sürükleyerek taşı, sağ tıklayarak boyutunu değiştir.", "They lie on the desktop, under all windows. Drag one to move it, right-click to change its size."), &mut s.show_cards) { f.cx.act(Action::Cards); }
+        f.group(tr("Ekle", "Add"));
+        for (k, glyph, colour, turkish, english) in crate::cards::KINDS {
+            let n = s.cards.iter().filter(|c| c.kind == k).count();
+            let there = match n { 0 => String::new(), 1 => tr("Masaüstünde", "On the desktop").into(), n => format!("{n} {}", tr("tane masaüstünde", "on the desktop")) };
+            let title = tr(turkish, english);
+            if !f.shows(title, &there) { continue; }
+            let r = f.line(title, &there);
+            f.ui.squircle(Rect::centered(vec2(r.right() - 108.0, r.cy()), 24.0, 24.0), 6.5, rgb(colour));
+            f.ui.icon(glyph, vec2(r.right() - 108.0, r.cy()), 15.0, WHITE, Face::IconFill);
+            if plain_button(f.ui, id(("card less", k as u8)), vec2(r.right() - 62.0, r.cy()), 14.0, icon::MINUS, Face::IconBold).click && let Some(c) = s.cards.iter().rev().find(|c| c.kind == k) { let n = c.id; f.cx.act(Action::Do(Box::new(move |cx| crate::cards::remove(cx, n)))); }
+            if plain_button(f.ui, id(("card more", k as u8)), vec2(r.right() - 20.0, r.cy()), 16.0, icon::PLUS_CIRCLE, Face::IconFill).click { f.cx.act(Action::Do(Box::new(move |cx| crate::cards::add(cx, k)))); }
+        }
+    }
+
     fn windows(&mut self, f: &mut Form, s: &mut Settings) {
         // The program one came for stands first.
         let chosen = f.cx.settings_program.clone();
@@ -489,7 +506,7 @@ impl SettingsView {
     fn page_of(&mut self, page: Page, f: &mut Form, s: &mut Settings) {
         match page {
             Page::General => self.general(f, s), Page::Dock => self.dock(f, s), Page::Bar => self.bar(f, s), Page::Island => self.island(f, s), Page::Player => self.player(f, s),
-            Page::Keys => self.keys(f, s), Page::Windows => self.windows(f, s), Page::Scenes => self.scenes(f, s), Page::Day => self.day(f, s), Page::Search => self.search(f, s), Page::Shortcuts => self.shortcuts(f, s), Page::Display => self.display(f, s), Page::About => self.about(f, s),
+            Page::Keys => self.keys(f, s), Page::Windows => self.windows(f, s), Page::Cards => self.cards(f, s), Page::Scenes => self.scenes(f, s), Page::Day => self.day(f, s), Page::Search => self.search(f, s), Page::Shortcuts => self.shortcuts(f, s), Page::Display => self.display(f, s), Page::About => self.about(f, s),
         }
     }
 

@@ -193,6 +193,18 @@ impl Windows {
     pub fn get(&self, h: isize) -> Option<&Win> { self.list.iter().find(|w| w.hwnd == h) }
 }
 
+/// The desktop itself was called to the front and lies over what stands at this point (Win+D does that).
+pub fn desktop_over(p: zei_core::Vec2) -> bool {
+    let is = |h: HWND| matches!(class_name(h).as_str(), "Progman" | "WorkerW");
+    unsafe { is(GetForegroundWindow()) && is(GetAncestor(WindowFromPoint(POINT { x: p.x as i32, y: p.y as i32 }), GA_ROOT)) }
+}
+/// The desktop is in front, or nothing is.
+pub fn on_desktop() -> bool { let h = unsafe { GetForegroundWindow() }; h.is_invalid() || matches!(class_name(h).as_str(), "Progman" | "WorkerW") }
+/// A window hides the whole free part of a screen: nothing under it is worth drawing.
+pub fn hides(list: &[Win], screen: isize, free: Rect) -> bool {
+    list.iter().any(|w| !w.minimized && w.screen == screen && { let r = seen_rect(w.hwnd); r.x <= free.x + 3.0 && r.y <= free.y + 3.0 && r.right() >= free.right() - 3.0 && r.bottom() >= free.bottom() - 3.0 })
+}
+
 pub fn activate(h: isize) {
     let h = hwnd(h);
     unsafe {

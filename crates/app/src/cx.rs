@@ -33,6 +33,8 @@ pub enum Event {
     Look(u32, crate::look::Found),
     /// The copy of the settings was written, or not; another one was read.
     Kept(bool), Brought(Option<Box<Settings>>),
+    /// The photo chosen for a card.
+    CardPhoto(u32, String),
     /// What a program offers in its menu.
     Jumps(String, zei_shell::jumps::Jumps),
 }
@@ -79,6 +81,8 @@ pub enum Action {
     /// Moves or sizes such a picture's window; None closes it.
     PlacePin(isize, Option<Rect>),
     EndOffer,
+    /// The cards on the desktop were changed or moved.
+    Cards,
     Do(Box<dyn FnOnce(&mut Cx)>),
 }
 
@@ -91,6 +95,8 @@ pub struct ScreenState {
     pub bright_top: bool,
     /// A program's window lies over the dock's place.
     pub covered: bool,
+    /// A window hides all of the desktop.
+    pub hidden: bool,
 }
 
 pub struct Cx {
@@ -296,6 +302,17 @@ impl Cx {
         let image = make().and_then(|p| self.gpu.image(&p).ok());
         self.icons.insert(name.to_owned(), image.clone());
         image
+    }
+    pub fn poster(&self) -> std::sync::Arc<dyn Fn(Event) + Send + Sync> { self.post.clone() }
+    /// A picture file, no larger than `most`; read on a thread of its own, so it comes a moment later.
+    pub fn picture_file(&mut self, path: &str, most: u32) -> Option<Image> {
+        let key = format!("photo:{most}:{path}");
+        if let Some(i) = self.icons.get(&key) { return i.clone(); }
+        if self.asked.insert(key.clone()) {
+            let (post, path) = (self.post.clone(), path.to_owned());
+            zei_shell::util::worker("photo", move || post(Event::Icon(key, std::fs::read(path).ok().and_then(|b| zei_gfx::decode_bytes(&b, most).ok()))));
+        }
+        None
     }
     pub fn has_picture(&self, name: &str) -> bool { self.icons.contains_key(name) }
     /// The same with the colour that stands out in it.

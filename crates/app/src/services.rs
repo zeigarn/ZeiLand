@@ -640,6 +640,7 @@ pub fn command(cx: &mut Cx, key: &str) {
             if cx.open.contains(&Panel::Overview) { cx.act(Action::Hide(Panel::Overview)); } else { cx.overview_app = Some(app); cx.act(Action::Show(Panel::Overview, at)); }
         },
         "drawer" => crate::keep::drawer(cx),
+        "cards" => crate::settings_ui::open_at(cx, crate::settings_ui::Page::Cards),
         "arrange" => crate::keep::arrange(cx),
         "reopen" => crate::keep::reopen(cx),
         "symbols" => { cx.search_for = Some(":".into()); let at = cx.middle_of(cx.screen_in_use()); cx.act(Action::Show(Panel::Launcher, at)); }

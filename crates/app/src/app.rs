@@ -15,7 +15,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Role { Dock, Bar, Island, Tip, Aod, Corner(usize), Pin, Offer, Panel(Panel) }
+enum Role { Dock, Bar, Island, Tip, Aod, Corner(usize), Pin, Offer, /** On the desktop, by its number. */ Card(u32), Panel(Panel) }
 
 struct Slot {
     role: Role,
@@ -55,7 +55,7 @@ pub struct Program {
     script: Option<crate::script::Script>,
     idle: Option<Idle>,
     /// The screen a game or film fills, and all screens where something does.
-    full: Option<isize>, filled: Vec<isize>,
+    full: Option<isize>, filled: Vec<isize>, /** The cards lie over the desktop, which is in front. */ lifted: bool,
     /// When to see whether something else is chosen in Explorer.
     look_at: Option<Instant>,
     /// The window dragged with the Windows key.
@@ -126,7 +126,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -311,7 +311,7 @@ impl Program {
                 let (x, y) = (if c % 2 == 0 { info.area.x } else { info.area.right() - 2.0 }, if c < 2 { info.area.y } else { info.area.bottom() - 2.0 });
                 add(&mut self.slots, Role::Corner(c), "ZeiLand Corner", rect(x, y, 2.0, 2.0), Box::new(Corner), None)?;
             }
-            self.cx.screens.push(ScreenState { info, wall, small: None, bright_top: false, covered: false });
+            self.cx.screens.push(ScreenState { info, wall, small: None, bright_top: false, covered: false, hidden: false });
         }
         if let Some((screen, area)) = self.island_place() {
             let k = self.cx.screens[screen].info.scale;
@@ -325,7 +325,33 @@ impl Program {
         for s in &self.slots { if matches!(s.role, Role::Corner(_)) && s.window.visible { s.window.to_top(); } }
         self.refresh_at.get_or_insert(Instant::now() + Duration::from_millis(100));
         for s in panels { s.window.to_top(); self.slots.push(s); }
+        self.lay_cards();
         Ok(())
+    }
+
+    /// The cards of the settings, each where it belongs; what is no longer among them goes.
+    fn lay_cards(&mut self) {
+        let cards = if self.cx.settings.show_cards { self.cx.settings.cards.clone() } else { vec![] };
+        self.slots.retain(|s| !matches!(s.role, Role::Card(n) if !cards.iter().any(|c| c.id == n && c.screen as usize == s.screen)));
+        for c in cards {
+            let Some(info) = self.cx.screens.get(c.screen as usize).map(|s| s.info.clone()) else { continue };
+            let area = crate::cards::area(&c, info.area, info.scale);
+            if let Some(s) = self.slots.iter_mut().find(|s| s.role == Role::Card(c.id)) { s.window.place(area); s.window.dirty = true; continue; }
+            // A note is written on; the others leave the keyboard where it is.
+            let kind = if c.kind == settings::CardKind::Note { Kind::Active } else { Kind::Passive };
+            let Ok(mut window) = Window::new(&self.cx.gpu, "ZeiLand Card", area, info.scale, kind, false) else { continue };
+            window.lie_low();
+            if !self.filled.contains(&info.handle) { window.show(); }
+            self.slots.push(Slot { role: Role::Card(c.id), window, view: Box::new(crate::cards::CardView::new(c.id)), screen: c.screen as usize, open: Spring::at(1.0), _strip: None, again: None, closed: None });
+        }
+    }
+
+    /// The desktop was called to the front, or something else is there again.
+    fn lift_cards(&mut self) {
+        let cards: Vec<&Slot> = self.slots.iter().filter(|s| matches!(s.role, Role::Card(_)) && s.window.visible).collect();
+        if cards.is_empty() || host::on_stage() { return; }
+        if self.lifted { if !wins::on_desktop() && !cards.iter().any(|s| host::has_keys(s.window.hwnd)) { for s in &cards { s.window.lift(false); } self.lifted = false; } }
+        else if cards.iter().any(|s| wins::desktop_over(s.window.area.center())) { for s in &cards { s.window.lift(true); } self.lifted = true; }
     }
 
     /// The screen the island is on and where its window stands there.
@@ -551,6 +577,13 @@ impl Program {
             "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
             "overview" | "guide" | "app-windows" | "screenshot" | "read-text" | "colour" | "control" | "work" | "game" | "evening" => { crate::services::command(&mut self.cx, name); self.redraw(); }
             "last" => { crate::keep::pretend_last_time(&mut self.cx); self.redraw(); }
+            c if c.starts_with("card:") => {
+                let (name, large) = c[5..].split_once(':').unwrap_or((&c[5..], ""));
+                if let Some(k) = crate::cards::KINDS.iter().find(|k| k.4.to_lowercase().starts_with(name)) { crate::cards::add(&mut self.cx, k.0); }
+                let size = match large { "small" => Some(settings::CardSize::Small), "wide" => Some(settings::CardSize::Wide), "large" => Some(settings::CardSize::Large), _ => None };
+                if let (Some(s), Some(n)) = (size, self.cx.settings.cards.last().map(|c| c.id)) { crate::cards::resize(&mut self.cx, n, s); }
+            }
+            "cards" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Cards),
             "windows" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Windows),
             "day" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Day), "keys" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Keys), "scenes" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Scenes),
             "aod" => self.cx.show_aod = true, "welcome" => self.cx.show_welcome = true, "light" => { self.cx.dark = false; self.redraw(); }
@@ -638,7 +671,7 @@ impl Program {
             self.set_keys();
             if full.is_some() { for p in self.cx.open.clone() { self.hide(p); } }
             for s in &mut self.slots {
-                if !matches!(s.role, Role::Dock | Role::Bar | Role::Island | Role::Corner(_)) { continue; }
+                if !matches!(s.role, Role::Dock | Role::Bar | Role::Island | Role::Corner(_) | Role::Card(_)) { continue; }
                 let covered = self.cx.settings.hide_in_fullscreen && self.cx.screens.get(s.screen).is_some_and(|c| self.filled.contains(&c.info.handle));
                 if covered { s.window.hide(); } else { s.window.show(); }
             }
@@ -651,6 +684,14 @@ impl Program {
             let bed = rect(a.x + a.w * 0.2, a.bottom() - size * 1.34 * s.info.scale, a.w * 0.6, size * 1.2 * s.info.scale);
             let covered = self.full.is_none() && self.cx.windows.list.iter().any(|w| !w.minimized && w.screen == s.info.handle && wins::seen_rect(w.hwnd).intersects(&bed));
             if covered != s.covered { s.covered = covered; }
+        }
+        self.lift_cards();
+        if self.slots.iter().any(|s| matches!(s.role, Role::Card(_))) {
+            for s in &mut self.cx.screens {
+                let hidden = !self.lifted && wins::hides(&self.cx.windows.list, s.info.handle, zei_shell::places::free_area_of(s.info.handle));
+                if s.hidden && !hidden { self.cx.again = Some(Instant::now()); }
+                s.hidden = hidden;
+            }
         }
         // Without a strip of its own at the top the island may make room for the window under it.
         let front = self.cx.windows.active;
@@ -666,7 +707,9 @@ impl Program {
             let live = {
                 let s = &self.slots[i];
                 if !s.window.visible || !s.window.dirty { continue; }
-                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_) | Role::Pin | Role::Offer) && s.view.live(&self.cx)
+                // Nobody can see it: it is drawn when the window over it goes.
+                if matches!(s.role, Role::Card(_)) && self.cx.screens.get(s.screen).is_some_and(|x| x.hidden) { continue; }
+                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_) | Role::Pin | Role::Offer | Role::Card(_)) && s.view.live(&self.cx)
             };
             let screen = self.slots[i].screen;
             let Some(info) = self.cx.screens.get(screen).map(|s| (s.wall.clone(), s.info.clone())) else { continue };
@@ -695,7 +738,7 @@ impl Program {
                 continue;
             }
             let kept = self.cx.again.take();
-            let _s = step(match s.role { Role::Dock => " dock", Role::Bar => " bar", Role::Island => " island", Role::Tip => " tip", Role::Aod => " aod", Role::Corner(_) => " corner", Role::Pin => " pin", Role::Offer => " offer", Role::Panel(_) => " panel" });
+            let _s = step(match s.role { Role::Dock => " dock", Role::Bar => " bar", Role::Island => " island", Role::Tip => " tip", Role::Aod => " aod", Role::Corner(_) => " corner", Role::Pin => " pin", Role::Offer => " offer", Role::Card(_) => " card", Role::Panel(_) => " panel" });
             let (region, again) = Self::paint(&mut self.cx, s, None, &behind, info.area, dt);
             s.again = std::mem::replace(&mut self.cx.again, kept);
             let scale = s.window.scale;
@@ -865,6 +908,7 @@ impl Program {
             },
             Raw::Char(h, c) => if let Some(i) = find(&self.slots, h) { self.slots[i].view.typed(c, &mut self.cx); self.slots[i].window.dirty = true; },
             Raw::Files(h, p) => { let files = host::dropped(); if let Some(i) = find(&self.slots, h) && !files.is_empty() { let k = self.slots[i].window.scale; self.slots[i].view.files(vec2(p.x / k, p.y / k), files, &mut self.cx); self.redraw(); } }
+            Raw::Focus(h, on) if find(&self.slots, h).is_some_and(|i| matches!(self.slots[i].role, Role::Card(_))) => { let _ = on; if let Some(i) = find(&self.slots, h) { self.slots[i].window.dirty = true; } }
             Raw::Focus(h, false) => if let Some(i) = find(&self.slots, h) && let Role::Panel(p) = self.slots[i].role && Self::kind(p) == Kind::Active {
                 // Gone to another window of ours (a menu over a panel) is not gone away.
                 let front = unsafe { GetForegroundWindow().0 as isize };
@@ -1006,6 +1050,7 @@ impl Program {
                 if let Some(i) = self.panel(Panel::Look) { self.slots[i].window.dirty = true; }
                 return;
             }
+            Event::CardPhoto(number, file) => { if let Some(c) = self.cx.settings.cards.iter_mut().find(|c| c.id == number) { c.text = file; self.cx.save(); self.redraw(); } }
             Event::Jumps(app, jumps) => {
                 let news = self.cx.jumps.insert(app.clone(), jumps.clone()) != Some(jumps);
                 let Some((_, front, at, up)) = self.cx.menu_app.clone().filter(|m| news && m.0 == app && self.cx.open.contains(&Panel::Menu)) else { return };
@@ -1095,6 +1140,7 @@ impl Program {
                     self.slots.last_mut().unwrap().window.show();
                 }
             }
+            Action::Cards => self.lay_cards(),
             Action::EndOffer => if self.cx.offered.is_none() { self.slots.retain(|s| s.role != Role::Offer); },
             Action::PlacePin(h, to) => match to {
                 Some(area) => if let Some(s) = self.slots.iter_mut().find(|s| s.window.hwnd == h) { s.window.place(area); s.window.dirty = true; },

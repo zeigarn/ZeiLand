@@ -55,6 +55,17 @@ impl Scene {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CardKind { #[default] Clock, Weather, Month, Tasks, System, Batteries, Player, Note, Photo, Search }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CardSize { #[default] Small, Wide, Large }
+
+/// A card on the desktop. Its place is in design units from the upper left corner of its screen; `text` is what a
+/// note says, or the file of a photo.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Card { pub id: u32, pub kind: CardKind, pub size: CardSize, pub screen: u32, pub x: i32, pub y: i32, pub text: String }
+
 /// Where a program's new windows go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Spot { #[default] Same, Left, Right, Middle, Whole }
@@ -142,6 +153,7 @@ pub struct Settings {
     pub drawer: Option<String>, pub drawer_height: f32, pub drawer_leaves: bool,
     /// After a restart: asks whether to open what was open.
     pub reopen_last: bool,
+    pub cards: Vec<Card>, pub show_cards: bool,
     pub search_files: bool, pub search_web: String,
     /// Emoji and signs used last, the newest first.
     pub symbols: Vec<String>,
@@ -184,7 +196,7 @@ impl Default for Settings {
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
             take_volume_keys: true, win_drag: true, quick_look: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
             scenes: [SceneKind::Work, SceneKind::Game, SceneKind::Evening].map(Scene::usual).to_vec(), scene_memory: Default::default(),
-            programs: Default::default(), sets: vec![], drawer: None, drawer_height: 0.55, drawer_leaves: true, reopen_last: true,
+            programs: Default::default(), sets: vec![], drawer: None, drawer_height: 0.55, drawer_leaves: true, reopen_last: true, cards: vec![], show_cards: true,
             search_files: true, search_web: "https://www.google.com/search?q=".into(), symbols: vec![],
             clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),
