@@ -1,0 +1,294 @@
+//! Windows' notifications: the list in its notification centre, and the moment a new one pops up.
+//!
+//! Windows does not tell programs outside its store when one arrives. But every toast it shows uncloaks a window of the
+//! shell's notification host: that is the moment to look at the list once. Nothing is polled, and toasts Windows holds
+//! back (do not disturb, full screen) are not reported as new either; `refresh` finds them in the list.
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    fmt,
+    sync::{Arc, Mutex, mpsc::channel},
+    time::{Duration, SystemTime},
+};
+
+use windows::{
+    Foundation::Size,
+    UI::Notifications::{
+        KnownNotificationBindings, NotificationKinds, UserNotification,
+        Management::{UserNotificationListener, UserNotificationListenerAccessStatus},
+    },
+    Win32::{
+        Foundation::{HWND, LPARAM, RPC_E_TIMEOUT, WPARAM},
+        System::{Com::IStream, WinRT::CreateStreamOverRandomAccessStream},
+        UI::{Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent}, WindowsAndMessaging::*},
+    },
+    core::Result,
+};
+use zei_core::{Pixels, Sink};
+
+use crate::{
+    picture,
+    sys::{Duty, OURS, Pump, class_name, from_filetime, lock, named, process_path, window_process},
+};
+
+/// One that is older when first seen was there before and went unnoticed.
+const FRESH: Duration = Duration::from_secs(30);
+
+/// What an operation of Windows comes to, within five seconds: its service may have died with the question.
+macro_rules! answer {
+    ($asked:expr) => {{
+        let asked = $asked?;
+        let (tx, rx) = channel();
+        asked.when(move |_| { let _ = tx.send(()); })?;
+        rx.recv_timeout(Duration::from_secs(5)).map_err(|_| RPC_E_TIMEOUT)?;
+        asked.GetResults()?
+    }};
+}
+const ICON: f32 = 64.0;
+
+#[derive(Clone, PartialEq)]
+pub struct Notification {
+    /// Windows' number for it, for `remove`.
+    pub id: u32,
+    /// The app that sent it, the way the taskbar knows it ("Brave", "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"), and
+    /// its name. Empty if Windows does not say.
+    pub app_id: String,
+    pub app: String,
+    /// Its first line, often who writes; then the others.
+    pub title: String,
+    pub body: Vec<String>,
+    pub at: SystemTime,
+    pub icon: Option<Arc<Pixels>>,
+}
+
+/// Says whose it is, not what it says: messages have no place in a log.
+impl fmt::Debug for Notification {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "Notification {{ {}, {:?}, {} lines }}", self.id, self.app_id, self.body.len() + 1) }
+}
+
+/// Whether Windows lets us read them (Settings, Privacy & security, Notifications).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    /// Not looked yet.
+    #[default]
+    Unknown,
+    /// The user has not been asked: `request_access`.
+    NotAsked,
+    Allowed,
+    Denied,
+    /// This Windows has no list to give, or its service does not answer.
+    Unavailable,
+}
+
+#[derive(Clone, Debug)]
+pub enum NotificationEvent {
+    /// Comes once at the start, and whenever it changes.
+    Access(Access),
+    /// A new one just popped up on the screen. The list has it already.
+    Arrived(Arc<Notification>),
+    /// The list is another.
+    Changed,
+}
+
+pub struct Notifications { shared: Arc<Mutex<State>>, pump: Pump<Order> }
+
+#[derive(Default)]
+struct State { access: Access, list: Arc<[Arc<Notification>]> }
+
+enum Order { Refresh, Request, Remove(u32), Clear }
+
+impl Notifications {
+    pub fn start(sink: Sink<NotificationEvent>) -> Notifications {
+        let shared = Arc::new(Mutex::new(State { access: Access::Unknown, list: [].into() }));
+        let theirs = shared.clone();
+        Notifications { shared, pump: Pump::start("notifications", move |window| Watcher::new(window, theirs, sink)) }
+    }
+
+    pub fn access(&self) -> Access { lock(&self.shared).access }
+    /// Has Windows ask the user, if it has not yet. The answer comes as `Access`.
+    pub fn request_access(&self) { self.pump.send(Order::Request); }
+
+    /// The newest first.
+    pub fn list(&self) -> Arc<[Arc<Notification>]> { lock(&self.shared).list.clone() }
+    /// Reads the list again. Before it is shown: nobody says when one is taken away elsewhere or comes in silence.
+    pub fn refresh(&self) { self.pump.send(Order::Refresh); }
+
+    /// Takes it out of Windows' notification centre, too.
+    pub fn remove(&self, id: u32) { self.pump.send(Order::Remove(id)); }
+    pub fn clear(&self) { self.pump.send(Order::Clear); }
+}
+
+// ---- On its thread -----------------------------------------------------------------------------
+
+const POPPED_UP: u32 = OURS;
+
+thread_local! { static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) }; }
+
+struct Watcher {
+    shared: Arc<Mutex<State>>,
+    sink: Sink<NotificationEvent>,
+    hook: HWINEVENTHOOK,
+    /// The ones that are not new any more.
+    seen: HashSet<u32>,
+    icons: HashMap<String, Option<Arc<Pixels>>>,
+}
+
+impl Watcher {
+    fn new(window: HWND, shared: Arc<Mutex<State>>, sink: Sink<NotificationEvent>) -> Watcher {
+        WINDOW.set(window);
+        // The hook first: what comes while the list is read makes a message, which waits.
+        let hook = unsafe { SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, None, Some(uncloaked), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
+        let mut w = Watcher { shared, sink, hook, seen: HashSet::new(), icons: HashMap::new() };
+        w.read();
+        w.seen = lock(&w.shared).list.iter().map(|n| n.id).collect();
+        w
+    }
+
+    /// Reads Windows' list into ours. When that fails, ours stays as it is.
+    fn read(&mut self) {
+        let access = access();
+        let list = match access {
+            Access::Allowed => self.current().ok(),
+            _ => Some(vec![]),
+        };
+        let (new_access, changed) = {
+            let mut state = lock(&self.shared);
+            let new_access = std::mem::replace(&mut state.access, access) != access;
+            let changed = list.as_ref().is_some_and(|l| *l.as_slice() != *state.list);
+            if let Some(l) = list && changed { state.list = l.into(); }
+            (new_access, changed)
+        };
+        if new_access { (self.sink)(NotificationEvent::Access(access)); }
+        if changed { (self.sink)(NotificationEvent::Changed); }
+    }
+
+    fn current(&mut self) -> Result<Vec<Arc<Notification>>> {
+        let all = answer!(UserNotificationListener::Current()?.GetNotificationsAsync(NotificationKinds::Toast));
+        let known = lock(&self.shared).list.clone();
+        let mut list = vec![];
+        // One that cannot be read is left out, the others are there.
+        for i in 0..all.Size()? {
+            let Ok(n) = all.GetAt(i) else { continue };
+            let Ok(id) = n.Id() else { continue };
+            // An app may put new words under the old number, so only what is the same is taken over.
+            let Some(new) = self.describe(id, &n) else { continue };
+            list.push(known.iter().find(|k| ***k == new).cloned().unwrap_or_else(|| Arc::new(new)));
+        }
+        list.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
+        Ok(list)
+    }
+
+    /// None if there is nothing in it to read.
+    fn describe(&mut self, id: u32, n: &UserNotification) -> Option<Notification> {
+        let visual = n.Notification().ok()?.Visual().ok()?;
+        // Apps with the old kind of toasts have no generic part; their first one is as good.
+        let part = KnownNotificationBindings::ToastGeneric().and_then(|kind| visual.GetBinding(&kind)).or_else(|_| visual.Bindings()?.GetAt(0)).ok()?;
+        let texts = part.GetTextElements().ok()?;
+        let mut lines = (0..texts.Size().ok()?).filter_map(|i| texts.GetAt(i).ok()?.Text().ok()).flat_map(|t| lines(&t.to_string_lossy()));
+        let title = lines.next()?;
+        let body = lines.collect();
+        let app = n.AppInfo().ok();
+        let app_id = app.as_ref().and_then(|a| a.AppUserModelId().ok()).map(|s| s.to_string_lossy()).unwrap_or_default();
+        let shown = app.and_then(|a| a.DisplayInfo().ok());
+        let name = shown.as_ref().and_then(|d| d.DisplayName().ok()).map(|s| s.to_string_lossy()).unwrap_or_default();
+        let at = n.CreationTime().ok().and_then(|t| from_filetime(t.UniversalTime as u64)).unwrap_or_else(SystemTime::now);
+        let icon = match self.icons.get(&app_id) {
+            Some(icon) => icon.clone(),
+            None => {
+                let icon = shown.and_then(|d| logo(&d).ok()).map(Arc::new);
+                self.icons.insert(app_id.clone(), icon.clone());
+                icon
+            }
+        };
+        Some(Notification { id, app_id, app: name, title, body, at, icon })
+    }
+
+    /// Tells about those that came since the last time one popped up.
+    fn popped_up(&mut self) {
+        self.read();
+        let list = lock(&self.shared).list.clone();
+        for new in arrived(&mut self.seen, &list, SystemTime::now()) { (self.sink)(NotificationEvent::Arrived(new)); }
+    }
+}
+
+impl Duty for Watcher {
+    type Order = Order;
+
+    fn message(&mut self, message: u32, _: WPARAM, _: LPARAM) { if message == POPPED_UP { self.popped_up(); } }
+
+    fn order(&mut self, order: Order) {
+        let listener = UserNotificationListener::Current();
+        match order {
+            Order::Refresh => {}
+            Order::Request => {
+                // It may take the user minutes to answer; the thread has other things to do until then.
+                let window = WINDOW.get().0 as isize;
+                let asked = listener.and_then(|l| l.RequestAccessAsync()).and_then(|a| a.when(move |_| {
+                    let _ = unsafe { PostMessageW(Some(crate::sys::hwnd(window)), POPPED_UP, WPARAM(0), LPARAM(0)) };
+                }));
+                if asked.is_ok() { return; }
+            }
+            Order::Remove(id) => { let _ = listener.and_then(|l| l.RemoveNotification(id)); }
+            Order::Clear => { let _ = listener.and_then(|l| l.ClearNotifications()); }
+        }
+        self.read();
+    }
+}
+
+impl Drop for Watcher { fn drop(&mut self) { if !self.hook.is_invalid() { let _ = unsafe { UnhookWinEvent(self.hook) }; } } }
+
+unsafe extern "system" fn uncloaked(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+    let toast = object == OBJID_WINDOW.0 && class_name(h) == "Windows.UI.Core.CoreWindow"
+        && process_path(window_process(h)).is_some_and(|p| named(&p, "ShellExperienceHost"));
+    if toast { let _ = unsafe { PostMessageW(Some(WINDOW.get()), POPPED_UP, WPARAM(0), LPARAM(0)) }; }
+}
+
+fn access() -> Access {
+    match UserNotificationListener::Current().and_then(|l| l.GetAccessStatus()) {
+        Ok(UserNotificationListenerAccessStatus::Allowed) => Access::Allowed,
+        Ok(UserNotificationListenerAccessStatus::Denied) => Access::Denied,
+        Ok(_) => Access::NotAsked,
+        Err(_) => Access::Unavailable,
+    }
+}
+
+/// The new ones, the oldest first. `seen` has all of `list` afterwards, and nothing that has gone.
+fn arrived(seen: &mut HashSet<u32>, list: &[Arc<Notification>], now: SystemTime) -> Vec<Arc<Notification>> {
+    let new = list.iter().rev().filter(|n| !seen.contains(&n.id) && now.duration_since(n.at).unwrap_or_default() < FRESH).cloned().collect();
+    *seen = list.iter().map(|n| n.id).collect();
+    new
+}
+
+fn lines(text: &str) -> Vec<String> { text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect() }
+
+fn logo(of: &windows::ApplicationModel::AppDisplayInfo) -> Result<Pixels> {
+    let stream = answer!(of.GetLogo(Size { Width: ICON, Height: ICON })?.OpenReadAsync());
+    let stream: IStream = unsafe { CreateStreamOverRandomAccessStream(&stream)? };
+    Ok(picture::decode_stream(&stream, ICON as u32 * 2)?.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(id: u32, second: u64) -> Arc<Notification> {
+        Arc::new(Notification { id, app_id: "a".into(), app: "A".into(), title: "secret".into(), body: vec![], at: crate::sys::from_ms(second * 1000), icon: None })
+    }
+
+    #[test]
+    fn what_is_new() {
+        let now = crate::sys::from_ms(100_000);
+        let mut seen = HashSet::from([1, 9]);
+        let list = [one(4, 99), one(3, 98), one(2, 10), one(1, 97)]; // 2 came long ago, unnoticed
+        assert_eq!(arrived(&mut seen, &list, now).iter().map(|n| n.id).collect::<Vec<_>>(), [3, 4]);
+        assert!(arrived(&mut seen, &list, now).is_empty());
+        assert_eq!(seen, HashSet::from([1, 2, 3, 4]), "9 has gone");
+        assert_eq!(arrived(&mut seen, &[one(5, 101)], now).len(), 1, "a clock a little ahead");
+    }
+
+    #[test]
+    fn words() {
+        assert_eq!(lines(" a \r\n\n b"), ["a", "b"]);
+        assert!(!format!("{:?}", one(1, 1)).contains("secret"));
+    }
+}

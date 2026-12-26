@@ -297,8 +297,11 @@ version = "1.0.0-dev"
 dependencies = [
  "windows",
  "windows-core",
+ "zei-audio",
  "zei-core",
+ "zei-devices",
  "zei-gfx",
+ "zei-machine",
  "zei-shell",
 ]
 
