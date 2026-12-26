@@ -137,18 +137,25 @@ impl Hold {
 
     fn end(self) {
         let Some(z) = self.zone.filter(|_| self.moved) else { return };
-        // The borders nobody sees reach beyond the place.
         let mut now = RECT::default();
         if unsafe { GetWindowRect(h(self.window), &mut now) }.is_err() { return; }
+        if z.whole {
+            // It keeps its own size for later, and only has to stand on this screen to be maximised there.
+            let ((w, tall), a) = (size(&now), z.area);
+            let left = now.left.clamp(a.x as i32 - w / 2 + 1, (a.right() as i32 - w / 2 - 1).max(a.x as i32 - w / 2 + 1));
+            let top = now.top.clamp(a.y as i32, (a.bottom() as i32 - 40).max(a.y as i32));
+            return place(Job { window: self.window, to: RECT { left, top, right: left + w, bottom: top + tall }, sizes: false, restore: false, whole: true, grip: (0, 0) });
+        }
+        // The borders nobody sees reach beyond the place.
         let s = seen_rect(self.window);
         let (l, t, r, b) = (s.x as i32 - now.left, s.y as i32 - now.top, now.right - s.right() as i32, now.bottom - s.bottom() as i32);
         let a = z.area;
         let to = RECT { left: a.x as i32 - l, top: a.y as i32 - t, right: a.right() as i32 + r, bottom: a.bottom() as i32 + b };
-        if !z.whole && let Ok(mut all) = before().lock() {
+        if let Ok(mut all) = before().lock() {
             all.retain(|w, _| unsafe { IsWindow(Some(h(*w))) }.as_bool());
             all.insert(self.window, (to, self.free.unwrap_or(size(&self.start))));
         }
-        place(Job { window: self.window, to, sizes: true, restore: false, whole: z.whole, grip: (0, 0) });
+        place(Job { window: self.window, to, sizes: true, restore: false, whole: false, grip: (0, 0) });
     }
 }
 

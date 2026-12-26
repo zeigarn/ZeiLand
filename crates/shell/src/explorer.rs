@@ -28,8 +28,13 @@ pub fn has_keys() -> bool {
     }
 }
 
-/// The files chosen in the window in front, as paths. Asks Explorer: on a worker.
-pub fn chosen() -> Vec<PathBuf> { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); find(GetForegroundWindow()).unwrap_or_default() } }
+/// The files chosen in the window in front, as paths. Asks Explorer: on a worker. It is asked from a thread with
+/// windows of its own, whoever calls: to any other it does not answer ("the call is input-synchronous").
+pub fn chosen() -> Vec<PathBuf> {
+    let front = unsafe { GetForegroundWindow() }.0 as isize;
+    let ask = move || unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); find(HWND(front as _)).unwrap_or_default() };
+    std::thread::Builder::new().name("zei explorer".into()).spawn(ask).ok().and_then(|t| t.join().ok()).unwrap_or_default()
+}
 
 unsafe fn find(front: HWND) -> Result<Vec<PathBuf>> {
     unsafe {

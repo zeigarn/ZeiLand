@@ -11,9 +11,9 @@ Seni asla görev çubuksuz bırakmaz. Kapatınca, güncellenince, görev yöneti
 
 ## Neler yapar
 
-**Dock** — uygulamaların, imlecin altında büyüyen simgeler ve pencerelerin canlı önizlemesiyle. Sürükleyip sırala, dışarı sürükleyip çıkar, üstüne dosya bırak, orta tuşla yeni pencere aç. İstersen kendini gizler: her zaman ya da pencere gelince. Sonunda indirilenler ve geri dönüşüm kutusu durur.
+**Dock** — uygulamaların, imlecin altında büyüyen simgeler ve pencerelerin canlı önizlemesiyle. Sürükleyip sırala, dışarı sürükleyip çıkar, üstüne dosya bırak, orta tuşla yeni pencere aç; uygulamanın menüsünde son dosyaları durur. Yeni bildirim sayısını gösterir, pencereyi önizlemesinden tutup çıkarabilirsin. İstersen kendini gizler: her zaman ya da pencere gelince. Sonunda indirilenler ve geri dönüşüm kutusu durur.
 
-**Üst çubuk** — öndeki uygulama ve penceresi, öteki programların saat yanındaki simgeleri, hava, klavye dili, ses, ağ, pil, saat.
+**Üst çubuk** — öndeki uygulama ve penceresi, öteki programların saat yanındaki simgeleri, hava, klavye dili, ses, ağ, pil, sıradaki etkinliğin, bilgisayarın durumu, saat. İşaretleri sürükleyip istediğin sıraya koy.
 
 <img align="right" width="380" src="docs/images/island.png" alt="Açık ada ve çalar">
 
@@ -33,21 +33,33 @@ Seni asla görev çubuksuz bırakmaz. Kapatınca, güncellenince, görev yöneti
 
 <p align="center"><img src="docs/images/clipboard.png" alt="Pano rafı"></p>
 
-**Ayrıca** — canlı pencerelerle Alt+Tab, büyük saatli her zaman açık ekran, kablosuz fare, klavye ve kulaklıkların pili, işlemci sıcaklığı, en çok kaynak kullanan uygulamalar, açık ve koyu görünüm, Türkçe ve İngilizce.
+**Pencereler** — Win'e iki kez basınca bütün masaüstlerinin bütün pencereleri canlı olarak önüne serilir. Win'i basılı tutup pencereyi her yerinden sürükle; kenarlarda ya da Shift ile yerine oturur. Açık olanları bir düzen olarak kaydet, adını yazınca hepsi geri gelsin. Bir program, her şeyin üstüne yukarıdan kayan bir çekmecede durabilir.
+
+**Dosyalar** — Dosya Gezgini'nde Boşluk, seçili dosyanın içini gösterir: resim, film, ses, PDF, arşiv, kod. Dosyaları üst çubuğa bırak; başka yerde lazım olana kadar rafta beklerler.
+
+**Ekran görüntüsü** (PrintScreen) — bir pencere ya da ekranın bir parçası; ok, kutu, kalem, yazı, sıra numarası ve gizleme fırçasıyla. Resimdeki yazı kopyalanabilir, resim her şeyin üstüne iğnelenebilir.
+
+**Masaüstü kartları** — saat, hava, takvim, görevler, not, fotoğraf, bilgisayarın durumu. **Modlar** — çalışma, oyun, akşam: birkaç ayar birlikte değişir, birlikte geri döner.
+
+**Kullanım** — Codex ve Claude planından ne kadar kaldığı, bugün hangi programın ne kadar önde durduğu (sen açana kadar kapalı), GitHub günlerin, mola zamanı gelince bir haber. Başka programlar da adada konuşabilir: `ZeiLand.exe --say "Bitti" --text "Bütün testler geçti"`.
+
+<p align="center"><img width="640" src="docs/images/usage.png" alt="Ekran süresi ve sınırlar sayfası"></p>
+
+**Ayrıca** — canlı pencerelerle Alt+Tab, büyük saatli her zaman açık ekran, aramaya `:` yazarak emoji, klasöründen her gün yeni duvar kâğıdı, kablosuz fare, klavye ve kulaklıkların pili, işlemci sıcaklığı, açık ve koyu görünüm, Türkçe ve İngilizce. Her panel klavyeyle kullanılabilir ve ekran okuyucuyla okunur. Bütün tuşları görmek için Win'i basılı tut.
 
 <p align="center"><img width="640" src="docs/images/settings.png" alt="Açık görünümde ayarlar"></p>
 
 ## Kurulum
 
-[Sürümler](https://github.com/zeigarn/ZeiLand/releases) sayfasından `ZEIGARN-Setup-….exe` dosyasını indir. Kurulum dosyası kod imzalı değildir: Windows "Windows kişisel bilgisayarınızı korudu" derse **Ek bilgi → Yine de çalıştır**'ı seç. Güncellemeler uygun bir anda kendiliğinden kurulur; bu kapatılabilir.
+[Sürümler](https://github.com/zeigarn/ZeiLand/releases) sayfasından `ZEIGARN-Setup-….exe` dosyasını indir. Kurulum dosyası kod imzalı değildir: Windows "Windows kişisel bilgisayarınızı korudu" derse **Ek bilgi → Yine de çalıştır**'ı seç. Güncellemeler uygun bir anda kendiliğinden kurulur; bu kapatılabilir. Bilgisayarında açılamayan yeni sürüm kendiliğinden geri alınır.
 
 Windows 11 için yapıldı ve onda denendi. Eski sürümlerde açılır ama bazı parçaları çalışmaz.
 
 ## Bilmen iyi olur
 
-- **Sana dair hiçbir şey bilgisayardan çıkmaz.** ZeiLand yeni sürüm için GitHub'a bakar. Bunun dışında yalnızca sen istersen: seçtiğin şehrin havası ([Open-Meteo](https://open-meteo.com)), adresini girdiğin takvimler ve aramaya para tutarı yazdığında günün kurları.
+- **Sana dair hiçbir şey bilgisayardan çıkmaz.** ZeiLand yeni sürüm için GitHub'a bakar. Bunun dışında yalnızca sen istersen: seçtiğin şehrin havası ([Open-Meteo](https://open-meteo.com)), adresini girdiğin takvimler aramaya para tutarı yazdığında günün kurları ve adını girersen herkese açık GitHub sayfan.
 - **Her şey** `%LOCALAPPDATA%\ZeiLand` klasöründedir: ayarlar, görevler ve kayıtlar, pano geçmişi.
-- **Tam ekran oyunda** ZeiLand yoktur: pencere yok, klavye dinleyicisi yok, bütün tuşlar oyunun.
+- **Tam ekran oyunda** ZeiLand yoktur: pencere yok, klavye dinleyicisi yok, bütün tuşlar oyunun (tuşlarımızı orada da istemezsen).
 - **İşlemci sıcaklığı** yönetici yetkisi ve [PawnIO](https://pawnio.eu) sürücüsü ister; kurulum bunu önerir. Geri kalan her şey ikisi olmadan da çalışır.
 - **Kablosuz aygıtlar:** Logitech, Corsair ve SONiX alıcıları dışındakileri [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) okur; ayrı bir programdır, birlikte gelir.
 

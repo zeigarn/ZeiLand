@@ -19,17 +19,18 @@ enum Role { Dock, Bar, Island, Tip, Aod, Corner(usize), Pin, Offer, /** On the d
 
 /// Glass over the live screen is drawn again when something under it changes, but not because of its own last picture.
 #[derive(Default)]
-struct Calm { /** When it was drawn last. */ drew: Option<Instant>, /** One look more, in case something else changed just then. */ late: Option<Instant>, /** That look was the last picture. */ looked: bool }
+struct Calm { /** When it was drawn last. */ drew: Option<Instant>, /** One look more, in case something else changed just then. */ late: Option<Instant>, /** That look was the last picture. */ looked: bool, /** Where in its window the glass is, if not everywhere. */ glass: Option<Rect> }
 
 /// How far the blur of a glass reaches beyond it.
-const REACH: f32 = 90.0;
+const REACH: f32 = 64.0;
 /// How soon after a drawing Windows may report that very drawing as a change.
 const ECHO: Duration = Duration::from_millis(34);
 
 impl Calm {
     /// Whether these changes (on the desktop) are a reason to draw this window again.
     fn moved_by(&mut self, changed: &[Rect], area: Rect, scale: f32) -> bool {
-        let near: Vec<&Rect> = changed.iter().filter(|r| r.intersects(&area.inset(-REACH * scale))).collect();
+        let glass = self.glass.unwrap_or(area).inset(-REACH * scale);
+        let near: Vec<&Rect> = changed.iter().filter(|r| r.intersects(&glass)).collect();
         let fresh = self.drew.is_some_and(|t| t.elapsed() < ECHO);
         let own = |r: &&Rect| fresh && r.x >= area.x && r.y >= area.y && r.right() <= area.right() && r.bottom() <= area.bottom();
         if near.iter().any(|r| !own(r)) { (self.late, self.looked) = (None, false); return true; }
@@ -816,6 +817,7 @@ impl Program {
             let scale = s.window.scale;
             let w = &mut s.window;
             w.set_region(region.map(|r| r.times(scale)));
+            s.calm.glass = region.map(|r| r.times(scale).offset(w.area.x, w.area.y));
             s.calm.drew = Some(Instant::now());
             if again || opening { w.dirty = true; moving = true; s.calm.looked = false; } else { w.last = None; }
         }
@@ -1306,12 +1308,15 @@ mod tests {
         // Far away: nothing. Under it or close by: again.
         assert!(!c.moved_by(&[rect(0.0, 0.0, 500.0, 900.0)], area, 1.0) && c.late.is_none());
         assert!(c.moved_by(&[rect(1100.0, 300.0, 20.0, 20.0)], area, 1.0));
-        assert!(c.moved_by(&[rect(930.0, 300.0, 20.0, 20.0)], area, 1.0));
+        assert!(c.moved_by(&[rect(940.0, 300.0, 20.0, 20.0)], area, 1.0));
         // Just drawn: what lies within it may be its own picture. One more look later, but only one.
         c.drew = Some(Instant::now());
         assert!(!c.moved_by(&[area], area, 1.0) && c.late.is_some());
         (c.late, c.looked, c.drew) = (None, true, Some(Instant::now()));
         assert!(!c.moved_by(&[area], area, 1.0) && c.late.is_none());
         assert!(c.moved_by(&[area, rect(900.0, 300.0, 200.0, 20.0)], area, 1.0) && !c.looked);
+        // A wide window with a little glass in its middle cares only for that.
+        c = Calm { glass: Some(rect(1150.0, 350.0, 100.0, 100.0)), ..Calm::default() };
+        assert!(!c.moved_by(&[rect(1000.0, 200.0, 50.0, 400.0)], area, 1.0) && c.moved_by(&[rect(1200.0, 200.0, 50.0, 400.0)], area, 1.0));
     }
 }

@@ -77,7 +77,9 @@ impl Glass {
             rim: if dark { 0.40 } else { 0.7 }, rim_width: 1.2, inner: 0.03, ..Glass::bar(shape, dark)
         }
     }
-    pub fn hole(shape: Shape) -> Glass {
+    /// A little smaller than what is seen through it: nothing behind may show at the edges.
+    pub fn hole(mut shape: Shape) -> Glass {
+        (shape.rect, shape.radius) = (shape.rect.inset(1.0), (shape.radius - 1.0).max(0.0));
         Glass { cut: true, tint: BLACK, blur: 0.0, thickness: 0.0, dispersion: 0.0, rim: 0.0, shadow: 0.0, inner: 0.0, ..Glass::bar(shape, true) }
     }
     pub fn with(mut self, shape: Shape) -> Glass { self.shapes.push(shape); self }

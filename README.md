@@ -11,9 +11,9 @@ It never leaves you without a taskbar. Turning it off, closing it, updating it, 
 
 ## What it does
 
-**Dock** — your apps, magnified under the pointer, with live previews of their windows. Drag to arrange, drag away to remove, drop files onto it, middle-click for another window. Can hide by itself, always or under windows. The recycle bin and your downloads sit at the end.
+**Dock** — your apps, magnified under the pointer, with live previews of their windows. Drag to arrange, drag away to remove, drop files onto it, middle-click for another window; the menu of an app has its recent files. Counts of new notifications, windows pulled straight out of their preview. Can hide by itself, always or under windows. The recycle bin and your downloads sit at the end.
 
-**Menu bar** — the app in front and its window, the icons other programs keep beside the clock, weather, keyboard language, sound, network, battery, clock.
+**Menu bar** — the app in front and its window, the icons other programs keep beside the clock, weather, keyboard language, sound, network, battery, your next appointment, what the PC is doing, clock. Drag the signs into the order you like.
 
 <img align="right" width="380" src="docs/images/en/island.png" alt="The open island with the player">
 
@@ -33,21 +33,33 @@ It never leaves you without a taskbar. Turning it off, closing it, updating it, 
 
 <p align="center"><img src="docs/images/en/clipboard.png" alt="The clipboard shelf"></p>
 
-**And** — Alt+Tab with live windows, an always-on display with a large clock, batteries of wireless mice, keyboards and headsets, the processor's temperature, a list of the apps that use the most, light and dark, Turkish and English.
+**Windows** — press Win twice and every window of every desktop lies before you, live. Hold Win and drag a window from anywhere in it; at the edges, or with Shift, it falls into its place. Keep what is open as a set and bring it all back by its name. One program can live in a drawer that slides down over everything.
+
+**Files** — Space in Explorer looks into the chosen file: pictures, films, sound, PDF, archives, code. Drop files on the bar and they wait on a shelf until you need them somewhere else.
+
+**Screenshots** (PrintScreen) — a window or a part of the screen, with arrows, boxes, pens, words, numbers and a brush that hides; the text in a picture can be copied, and a picture can be pinned above everything.
+
+**Cards on the desktop** — clock, weather, calendar, tasks, notes, photos, what the PC is doing. **Scenes** — work, game, evening: several settings change together and go back together.
+
+**What is used up** — how much is left of your Codex and Claude plans, how long each program was in front today (off until you want it), your days on GitHub, a word when it is time for a break. Other programs can say something on the island: `ZeiLand.exe --say "Done" --text "All tests pass"`.
+
+<p align="center"><img width="640" src="docs/images/en/usage.png" alt="The page with screen time and limits"></p>
+
+**And** — Alt+Tab with live windows, an always-on display with a large clock, emoji by typing `:` in the search, a wallpaper folder with a new picture every day, batteries of wireless mice, keyboards and headsets, the processor's temperature, light and dark, Turkish and English. Every panel can be used from the keyboard and read by a screen reader. Hold Win to see all keys.
 
 <p align="center"><img width="640" src="docs/images/en/settings.png" alt="The settings in the light look"></p>
 
 ## Installing
 
-Download `ZEIGARN-Setup-….exe` from the [releases](https://github.com/zeigarn/ZeiLand/releases). The setup is not code-signed: if Windows says "Windows protected your PC", choose **More info → Run anyway**. Updates install themselves at a quiet moment; this can be turned off.
+Download `ZEIGARN-Setup-….exe` from the [releases](https://github.com/zeigarn/ZeiLand/releases). The setup is not code-signed: if Windows says "Windows protected your PC", choose **More info → Run anyway**. Updates install themselves at a quiet moment; this can be turned off. A new version that does not run on your PC is taken back by itself.
 
 Windows 11 is what it is made for and tested on. Older versions start, but parts of it stay dark.
 
 ## Good to know
 
-- **Nothing about you leaves the PC.** ZeiLand looks at GitHub for new versions. Only if you want them: the weather of a city you choose ([Open-Meteo](https://open-meteo.com)), calendars whose address you enter, and the day's exchange rates when you type an amount of money into the search.
+- **Nothing about you leaves the PC.** ZeiLand looks at GitHub for new versions. Only if you want them: the weather of a city you choose ([Open-Meteo](https://open-meteo.com)), calendars whose address you enter, the day's exchange rates when you type an amount of money into the search, and your public GitHub page if you enter your name there.
 - **Everything is in** `%LOCALAPPDATA%\ZeiLand`: settings, tasks and entries, the clipboard history.
-- **In a full-screen game** ZeiLand is gone: no window, no keyboard hook, every key belongs to the game.
+- **In a full-screen game** ZeiLand is gone: no window, no keyboard hook, every key belongs to the game (unless you want our keys there too).
 - **Processor temperature** needs administrator rights and the [PawnIO](https://pawnio.eu) driver, which the setup offers. Everything else works without either.
 - **Wireless devices** other than Logitech, Corsair and SONiX receivers are read by [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor), a separate program that comes along.
 
