@@ -128,7 +128,7 @@ impl Cx {
             while let Ok((key, source, tile)) = wanted.recv() { send(Event::Icon(key, crate::icons::load(&source, tile))); }
         });
         let mut settings = settings;
-        if crate::host::on_stage() { settings.weather_place.get_or_insert(zei_core::settings::Place { name: "İstanbul".into(), latitude: 41.0, longitude: 29.0 }); }
+        if crate::host::on_stage() { settings.weather_place.get_or_insert(zei_core::settings::Place { name: crate::tr("İstanbul", "Istanbul").into(), latitude: 41.0, longitude: 29.0 }); }
         let (mail, own) = (post.clone(), post.clone());
         let services = crate::services::Services::start(&settings, crate::host::on_stage(), data.clone(), move |n| post(Event::Services(n)));
         let mut agenda = crate::agenda::Agenda::new(&data, move |n| mail(Event::Agenda(n)));

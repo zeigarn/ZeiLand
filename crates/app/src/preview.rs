@@ -36,7 +36,7 @@ impl View for PreviewView {
         self.size = vec2(x - gap + pad, height + HEAD + pad * 2.0);
         let (w, h) = ((self.size.x + SIDE * 2.0) * k, (self.size.y + SIDE * 2.0) * k);
         let left = (at.x - w / 2.0).clamp(screen.area.x - (SIDE - 8.0) * k, screen.area.right() - w + (SIDE - 8.0) * k);
-        rect(left.round(), (at.y - h + SIDE * k).round(), w.round(), h.round())
+        rect(left.round(), (at.y - h + (SIDE - 8.0) * k).round(), w.round(), h.round())
     }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {

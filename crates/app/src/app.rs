@@ -82,6 +82,8 @@ pub fn run(args: &[String]) -> Result<()> {
     let settings = if args.iter().any(|a| a == "--fresh") { Settings::default() } else { Settings::load(if settings_file.exists() { &settings_file } else { &real }) };
     crate::set_english(match settings.language.as_deref() { Some(l) => l == "en", None => !windows_speaks_turkish() });
 
+    if args.iter().any(|a| a == "--en") { crate::set_english(true); }
+
     if !trying && start::elevate(args, &settings) { return Ok(()); }
 
     let gpu = Gpu::new(true)?;
@@ -95,7 +97,6 @@ pub fn run(args: &[String]) -> Result<()> {
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
     TRACE.store(args.iter().any(|a| a == "--trace"), std::sync::atomic::Ordering::Relaxed);
     if args.iter().any(|a| a == "--light") { p.cx.dark = false; }
-    if args.iter().any(|a| a == "--en") { crate::set_english(true); }
 
     let ear = host::listener()?;
     p.ear = ear;
@@ -306,7 +307,9 @@ impl Program {
         for s in &self.cx.screens {
             let (post, screen) = (self.mail.post(), s.info.clone());
             zei_shell::util::worker("wallpaper", move || {
-                let Ok(w) = wallpaper::read(&screen) else { return };
+                let Ok(mut w) = wallpaper::read(&screen) else { return };
+                // The stage may be given another picture, for the pictures we show to others.
+                if host::on_stage() && let Some(f) = std::env::args().find_map(|a| a.strip_prefix("--wall=").map(PathBuf::from)) { w.picture = Some(f); }
                 // Nothing behind glass needs more points than the screen has.
                 let picture = w.picture.as_ref().and_then(|f| decode(f, (screen.area.w.max(screen.area.h) * 1.5) as u32).ok());
                 post(Event::Wallpaper(screen.device, w, picture));
@@ -729,6 +732,7 @@ impl Program {
                     self.cx.settings.dock_pins = Some(apps::windows_pins(&self.cx.apps));
                     self.cx.save();
                 }
+                if let Some(p) = std::env::args().find_map(|a| a.strip_prefix("--pins=").map(str::to_owned)).filter(|_| host::on_stage()) { self.cx.settings.dock_pins = Some(p.split(',').map(str::to_owned).collect()); }
                 if host::on_stage() { crate::script::pretend_windows(&mut self.cx); } else { self.cx.windows.refresh(&self.cx.apps); self.look_around(); }
             }
             Event::Icon(key, px) => self.cx.got_icon(key, px),

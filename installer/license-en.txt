@@ -6,9 +6,12 @@ In short
   modify and share it, as long as the copyright and license notice stay.
 • The software is provided "AS IS", without warranty of any kind. The authors
   can't be held liable for any damage arising from its use.
-• Privacy: ZeiLand collects no personal data and sends nothing anywhere. It only
+• Privacy: ZeiLand collects no personal data and sends nothing anywhere. It
   connects to GitHub (api.github.com) to find out whether there's a new version;
-  this can be turned off in Settings → About → Update automatically.
+  this can be turned off in Settings → About → Update by itself. Apart from that
+  only when you want it: the weather if you choose a city (open-meteo.com), the
+  calendars whose address you add, and the day's rates when you type an amount of
+  money into the search (open.er-api.com).
 • For the CPU temperature, the PawnIO driver can optionally be installed. PawnIO is
   a separate open-source project (GPL-2.0, https://github.com/namazso/PawnIO) under
   its own license. Details are in THIRD-PARTY-NOTICES.txt in the install folder.

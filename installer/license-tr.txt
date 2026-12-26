@@ -6,9 +6,11 @@ Kısaca (Türkçe özet)
   değiştirebilir ve paylaşabilirsin; telif ve lisans notu korunmalıdır.
 • Yazılım "OLDUĞU GİBİ" sunulur; hiçbir garanti verilmez. Kullanımından doğan
   zararlardan yazarlar sorumlu tutulamaz.
-• Gizlilik: ZeiLand kişisel veri toplamaz ve hiçbir yere göndermez. Yalnızca yeni
-  sürüm olup olmadığını öğrenmek için GitHub'a (api.github.com) bağlanır;
-  bu, Ayarlar → Hakkında → Otomatik güncelle ile kapatılabilir.
+• Gizlilik: ZeiLand kişisel veri toplamaz ve hiçbir yere göndermez. Yeni sürüm
+  olup olmadığını öğrenmek için GitHub'a (api.github.com) bağlanır; bu, Ayarlar →
+  Hakkında → Kendiliğinden güncelle ile kapatılabilir. Bunun dışında yalnızca sen
+  istersen: şehir seçersen hava durumu (open-meteo.com), eklersen takvim adresin,
+  aramaya para birimi yazarsan günün kurları (open.er-api.com) sorulur.
 • CPU sıcaklığı için isteğe bağlı olarak PawnIO sürücüsü kurulur. PawnIO ayrı bir
   açık kaynak projedir (GPL-2.0, https://github.com/namazso/PawnIO) ve kendi
   lisansına tabidir. Ayrıntılar kurulum klasöründeki THIRD-PARTY-NOTICES.txt

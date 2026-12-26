@@ -5,7 +5,7 @@ use std::{path::Path, time::{Duration, Instant}};
 use zei_core::{Pixels, Rect, vec2};
 use zei_shell::Win;
 
-use crate::{cx::Cx, host::{self, KeyPress, Raw}, ui::{Button, Pointer}};
+use crate::{cx::Cx, host::{self, KeyPress, Raw}, tr, ui::{Button, Pointer}};
 
 pub struct Script { steps: std::vec::IntoIter<String>, pub next: Instant, at: (f32, f32), over: isize, pub shots: Vec<(Rect, String)>, pub opens: Vec<String> }
 
@@ -79,7 +79,7 @@ pub fn save(stage: &Pixels, area: Rect, file: &str) {
 /// A few open windows that are not there, so that pictures never show what the user has open.
 pub fn pretend_windows(cx: &mut Cx) {
     let screen = cx.screens.first().map_or(0, |s| s.info.handle);
-    let titles = [("Microsoft.Windows.Explorer", "Belgeler"), ("Brave", "Yeni Sekme - Brave"), ("Brave", "ZeiLand - GitHub"), ("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "PowerShell"), ("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "notlar.txt")];
+    let titles = [("Microsoft.Windows.Explorer", tr("Belgeler", "Documents")), ("Brave", tr("Yeni Sekme - Brave", "New Tab - Brave")), ("Brave", "ZeiLand - GitHub"), ("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "PowerShell"), ("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", tr("notlar.txt", "notes.txt"))];
     cx.windows.list = titles.iter().enumerate().filter(|(_, t)| cx.apps.by_id(t.0).is_some()).map(|(i, t)| Win {
         hwnd: -(i as isize) - 10, title: t.1.into(), app: t.0.into(), program: None, pid: 0, minimized: false, screen,
     }).collect();
@@ -94,10 +94,10 @@ pub fn pretend_services(s: &mut crate::services::Services) {
     let device = |id: &str, name: &str, description: &str, headphones, default, battery| zei_audio::Device { id: id.into(), name: name.into(), description: description.into(), headphones, default, bluetooth: battery != None, battery, container: Default::default() };
     s.volume = zei_audio::Volume { available: true, level: 0.62, muted: false };
     s.mic = zei_audio::Microphone { available: true, muted: false };
-    s.outputs = Arc::new([device("a", "Hoparlör", "Realtek Audio", false, false, None), device("b", "Kulaklık", "Kablosuz", true, true, Some(84))]);
-    s.inputs = Arc::new([device("c", "Mikrofon", "USB", false, true, None)]);
+    s.outputs = Arc::new([device("a", tr("Hoparlör", "Speakers"), "Realtek Audio", false, false, None), device("b", tr("Kulaklık", "Headphones"), tr("Kablosuz", "Wireless"), true, true, Some(84))]);
+    s.inputs = Arc::new([device("c", tr("Mikrofon", "Microphone"), "USB", false, true, None)]);
     let mut p = zei_audio::Player::default();
-    (p.id, p.app, p.title, p.artist) = (1, "Spotify.exe".into(), "Gece Yolculuğu".into(), "Örnek Sanatçı".into());
+    (p.id, p.app, p.title, p.artist) = (1, "Spotify.exe".into(), tr("Gece Yolculuğu", "Night Drive").into(), tr("Örnek Sanatçı", "Sample Artist").into());
     (p.cover, p.cover_generation, p.playing) = (Some(picture()), 1, true);
     (p.can_seek, p.can_next, p.can_previous) = (true, true, true);
     let p = Arc::new(p.at(Duration::from_secs(83), Duration::from_secs(214)));
@@ -105,26 +105,26 @@ pub fn pretend_services(s: &mut crate::services::Services) {
     s.power = zei_machine::power::Status { battery: false, mains: true, charging: false, percent: 100, seconds_left: None, saver: false };
     (s.mode, s.night, s.quiet) = (Some(zei_machine::power::Mode::Balanced), Some(false), Some(false));
     let net = |ssid: &str, signal, connected| wifi::Network { ssid: ssid.into(), signal, lock: wifi::Lock::Password, known: connected, connected };
-    s.net = wifi::State { adapter: Some("Wi-Fi".into()), power: wifi::Power::On, current: Some(wifi::Current { ssid: "Ev".into(), signal: Some(88) }), networks: vec![net("Ev", 88, true), net("Komşu", 61, false), net("Kafe", 34, false)], ..Default::default() };
+    s.net = wifi::State { adapter: Some("Wi-Fi".into()), power: wifi::Power::On, current: Some(wifi::Current { ssid: tr("Ev", "Home").into(), signal: Some(88) }), networks: vec![net(tr("Ev", "Home"), 88, true), net(tr("Komşu", "Neighbour"), 61, false), net(tr("Kafe", "Cafe"), 34, false)], ..Default::default() };
     let blue = |name: &str, kind, connected, battery| bluetooth::Device { id: name.into(), name: name.into(), kind, connected, battery };
-    s.blue = bluetooth::State { power: bluetooth::Power::On, devices: vec![blue("Kulaklık", bluetooth::Kind::Headphones, true, Some(84)), blue("Oyun kolu", bluetooth::Kind::Controller, false, None)] };
-    s.monitors = vec![brightness::Monitor { id: "m".into(), name: "Ekran".into(), internal: false, percent: 70 }];
-    s.air = vec![wireless::Device { id: "x".into(), name: "Fare".into(), kind: wireless::Kind::Mouse, connected: true, battery: Some(76), charging: false }, wireless::Device { id: "y".into(), name: "Klavye".into(), kind: wireless::Kind::Keyboard, connected: true, battery: Some(18), charging: false }];
+    s.blue = bluetooth::State { power: bluetooth::Power::On, devices: vec![blue(tr("Kulaklık", "Headphones"), bluetooth::Kind::Headphones, true, Some(84)), blue(tr("Oyun kolu", "Controller"), bluetooth::Kind::Controller, false, None)] };
+    s.monitors = vec![brightness::Monitor { id: "m".into(), name: tr("Ekran", "Display").into(), internal: false, percent: 70 }];
+    s.air = vec![wireless::Device { id: "x".into(), name: tr("Fare", "Mouse").into(), kind: wireless::Kind::Mouse, connected: true, battery: Some(76), charging: false }, wireless::Device { id: "y".into(), name: tr("Klavye", "Keyboard").into(), kind: wireless::Kind::Keyboard, connected: true, battery: Some(18), charging: false }];
     let ago = |s: u64| std::time::SystemTime::now() - Duration::from_secs(s);
     let text = |id, s, from: &str, pinned, t: &str| Arc::new(zei_content::Item::made_up(id, ago(s), from, pinned, zei_content::Kind::Text { text: t.into(), styled: id % 2 == 0 }));
     let thumb = zei_gfx::decode_bytes(&picture(), 256).unwrap_or(Pixels::new(8, 8));
     s.clips = Arc::new([
-        text(1, 20, "Not Defteri", false, "Toplantı salı günü saat 14.00'te. Sunumun son hâlini pazartesi akşamına kadar gönder, böylece birlikte bakabiliriz."),
-        Arc::new(zei_content::Item::made_up(2, ago(300), "Ekran Alıntısı", false, zei_content::Kind::Picture { file: "a.png".into(), w: 1920, h: 1080, thumb: Arc::new(thumb) })),
+        text(1, 20, tr("Not Defteri", "Notepad"), false, tr("Toplantı salı günü saat 14.00'te. Sunumun son hâlini pazartesi akşamına kadar gönder, böylece birlikte bakabiliriz.", "The meeting is on Tuesday at 2 pm. Send the final slides by Monday evening so we can look at them together.")),
+        Arc::new(zei_content::Item::made_up(2, ago(300), tr("Ekran Alıntısı", "Snipping Tool"), false, zei_content::Kind::Picture { file: "a.png".into(), w: 1920, h: 1080, thumb: Arc::new(thumb) })),
         text(3, 900, "Brave", false, "https://github.com/zeigarn/ZeiLand"), text(4, 4000, "Brave", true, "#5E5CE6"),
-        Arc::new(zei_content::Item::made_up(5, ago(9000), "Dosya Gezgini", false, zei_content::Kind::Files(Arc::new([r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()])))),
+        Arc::new(zei_content::Item::made_up(5, ago(9000), tr("Dosya Gezgini", "File Explorer"), false, zei_content::Kind::Files(Arc::new([r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()])))),
         text(6, 90000, "PowerShell", false, "git log --oneline --graph --all"),
     ]);
     let note = |id, app: &str, name: &str, sec, title: &str, body: &str| Arc::new(zei_content::Notification { id, app_id: app.into(), app: name.into(), title: title.into(), body: if body.is_empty() { vec![] } else { vec![body.into()] }, at: ago(sec), icon: None });
     s.notes_access = zei_content::Access::Allowed;
     s.notifications = Arc::new([
-        note(1, "Brave", "Brave", 120, "Ayşe", "Akşam yemeği için saat yedide buluşalım mı? Yeni açılan yere gidebiliriz."), note(2, "Brave", "Brave", 900, "Ayşe", "Bir de fotoğrafları gönderir misin?"),
-        note(3, "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Not Defteri", 4000, "Dosya kaydedildi", ""), note(4, "Microsoft.Windows.Explorer", "Dosya Gezgini", 7300, "Kopyalama tamamlandı", "128 dosya Belgeler klasörüne kopyalandı."),
+        note(1, "Brave", "Brave", 120, tr("Ayşe", "Alice"), tr("Akşam yemeği için saat yedide buluşalım mı? Yeni açılan yere gidebiliriz.", "Shall we meet at seven for dinner? We could try the new place.")), note(2, "Brave", "Brave", 900, tr("Ayşe", "Alice"), tr("Bir de fotoğrafları gönderir misin?", "And could you send me the photos?")),
+        note(3, "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", tr("Not Defteri", "Notepad"), 4000, tr("Dosya kaydedildi", "File saved"), ""), note(4, "Microsoft.Windows.Explorer", tr("Dosya Gezgini", "File Explorer"), 7300, tr("Kopyalama tamamlandı", "Copy finished"), tr("128 dosya Belgeler klasörüne kopyalandı.", "128 files were copied to Documents.")),
     ]);
     s.stats = Some(zei_machine::stats::Stats { cpu: 0.23, cpu_temperature: Some(zei_machine::cpu_temp::Reading::Value(52.0)), memory: zei_machine::stats::Memory { used: 14 << 30, total: 32 << 30 }, gpu: Some(0.41), gpu_temperature: Some(48.0), network: None, disk: None });
 }
@@ -140,11 +140,11 @@ pub fn pretend_agenda(a: &mut crate::agenda::Agenda) {
         days: (0..7).map(|i| Day { date: now.date.plus(i), min: 3.0 + i as f32 * 0.6, max: 9.0 + (i % 3) as f32 * 1.4, rain: 20.0 * (i % 3) as f32, code: codes[i as usize + 3], sunrise: None, sunset: None }).collect(),
         offset: 10800, zone: String::new(),
     });
-    for line in ["bugün 23:30'da film gecesi 2 saat", "yarın 15'te dişçi 45 dk", "pazartesi 10:00'da toplantı 1 saat", "çarşamba 19'da akşam yemeği"] { let e = zei_brain::when::quick_add(line, now, true); a.book.add_event(&e); }
-    a.book.add("Sunumu bitir", Some(now.plus(86400)), true);
-    a.book.add("Ekmek al", None, false);
-    a.book.add("Kitabı geri ver", Some(now.plus(-86400)), true);
-    if let Some(i) = a.book.add("Faturayı öde", None, false) { a.book.toggle(i, now); }
+    for line in [tr("bugün 23:30'da film gecesi 2 saat", "movie night today at 23:30 for 2 hours"), tr("yarın 15'te dişçi 45 dk", "dentist tomorrow at 15:00 for 45 min"), tr("pazartesi 10:00'da toplantı 1 saat", "meeting monday at 10:00 for 1 hour"), tr("çarşamba 19'da akşam yemeği", "dinner wednesday at 19:00")] { let e = zei_brain::when::quick_add(line, now, !crate::english()); a.book.add_event(&e); }
+    a.book.add(tr("Sunumu bitir", "Finish the slides"), Some(now.plus(86400)), true);
+    a.book.add(tr("Ekmek al", "Buy bread"), None, false);
+    a.book.add(tr("Kitabı geri ver", "Return the book"), Some(now.plus(-86400)), true);
+    if let Some(i) = a.book.add(tr("Faturayı öde", "Pay the bill"), None, false) { a.book.toggle(i, now); }
 }
 
 /// A cover: a small bitmap file with a sunset in it.
@@ -170,10 +170,10 @@ pub fn pretend_notice(cx: &mut Cx, what: &str) {
     use zei_gfx::icon;
     cx.island.tell(match what {
         "volume" => Notice { level: Some(0.45), ..Notice::short("volume", Face::Glyph(icon::SPEAKER_LOW, zei_core::WHITE), "") },
-        "headset" => Notice { battery: Some((84, false)), ..Notice::long("device", Face::Glyph(icon::HEADPHONES, BLUE), "Kulaklık").sub("Bağlandı") },
-        "file" => Notice::long("file", Face::File("a.pdf".into()), "ders-notları.pdf").sub("İndirildi · 2,4 MB").button("Aç", |_| {}).button("Klasör", |_| {}),
-        "ask" => Notice { lines: 1, ..Notice::long("zei", Face::Glyph(icon::QUESTION, ORANGE), "Hangi klasöre kaydedeyim?") }.button("Belgeler", |_| {}).button("Masaüstü", |_| {}).button("İndirilenler", |_| {}).seconds(9.0),
-        "ring" => Notice::long("ring", Face::Glyph(icon::BELL, ORANGE), "Süre doldu").sub("5:00").button("Tamam", |_| {}),
-        _ => Notice::short("mic", Face::Glyph(icon::MICROPHONE_SLASH, RED), "Mikrofon kapalı").sub("Ctrl+Alt+K"),
+        "headset" => Notice { battery: Some((84, false)), ..Notice::long("device", Face::Glyph(icon::HEADPHONES, BLUE), tr("Kulaklık", "Headphones")).sub(tr("Bağlandı", "Connected")) },
+        "file" => Notice::long("file", Face::File("a.pdf".into()), tr("ders-notları.pdf", "lecture-notes.pdf")).sub(tr("İndirildi · 2,4 MB", "Downloaded · 2.4 MB")).button(tr("Aç", "Open"), |_| {}).button(tr("Klasör", "Folder"), |_| {}),
+        "ask" => Notice { lines: 1, ..Notice::long("zei", Face::Glyph(icon::QUESTION, ORANGE), tr("Hangi klasöre kaydedeyim?", "Which folder should I save it to?")) }.button(tr("Belgeler", "Documents"), |_| {}).button(tr("Masaüstü", "Desktop"), |_| {}).button(tr("İndirilenler", "Downloads"), |_| {}).seconds(9.0),
+        "ring" => Notice::long("ring", Face::Glyph(icon::BELL, ORANGE), tr("Süre doldu", "Time's up")).sub("5:00").button(tr("Tamam", "OK"), |_| {}),
+        _ => Notice::short("mic", Face::Glyph(icon::MICROPHONE_SLASH, RED), tr("Mikrofon kapalı", "Microphone off")).sub("Ctrl+Alt+K"),
     });
 }

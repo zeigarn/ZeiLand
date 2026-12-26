@@ -12,12 +12,15 @@ pub const RED: Color = rgb(0xFF453A);
 /// A piece of glass on the desktop that others stand on. `strength` is the user's choice of how much it covers.
 pub fn panel_glass(ui: &Ui, cx: &Cx, r: Rect, radius: f32) -> Glass {
     let mut g = Glass::panel(Shape::new(r, radius), ui.dark);
-    g.tint = g.tint.alpha(lerp(0.30, 0.86, cx.settings.glass_strength));
+    // Dark letters need more light behind them than white ones need darkness.
+    // No wider than the room the windows keep around their panels, or it would end in a line.
+    (g.shadow_soft, g.shadow_down) = (35.0, 8.0);
+    g.tint = g.tint.alpha(if ui.dark { lerp(0.30, 0.86, cx.settings.glass_strength) } else { lerp(0.52, 0.94, cx.settings.glass_strength) });
     g
 }
 pub fn tile_glass(ui: &Ui, cx: &Cx, r: Rect, radius: f32) -> Glass {
     let mut g = Glass::panel(Shape::new(r, radius), ui.dark);
-    g.tint = g.tint.alpha(lerp(0.26, 0.80, cx.settings.glass_strength));
+    g.tint = g.tint.alpha(if ui.dark { lerp(0.26, 0.80, cx.settings.glass_strength) } else { lerp(0.50, 0.92, cx.settings.glass_strength) });
     Glass { bezel: 14.0, thickness: 20.0, shadow: 0.24, shadow_soft: 22.0, shadow_down: 6.0, ..g }
 }
 

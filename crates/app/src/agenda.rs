@@ -216,9 +216,13 @@ pub fn sky(code: u8, day: bool) -> char {
         "CLOUD_RAIN" => icon::CLOUD_RAIN, "CLOUD_SNOW" => icon::CLOUD_SNOW, "CLOUD_LIGHTNING" => icon::CLOUD_LIGHTNING, _ => icon::CLOUD,
     }
 }
-pub fn sky_colour(code: u8, day: bool) -> zei_core::Color {
+pub fn sky_colour(code: u8, day: bool, dark: bool) -> zei_core::Color {
     use weather::Sky::*;
-    match weather::sky(code) { Clear if day => zei_core::rgb(0xFFCC00), PartlyCloudy if day => zei_core::rgb(0xFFD84D), Clear | PartlyCloudy => zei_core::rgb(0xB9B4FF), Rain | Showers | Drizzle | FreezingRain => zei_core::rgb(0x5AC8FA), Snow | SnowShowers => zei_core::rgb(0xDFF3FF), Thunder | Hail => zei_core::rgb(0xFFB340), _ => zei_core::rgb(0xD8DCE4) }
+    let c = match weather::sky(code) { Clear if day => zei_core::rgb(0xFFCC00), PartlyCloudy if day => zei_core::rgb(0xFFD84D), Clear | PartlyCloudy => zei_core::rgb(0xB9B4FF), Rain | Showers | Drizzle | FreezingRain => zei_core::rgb(0x5AC8FA), Snow | SnowShowers => zei_core::rgb(0xDFF3FF), Thunder | Hail => zei_core::rgb(0xFFB340), _ => zei_core::rgb(0xD8DCE4) };
+    // On light glass the same colours, deeper.
+    if dark { return c; }
+    let k = if c.luminance() > 0.7 && c.r - c.b < 0.2 { 0.55 } else { 0.82 };
+    zei_core::Color { r: c.r * k, g: c.g * k, b: c.b * k, a: 1.0 }
 }
 
 // ---- Time zones ----

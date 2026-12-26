@@ -72,7 +72,7 @@ impl Glass {
     /// Small pieces lying on other glass or directly on the desktop: buttons, tiles.
     pub fn tile(shape: Shape, dark: bool) -> Glass {
         Glass {
-            tint: if dark { WHITE.alpha(0.10) } else { WHITE.alpha(0.42) },
+            tint: if dark { zei_core::rgb(0x2B2B33).alpha(0.56) } else { WHITE.alpha(0.64) },
             blur: 3.4, bezel: 10.0, thickness: 12.0, dispersion: 0.06, shadow: 0.14, shadow_soft: 12.0, shadow_down: 3.0,
             rim: if dark { 0.40 } else { 0.7 }, rim_width: 1.2, inner: 0.03, ..Glass::bar(shape, dark)
         }

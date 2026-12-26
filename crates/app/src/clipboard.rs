@@ -145,6 +145,7 @@ impl View for Shelf {
 
 impl Shelf {
     fn card(&self, ui: &mut Ui, cx: &mut Cx, item: &Item, r: Rect, i: usize) {
+        let link = if ui.dark { BLUE.mix(WHITE, 0.35) } else { rgb(0x0060DF) };
         let (ink, soft) = (ui.ink(), ui.soft());
         let head = rect(r.x + 12.0, r.y + 9.0, r.w - 24.0, 24.0);
         if let Some(p) = &item.program && let Some(img) = cx.file_icon(&p.to_string_lossy()) { ui.image(&img, Rect::centered(vec2(head.x + 9.0, head.cy()), 18.0, 18.0), 1.0, 0.0); } else { ui.icon(icon::CLIPBOARD_TEXT, vec2(head.x + 9.0, head.cy()), 15.0, soft, Face::IconFill); }
@@ -163,7 +164,7 @@ impl Shelf {
                     let shown: String = text.trim().chars().take(360).collect();
                     let web = shown.starts_with("http") && !shown.contains(char::is_whitespace);
                     ui.clip(body);
-                    ui.text(&shown, body, &TextStyle::new(12.5, 480).lines(9).color(if web { BLUE.mix(WHITE, 0.35) } else { ink }));
+                    ui.text(&shown, body, &TextStyle::new(12.5, 480).lines(9).color(if web { link } else { ink }));
                     ui.unclip();
                     if web { tr("Bağlantı", "Link").into() } else { format!("{} {}{}", text.chars().count(), tr("harf", "characters"), if *styled { tr(" · biçimli", " · styled") } else { "" }) }
                 }
