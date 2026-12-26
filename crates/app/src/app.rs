@@ -581,6 +581,10 @@ impl Program {
             "shelf" => { for f in [r"C:\Windows\win.ini", r"C:\Windows\notepad.exe", r"C:\Zeigarn\tools\samples\look-test\Manzara.jpg"] { self.cx.settings.shelf.push(f.into()); } self.redraw(); }
             "code" => { crate::shelf::code(&mut self.cx, "https://github.com/zeigarn/ZeiLand"); self.redraw(); }
             c if c.starts_with("copied:") => { let item = zei_content::Item::made_up(99, std::time::SystemTime::now(), "", false, zei_content::Kind::Text { text: c[7..].into(), styled: false }); crate::shelf::copied(&mut self.cx, &item); self.redraw(); }
+            c if c.starts_with("do:") => { crate::services::command(&mut self.cx, &c[3..]); self.redraw(); }
+            // The program whose window is the drawer, by a part of its id.
+            d if d.starts_with("drawer:") => self.cx.settings.drawer = self.cx.windows.list.iter().find(|w| w.app.to_lowercase().contains(&d[7..])).map(|w| w.app.clone()),
+            "list" => for w in &self.cx.windows.list { println!("{} | {} | {}", w.hwnd, w.app, w.title); },
             "last" => { crate::keep::pretend_last_time(&mut self.cx); self.redraw(); }
             c if c.starts_with("card:") => {
                 let (name, large) = c[5..].split_once(':').unwrap_or((&c[5..], ""));

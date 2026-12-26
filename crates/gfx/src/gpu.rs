@@ -46,8 +46,11 @@ impl Gpu {
             let (d3d, ctx) = create_device()?;
             let dxgi: IDXGIDevice = d3d.cast()?;
             let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            // One frame in the queue: what is drawn answers the pointer as directly as it can.
-            if let Ok(one) = dxgi.cast::<IDXGIDevice1>() { let _ = one.SetMaximumFrameLatency(1); }
+            // The queue is shared by all our windows, and the loop goes with the clock of the screen, one frame each: with
+            // room for only one, the second window that moves would wait for the first one's picture.
+            if let Ok(all) = dxgi.cast::<IDXGIDevice1>() { let _ = all.SetMaximumFrameLatency(8); }
+            // Our few small pictures go before a game's big ones; it does not notice, and a panel over it opens at once.
+            let _ = dxgi.SetGPUThreadPriority(5);
 
             let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
@@ -106,7 +109,8 @@ fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP].into_iter().skip(std::env::var_os("ZEILAND_SOFTWARE").is_some() as usize) {
         let (mut device, mut context) = (None, None);
         last = unsafe {
-            D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&levels), D3D11_SDK_VERSION,
+            // The driver's own helper threads are for games; without them it takes 30 MB less and starts sooner.
+            D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, Some(&levels), D3D11_SDK_VERSION,
                 Some(&mut device), None, Some(&mut context))
         };
         if let (Ok(()), Some(d), Some(c)) = (&last, device, context) { return Ok((d, c)); }
