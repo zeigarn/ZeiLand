@@ -67,6 +67,11 @@ Type: files; Name: "{app}\*.dll"
 Type: files; Name: "{app}\ZeiLand.deps.json"
 Type: files; Name: "{app}\ZeiLand.runtimeconfig.json"
 Type: files; Name: "{app}\createdump.exe"
+Type: files; Name: "{app}\ZeiLand.pdb"
+Type: files; Name: "{app}\Assets\island.ico"
+Type: dirifempty; Name: "{app}\Assets"
+Type: files; Name: "{app}\tr\*.resources.dll"
+Type: dirifempty; Name: "{app}\tr"
 
 [Icons]
 Name: "{autoprograms}\ZeiLand"; Filename: "{app}\ZeiLand.exe"

@@ -724,6 +724,8 @@ impl Program {
                     self.cx.save();
                 }
             },
+            Event::Replaced => self.quit = true,
+            Event::Starts(on) => self.cx.autostart = Some(on),
             Event::Agenda(n) => { self.cx.services.found_new(); self.cx.agenda.heard(n); }
             Event::Services(n) => if !crate::services::heard(&mut self.cx, n) { return; },
             Event::Apps(list) => {
@@ -783,6 +785,11 @@ impl Program {
                 if let (Some((screen, area)), Some(s)) = (place, self.slots.iter_mut().find(|s| s.role == Role::Island)) { s.screen = screen; s.window.scale = self.cx.screens[screen].info.scale; s.window.place(area); s.window.dirty = true; }
             }
             Action::Rebuild => self.rebuild_at = Some(Instant::now() + Duration::from_millis(250)),
+            Action::Elevate => if !self.cx.trying {
+                let _ = self.cx.settings.save(&self.settings_file);
+                let post = self.mail.post();
+                zei_machine::elevation::restart_elevated(move |ok| if ok { post(Event::Replaced) });
+            },
             Action::Quit => self.quit = true,
             Action::Do(f) => { f(&mut self.cx); self.redraw(); }
         }

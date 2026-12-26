@@ -20,6 +20,10 @@ pub enum Event {
     Agenda(crate::agenda::News),
     /// The pictures of a GIF, by its file.
     Gif(String, Vec<(Pixels, u32)>),
+    /// Whether we start with Windows.
+    Starts(bool),
+    /// Another copy of the program is taking our place.
+    Replaced,
     /// The user chose a GIF, or none.
     Picked(Option<PathBuf>),
 }
@@ -54,6 +58,8 @@ pub enum Action {
     Rebuild,
     /// The island goes where the pointer is, along the top.
     MoveIsland,
+    /// Starts again as administrator.
+    Elevate,
     Quit,
     Do(Box<dyn FnOnce(&mut Cx)>),
 }
@@ -104,6 +110,7 @@ pub struct Cx {
     /// The page the control centre opens on.
     pub control_page: crate::control::Page,
     pub show_aod: bool, pub show_welcome: bool,
+    pub autostart: Option<bool>,
     /// The screen where the window in front reaches the top edge.
     pub topped: Option<usize>,
     /// The GIF beside the player: its file, and its pictures once they are read.
@@ -135,7 +142,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake, again: None,
         };
         cx.pick_theme(false);
@@ -193,6 +200,13 @@ impl Cx {
         let (i, rest) = self.gif.1.iter().enumerate().find_map(|(i, f)| if at < f.1 { Some((i, f.1 - at)) } else { at -= f.1; None })?;
         if self.gif.1.len() > 1 { self.redraw_in(rest as u64 + 1); }
         Some(self.gif.1[i].0.clone())
+    }
+    /// Sets whether we start with Windows, if told to, and asks how it is now.
+    pub fn ask_autostart(&self, set: Option<bool>) {
+        if crate::host::on_stage() { return; }
+        let post = self.post.clone();
+        let ask = move |_| zei_machine::autostart::query(move |on| post(Event::Starts(on)));
+        match set { Some(on) => zei_machine::autostart::set(on, ask), None => ask(true) }
     }
     pub fn pick_gif(&mut self) { let post = self.post.clone(); crate::pick::gif(crate::tr("GIF seç", "Choose a GIF"), move |f| post(Event::Picked(f))); }
 

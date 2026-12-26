@@ -586,6 +586,14 @@ fn long_name(l: HKL) -> String {
 
 pub fn open_settings(cx: &mut Cx) { let at = cx.middle_of(cx.screen_in_use()); cx.act(Action::Show(Panel::Settings, at)); }
 
+/// PawnIO's own setup through Windows' package manager, in a window that shows what happens; without it the page to get it from.
+pub fn install_driver() {
+    let page = || zei_shell::apps::open("https://github.com/namazso/PawnIO.Setup/releases/latest", elevation::is_elevated());
+    let Some(winget) = std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join(r"Microsoft\WindowsApps\winget.exe")).filter(|p| std::fs::symlink_metadata(p).is_ok()) else { return page() };
+    let ran = std::process::Command::new("cmd.exe").args(["/c", &winget.to_string_lossy(), "install", "--id", "namazso.PawnIO", "--exact", "--source", "winget", "||", "pause"]).spawn();
+    if ran.is_err() { page(); }
+}
+
 pub fn power(what: &str) {
     if crate::host::on_stage() { return; }
     let a = match what { "lock" => power::Action::Lock, "sleep" => power::Action::Sleep, "hibernate" => power::Action::Hibernate, "restart" => power::Action::Restart, "off" => power::Action::ShutDown, "sign-out" => power::Action::SignOut, _ => return };

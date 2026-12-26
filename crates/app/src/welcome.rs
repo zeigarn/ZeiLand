@@ -1,7 +1,6 @@
 //! The first hello: a few pages, then what matters to choose.
 use zei_core::{motion::Feel, *};
 use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
-use zei_machine::autostart;
 use zei_shell::Screen;
 
 use crate::{cx::{Action, At, Cx, Panel, Room, View}, host::KeyPress, tr, ui::{Ui, id}, widgets::*};
@@ -9,7 +8,7 @@ use crate::{cx::{Action, At, Cx, Panel, Room, View}, host::KeyPress, tr, ui::{Ui
 const SIDE: f32 = 60.0;
 
 #[derive(Default)]
-pub struct Welcome { page: usize, starts: Option<bool> }
+pub struct Welcome { page: usize, asked: bool }
 
 impl Welcome {
     fn end(&self, cx: &mut Cx) { let old = cx.settings.clone(); cx.settings.welcome_shown = true; cx.changed(&old); cx.act(Action::Hide(Panel::Welcome)); }
@@ -90,10 +89,11 @@ impl View for Welcome {
             let old = cx.settings.clone();
             let mut s = old.clone();
             self.choice(ui, &mut r, tr("Görev çubuğunun yerini al", "Take the taskbar's place"), tr("İstediğin an ayarlardan geri alınır", "Taken back in the settings at any time"), &mut s.shell);
-            let mut on = *self.starts.get_or_insert_with(|| cx.services.stage || autostart::is_enabled());
+            if !std::mem::replace(&mut self.asked, true) { cx.ask_autostart(None); }
+            let mut on = cx.autostart.unwrap_or(true);
             let was = on;
             self.choice(ui, &mut r, tr("Windows ile başlat", "Start with Windows"), tr("Oturum açınca hazır olur", "Ready when you sign in"), &mut on);
-            if on != was { self.starts = Some(on); if !cx.services.stage { autostart::set(on, |_| {}); } }
+            if on != was { cx.autostart = Some(on); cx.ask_autostart(Some(on)); }
             self.choice(ui, &mut r, tr("Kendiliğinden güncelle", "Update by itself"), tr("Yeni sürümler uygun bir anda kurulur", "New versions are installed at a good moment"), &mut s.auto_update);
             if s != old { cx.settings = s; cx.changed(&old); }
         }

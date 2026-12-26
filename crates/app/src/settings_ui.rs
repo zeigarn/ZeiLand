@@ -1,7 +1,7 @@
 //! The settings: a sheet of glass with the pages on the left. Every change applies at once.
 use zei_core::{Settings, motion::Feel, settings::*, *};
 use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
-use zei_machine::{autostart, update};
+use zei_machine::{cpu_temp, update};
 use zei_shell::Screen;
 
 use crate::{cx::{Action, At, Cx, Room, View}, host::KeyPress, services as sv, tr, ui::{Ui, id}, widgets::*};
@@ -21,7 +21,7 @@ const PAGES: [(Page, char, u32, &str, &str); 10] = [
 ];
 
 #[derive(Default)]
-pub struct SettingsView { page: Page, content: f32, keys: bool, taken: bool, add: Field, adding: bool, enter: bool, starts: Option<bool>, sure: bool, moved: Vec2, from: Option<Vec2> }
+pub struct SettingsView { page: Page, content: f32, keys: bool, taken: bool, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2> }
 
 /// Lines of a page: a title, what it means, and something to set it with.
 struct Form<'x, 'a, 'b> { ui: &'x mut Ui<'a, 'b>, cx: &'x mut Cx, r: Rect, card: Option<Rect> }
@@ -111,9 +111,10 @@ impl SettingsView {
     fn general(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Masaüstü", "Desktop"));
         f.toggle(tr("Görev çubuğunun yerini al", "Take the taskbar's place"), tr("Dock, üst çubuk ve arama Windows'un görev çubuğunun, Başlat'ın ve Alt+Tab'ın yerine geçer. Kapatınca ya da ZeiLand kapanınca eskisi hemen geri gelir.", "Dock, menu bar and search stand in for Windows' taskbar, Start and Alt+Tab. Turned off, or when ZeiLand closes, they come straight back."), &mut s.shell);
-        let on = *self.starts.get_or_insert_with(|| if f.cx.services.stage { true } else { autostart::is_enabled() });
-        let mut want = on;
-        if f.toggle(tr("Windows ile başlat", "Start with Windows"), "", &mut want) { self.starts = Some(want); if !f.cx.services.stage { autostart::set(want, |_| {}); } }
+        // Windows is asked in the background; until it has answered the switch stands where it probably is.
+        if !std::mem::replace(&mut self.asked, true) { f.cx.ask_autostart(None); }
+        let mut want = f.cx.autostart.unwrap_or(true);
+        if f.toggle(tr("Windows ile başlat", "Start with Windows"), "", &mut want) { f.cx.autostart = Some(want); f.cx.ask_autostart(Some(want)); }
 
         f.group(tr("Görünüm", "Appearance"));
         let looks = [zei_core::settings::Look::System, zei_core::settings::Look::Light, zei_core::settings::Look::Dark];
@@ -198,7 +199,16 @@ impl SettingsView {
         f.toggle(tr("Sistem göstergeleri", "System dials"), "", &mut s.show_stats);
         if s.show_stats {
             f.toggle(tr("İşlemci", "Processor"), "", &mut s.show_cpu);
-            if s.show_cpu { f.toggle(tr("İşlemci sıcaklığı", "Processor temperature"), tr("Yönetici yetkisi ve PawnIO sürücüsü gerekir", "Needs administrator rights and the PawnIO driver"), &mut s.show_cpu_temperature); }
+            if s.show_cpu {
+                f.toggle(tr("İşlemci sıcaklığı", "Processor temperature"), "", &mut s.show_cpu_temperature);
+                // Asked anew every time the settings are looked at; nothing of it is slow.
+                if s.show_cpu_temperature && !f.cx.services.stage { match cpu_temp::obstacle() {
+                    Some(cpu_temp::Reading::DriverMissing) => if f.button(tr("Sürücü gerekli", "A driver is needed"), tr("Windows işlemci sıcaklığını yalnızca bir sürücüyle verir. PawnIO açık kaynaklı ve imzalıdır, bir kez kurulur.", "Windows gives out the processor's temperature only through a driver. PawnIO is open source and signed, and installed once."), tr("PawnIO'yu kur", "Install PawnIO"), None) { sv::install_driver(); },
+                    Some(cpu_temp::Reading::NeedsAdministrator) => if f.button(tr("Yönetici yetkisi gerekli", "Administrator rights are needed"), tr("Windows ile başlat açıksa her oturumda kendiliğinden olur.", "With Start with Windows on, this happens by itself at every sign-in."), tr("Yeniden başlat", "Restart"), None) { f.cx.act(Action::Elevate); },
+                    Some(cpu_temp::Reading::Unsupported) => f.note(tr("Bu işlemcinin sıcaklığı okunamıyor.", "The temperature of this processor cannot be read.")),
+                    _ => {}
+                } }
+            }
             f.toggle(tr("Ekran kartı", "Graphics card"), "", &mut s.show_gpu);
             if s.show_gpu { f.toggle(tr("Ekran kartı sıcaklığı", "Graphics card temperature"), "", &mut s.show_gpu_temperature); }
             f.toggle("RAM", "", &mut s.show_ram);
@@ -434,7 +444,7 @@ impl View for SettingsView {
         let at = vec2(screen.area.cx() - w / 2.0 + self.moved.x, screen.area.cy() - h / 2.0 + self.moved.y);
         rect(at.x.round(), at.y.round(), w, h)
     }
-    fn opened(&mut self, _: &mut Cx) { self.add = Field::default(); (self.keys, self.taken, self.sure, self.starts) = (false, false, false, None); }
+    fn opened(&mut self, _: &mut Cx) { self.add = Field::default(); (self.keys, self.taken, self.sure, self.asked) = (false, false, false, false); }
     fn stays(&self) -> bool { true }
 
     fn typed(&mut self, c: char, _: &mut Cx) { if self.types() { self.add.typed(c); } }
