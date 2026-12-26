@@ -339,6 +339,12 @@ pub fn listener() -> Result<isize> {
     }
 }
 
+/// Tells the window when the session is locked and opened again.
+pub fn hear_sessions(h: isize) { unsafe { let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(HWND(h as _), windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION); } }
+
+/// Whether a button of the mouse is held, wherever it is.
+pub fn pressed() -> bool { [VK_LBUTTON, VK_RBUTTON].iter().any(|b| unsafe { GetAsyncKeyState(b.0 as i32) } < 0) }
+
 /// The message Explorer sends when its taskbar has started (again).
 pub fn taskbar_created() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();

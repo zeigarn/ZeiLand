@@ -1,6 +1,7 @@
 //! What a shell has to know and do in Windows: screens, windows, programs and their icons, the wallpaper, keys,
 //! other programs' tray icons, the clipboard, notifications, files, and the taskbar it stands in for.
 pub mod apps;
+pub mod desktops;
 pub mod keys;
 pub mod preview;
 pub mod screens;

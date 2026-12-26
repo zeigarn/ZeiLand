@@ -113,5 +113,7 @@ impl Backdrop {
         Ok(Color { r: sum[2] as f32 / n, g: sum[1] as f32 / n, b: sum[0] as f32 / n, a: 1.0 })
     }
 
+    /// A quarter as wide and high.
+    pub fn small(&self) -> Result<Pixels> { let m = &self.mips[2]; crate::image::read_back_mip(&self.gpu, &self.texture, 2, m.w, m.h) }
     pub fn pixels(&self) -> Result<Pixels> { crate::image::read_back_mip(&self.gpu, &self.texture, 0, self.w, self.h) }
 }

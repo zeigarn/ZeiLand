@@ -89,6 +89,10 @@ pub fn pretend_windows(cx: &mut Cx) {
     cx.windows.active = cx.windows.recent.get(1).copied().unwrap_or(0);
 }
 
+pub fn pretend_desktops() -> Vec<zei_shell::desktops::Desktop> {
+    [Some(tr("Günlük", "Daily")), Some(tr("İş", "Work")), None].iter().enumerate().map(|(i, n)| zei_shell::desktops::Desktop { id: Default::default(), name: n.map(Into::into), current: i == 0, windows: vec![] }).collect()
+}
+
 /// Sound, networks and devices that are not there either.
 pub fn pretend_services(s: &mut crate::services::Services) {
     use std::sync::Arc;

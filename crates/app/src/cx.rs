@@ -15,7 +15,8 @@ pub enum Event {
     Wallpaper(String, Wallpaper, Option<Pixels>),
     /// The live picture of a screen has news.
     Seen,
-    Keys,
+    /// A key that can be done at once, or None: look at what is pending.
+    Keys(Option<zei_shell::keys::Key>),
     Services(crate::services::News),
     Agenda(crate::agenda::News),
     /// The pictures of a GIF, by its file.
@@ -35,7 +36,7 @@ pub const GIF: (u32, u32) = (78, 46);
 
 /// Windows that open over everything and close again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Welcome, Switcher, Menu, Preview }
+pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Welcome, Switcher, Menu, Preview, Overview, Guide }
 
 /// Where a panel opens from, in pixels of the desktop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,6 +72,8 @@ pub enum Action {
 pub struct ScreenState {
     pub info: Screen,
     pub wall: Rc<Backdrop>,
+    /// The same as a small picture, for the desktops in the overview.
+    pub small: Option<Image>,
     /// The wallpaper is bright at the top: dark letters read better on the bar.
     pub bright_top: bool,
     /// A program's window lies over the dock's place.
@@ -106,6 +109,12 @@ pub struct Cx {
     /// A game or a film fills a screen; nothing of ours can be seen there.
     pub full: bool,
     pub switch: crate::switcher::Switch,
+    /// The overview shows only the windows of this program.
+    pub overview_app: Option<String>,
+    /// The search opens with this in it.
+    pub search_for: Option<String>,
+    /// The combination the settings asked for.
+    pub recorded: Option<zei_shell::keys::Combo>,
     /// The words under the pointer, and since when it rests there.
     pub tip: Option<(String, At, Instant)>,
     /// The window it belongs to, and that it was asked for in this frame.
@@ -149,7 +158,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);
@@ -254,7 +263,7 @@ impl Cx {
     /// The settings were `old` until just now: does what follows from the difference.
     pub fn changed(&mut self, old: &Settings) {
         let s = &self.settings;
-        let shape = |s: &Settings| (s.dock_size, s.dock_all_screens, s.dock_hide, s.bar, s.bar_all_screens, s.bar_hide, s.island_scale, s.island_position, s.shell);
+        let shape = |s: &Settings| (s.dock_size, s.dock_all_screens, s.dock_hide, s.bar, s.bar_all_screens, s.bar_hide, s.island_scale, s.island_position, s.shell, s.corners.clone());
         let rebuild = shape(s) != shape(old);
         if s.dock_tiles != old.dock_tiles { self.icons.clear(); self.asked.clear(); }
         if self.settings.language != old.language { crate::set_english(match self.settings.language.as_deref() { Some(l) => l == "en", None => !crate::app::windows_speaks_turkish() }); }
@@ -274,6 +283,10 @@ impl Cx {
     pub fn screen_of(&self, handle: isize) -> usize { self.screens.iter().position(|s| s.info.handle == handle).unwrap_or(0) }
     /// The screen the user is working on: where the window in front is.
     pub fn screen_in_use(&self) -> usize { self.windows.get(self.windows.active).map_or(0, |w| self.screen_of(w.screen)) }
+    /// Where the panels of the bar's right end open.
+    pub fn corner_of(&self, screen: usize) -> At {
+        self.screens.get(screen).map_or(self.middle_of(screen), |s| At { screen, x: s.info.area.right() - 10.0, y: s.info.area.y + crate::bar::HEIGHT * s.info.scale })
+    }
     pub fn middle_of(&self, screen: usize) -> At {
         let a = self.screens.get(screen).map(|s| s.info.area).unwrap_or_default();
         At { screen, x: a.cx(), y: a.cy() }

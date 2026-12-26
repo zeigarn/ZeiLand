@@ -1,7 +1,7 @@
-//! The keys Windows keeps for itself: the Windows key, Alt+Tab and some of its combinations. A keyboard hook on a
-//! thread of its own watches for exactly these and lets everything else through untouched. While a game fills the
-//! screen there is no hook at all.
-use std::sync::{Mutex, atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed}};
+//! The keys Windows keeps for itself: the Windows key, Alt+Tab, the volume keys, and whatever combinations the user
+//! gave to us. A keyboard hook on a thread of its own watches for exactly these and lets everything else through
+//! untouched. While a game fills the screen there is no hook at all.
+use std::sync::{Mutex, RwLock, atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed}};
 
 use ::windows::Win32::{
     Foundation::*,
@@ -10,24 +10,83 @@ use ::windows::Win32::{
 };
 use zei_core::Sink;
 
+/// What is held, and the key pressed with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Combo { pub ctrl: bool, pub alt: bool, pub shift: bool, pub win: bool, pub key: u16 }
+
+/// Keys by the names they have in the settings. Letters, digits and F1…F24 are not in it.
+const NAMES: &[(&str, u16)] = &[
+    ("Tab", 0x09), ("Enter", 0x0D), ("Pause", 0x13), ("Space", 0x20), ("PageUp", 0x21), ("PageDown", 0x22), ("End", 0x23), ("Home", 0x24), ("Left", 0x25), ("Up", 0x26), ("Right", 0x27), ("Down", 0x28),
+    ("PrintScreen", 0x2C), ("Insert", 0x2D), ("Delete", 0x2E), ("Plus", 0xBB), ("Comma", 0xBC), ("Minus", 0xBD), ("Period", 0xBE), ("Backquote", 0xC0),
+];
+
+impl Combo {
+    /// "Ctrl+Alt+K"
+    pub fn parse(text: &str) -> Option<Combo> {
+        let mut c = Combo::default();
+        for part in text.split('+').map(str::trim) {
+            let b = part.as_bytes();
+            match part.to_ascii_lowercase().as_str() {
+                "ctrl" => c.ctrl = true, "alt" => c.alt = true, "shift" => c.shift = true, "win" => c.win = true,
+                _ if b.len() == 1 && b[0].is_ascii_alphanumeric() => c.key = b[0].to_ascii_uppercase() as u16,
+                // The first ZeiLand wrote digits as "D1".
+                k if k.starts_with('d') && b.len() == 2 && b[1].is_ascii_digit() => c.key = b[1] as u16,
+                k => c.key = match NAMES.iter().find(|n| n.0.eq_ignore_ascii_case(k)) {
+                    Some(n) => n.1,
+                    None => k.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=24).contains(n)).map(|n| 0x6F + n)?,
+                },
+            }
+        }
+        (c.key != 0).then_some(c)
+    }
+
+    pub fn name(&self) -> String {
+        let key = match self.key {
+            0x30..=0x39 | 0x41..=0x5A => (self.key as u8 as char).to_string(),
+            0x70..=0x87 => format!("F{}", self.key - 0x6F),
+            k => NAMES.iter().find(|n| n.1 == k).map_or_else(|| format!("#{k:02X}"), |n| n.0.to_owned()),
+        };
+        [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.win, "Win")].iter().filter(|h| h.0).map(|h| h.1).chain([key.as_str()]).collect::<Vec<_>>().join("+")
+    }
+
+    /// A letter alone would be taken away from every program; so would what every program needs.
+    pub fn may_be_taken(&self) -> bool {
+        let named = matches!(self.key, 0x30..=0x39 | 0x41..=0x5A | 0x70..=0x87) || NAMES.iter().any(|n| n.1 == self.key);
+        let free = self.win || self.ctrl && self.alt || self.ctrl && self.shift || self.alt && self.shift || matches!(self.key, 0x70..=0x87 | 0x13 | 0x2C) || self.alt && !matches!(self.key, 0x09 | 0x20 | 0x73);
+        let windows_own = self.win && !self.ctrl && !self.alt && !self.shift && self.key == 0x4C;
+        named && free && !windows_own
+    }
+
+    pub fn windows(&self) -> (HOT_KEY_MODIFIERS, u32) {
+        let mut m = HOT_KEY_MODIFIERS(0);
+        for (on, bit) in [(self.ctrl, MOD_CONTROL), (self.alt, MOD_ALT), (self.shift, MOD_SHIFT), (self.win, MOD_WIN)] { if on { m |= bit; } }
+        (m, self.key as u32)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
+    /// The Windows key alone, pressed and let go.
     Start,
+    /// It is held down and nothing else is; false once that is over.
+    Held(bool),
     /// The next or previous window; held until `SwitchEnd`.
     Switch { back: bool },
     SwitchEnd,
     SwitchCancel,
-    Clipboard,
-    Control,
-    Centre,
-    Search,
     Number { n: u8, shift: bool },
+    /// One of the combinations given to `set`, by its number.
+    Combo(u16),
+    /// What was pressed while `record` was on.
+    Recorded(Combo),
+    /// Louder, softer, mute.
+    Louder, Softer, Mute,
     /// Windows is about to take a picture of the screen; the key goes on to it.
     Picture,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Wanted { pub start: bool, pub switch: bool, pub clipboard: bool, pub control: bool, pub centre: bool, pub numbers: bool }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wanted { pub start: bool, pub switch: bool, pub numbers: bool, pub volume: bool, pub combos: Vec<Combo> }
 
 /// Marks what we type ourselves.
 const OURS: usize = 0x5A45_4931;
@@ -35,45 +94,66 @@ const OURS: usize = 0x5A45_4931;
 /// lets the program that receives a hotkey come to the front.
 const SIGNAL: VIRTUAL_KEY = VK_F24;
 
-static WANTED: AtomicU32 = AtomicU32::new(0);
+static WANTED: RwLock<Wanted> = RwLock::new(Wanted { start: false, switch: false, numbers: false, volume: false, combos: vec![] });
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 static WIN: AtomicBool = AtomicBool::new(false);
 static WIN_USED: AtomicBool = AtomicBool::new(false);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// Keys whose press we took: their release is ours too, whatever is held by then.
+static TAKEN: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 static PENDING: Mutex<Vec<Key>> = Mutex::new(vec![]);
 static HOTKEY: AtomicBool = AtomicBool::new(false);
-static SINK: Mutex<Option<Sink<()>>> = Mutex::new(None);
-/// No hotkey will follow: what is pending has to be done at once.
-static NOW: AtomicBool = AtomicBool::new(false);
+/// Gets a key that can be done at once, or None: something is pending and its hotkey is on the way.
+static SINK: Mutex<Option<Sink<Option<Key>>>> = Mutex::new(None);
+/// The held key showed something of ours: Windows saw it alone, but must not open Start for it.
+static SHOWN: AtomicBool = AtomicBool::new(false);
 
-fn wants(bit: u32) -> bool { WANTED.load(Relaxed) & 1 << bit != 0 }
+static RECORD: AtomicBool = AtomicBool::new(false);
+/// While on, the next combination is told instead of done, whoever it belongs to.
+pub fn record(on: bool) { RECORD.store(on && HOOK.load(Relaxed) != 0, Relaxed); }
+pub fn records() -> bool { RECORD.load(Relaxed) }
 
-fn tell(k: Key, then: &[(VIRTUAL_KEY, bool)]) {
-    if let Ok(mut p) = PENDING.lock() { p.push(k); }
-    let key = |k: VIRTUAL_KEY, up: bool| INPUT {
+fn note(k: Key) { if let Ok(mut p) = PENDING.lock() { p.push(k); } }
+
+/// Tells without typing anything: for what needs no window of ours in front.
+fn mention(k: Key) { if let Ok(s) = SINK.lock() && let Some(s) = &*s { s(Some(k)); } }
+
+fn typed(k: VIRTUAL_KEY, up: bool) -> INPUT {
+    let far = matches!(k, VK_LWIN | VK_RWIN | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN);
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT {
-            wVk: k, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if k == VK_LWIN || k == VK_RWIN { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) },
+            wVk: k, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if far { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) },
             time: 0, dwExtraInfo: OURS } },
-    };
-    let mut typed = vec![key(SIGNAL, false), key(SIGNAL, true)];
-    typed.extend(then.iter().map(|(k, up)| key(*k, *up)));
-    unsafe { SendInput(&typed, size_of::<INPUT>() as i32); }
-    // Held together with other keys it is no hotkey of ours.
-    let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
-    let odd = held(VK_CONTROL) || held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN));
-    // Told in both ways: should the hotkey get lost (the key was let go of too soon), it is still done a moment later,
-    // and never waits for the next press.
-    if odd || !HOTKEY.load(Relaxed) { NOW.store(true, Relaxed); }
-    if let Ok(s) = SINK.lock() && let Some(s) = &*s { s(()); }
+    }
 }
 
-/// Whether to do what is pending now, or to give the hotkey a moment to arrive.
-pub fn at_once() -> bool { NOW.swap(false, Relaxed) }
+fn tell(k: Key, then: &[(VIRTUAL_KEY, bool)]) {
+    note(k);
+    let mut keys = vec![typed(SIGNAL, false), typed(SIGNAL, true)];
+    keys.extend(then.iter().map(|(k, up)| typed(*k, *up)));
+    unsafe { SendInput(&keys, size_of::<INPUT>() as i32); }
+    // Told in both ways: should the hotkey get lost (the key was let go of too soon), it is still done a moment later,
+    // and never waits for the next press.
+    if let Ok(s) = SINK.lock() && let Some(s) = &*s { s(None); }
+}
+
+/// Presses keys one after the other and lets go of them in reverse, as if typed. Our own hook leaves them alone.
+pub fn press(keys: &[u16]) {
+    let mut all: Vec<INPUT> = keys.iter().map(|k| typed(VIRTUAL_KEY(*k), false)).collect();
+    all.extend(keys.iter().rev().map(|k| typed(VIRTUAL_KEY(*k), true)));
+    unsafe { SendInput(&all, size_of::<INPUT>() as i32); }
+}
+
+/// No hotkey will come: what is pending has to be done now.
+pub fn at_once() -> bool { !HOTKEY.load(Relaxed) }
+
+/// The held Windows key has done something: letting go of it opens nothing.
+pub fn use_up() { WIN_USED.store(true, Relaxed); SHOWN.store(true, Relaxed); }
 
 /// For the stage: as if it had been pressed.
-pub fn pretend(k: Key) { if let Ok(mut p) = PENDING.lock() { p.push(k); } }
+pub fn pretend(k: Key) { note(k); }
 
 /// What was pressed since the last call; asked for when the hotkey (or the sink) says so.
 pub fn pending() -> Vec<Key> { PENDING.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default() }
@@ -88,25 +168,34 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let up = wp.0 as u32 == WM_KEYUP || wp.0 as u32 == WM_SYSKEYUP;
         let down = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
         let stop = LRESULT(1);
+        let Ok(wanted) = WANTED.try_read() else { return next() };
+        let (cell, bit) = (&TAKEN[(key.0 as usize >> 5) & 7], 1u32 << (key.0 & 31));
 
-        if !up && (key == VK_SNAPSHOT || key.0 == 0x53 && WIN.load(Relaxed) && down(VK_SHIFT)) {
-            if let Ok(mut p) = PENDING.lock() { p.push(Key::Picture); }
-            NOW.store(true, Relaxed);
-            if let Ok(s) = SINK.lock() && let Some(s) = &*s { s(()); }
-        }
         if key == VK_LWIN || key == VK_RWIN {
             if !up {
                 // Not down until now: a new press, even if the last release was missed (the lock screen).
-                if !WIN.swap(true, Relaxed) || !down(VK_LWIN) && !down(VK_RWIN) { WIN_USED.store(false, Relaxed); }
+                if !WIN.swap(true, Relaxed) || !down(VK_LWIN) && !down(VK_RWIN) { WIN_USED.store(false, Relaxed); SHOWN.store(false, Relaxed); if !RECORD.load(Relaxed) { mention(Key::Held(true)); } }
                 return next();
             }
             let alone = WIN.swap(false, Relaxed) && !WIN_USED.load(Relaxed);
-            if alone && wants(0) && !down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU) {
+            mention(Key::Held(false));
+            if alone && wanted.start && !down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU) {
                 // Another key inside the press keeps Windows' own Start closed; the release is typed after it.
                 tell(Key::Start, &[(key, true)]);
                 return stop;
             }
+            if SHOWN.swap(false, Relaxed) { let keys = [typed(SIGNAL, false), typed(SIGNAL, true), typed(key, true)]; SendInput(&keys, size_of::<INPUT>() as i32); return stop; }
             return next();
+        }
+        if up && cell.fetch_and(!bit, Relaxed) & bit != 0 { return stop; }
+        if RECORD.load(Relaxed) && !matches!(key, VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU) {
+            if !up {
+                RECORD.store(false, Relaxed);
+                cell.fetch_or(bit, Relaxed);
+                if WIN.load(Relaxed) { use_up(); }
+                mention(Key::Recorded(Combo { ctrl: down(VK_CONTROL), alt: down(VK_MENU), shift: down(VK_SHIFT), win: WIN.load(Relaxed), key: key.0 }));
+            }
+            return stop;
         }
 
         if SWITCHING.load(Relaxed) {
@@ -122,26 +211,33 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 tell(Key::SwitchCancel, &[]);
             } else if key == VK_ESCAPE { if !up { tell(Key::SwitchCancel, &[]); } return stop; }
         }
-        if key == VK_TAB && k.flags.0 & LLKHF_ALTDOWN.0 != 0 && wants(1) && !down(VK_CONTROL) && !WIN.load(Relaxed) {
+        if key == VK_TAB && k.flags.0 & LLKHF_ALTDOWN.0 != 0 && wanted.switch && !down(VK_CONTROL) && !WIN.load(Relaxed) {
             if !up { SWITCHING.store(true, Relaxed); tell(Key::Switch { back: down(VK_SHIFT) }, &[]); }
             return stop;
         }
-
-        if WIN.load(Relaxed) {
-            // The release may have been missed (the lock screen takes the keyboard away).
-            if !down(VK_LWIN) && !down(VK_RWIN) { WIN.store(false, Relaxed); return next(); }
-            let plain = !down(VK_CONTROL) && !down(VK_MENU);
-            let ours = match key.0 {
-                0x56 if wants(2) && plain && !down(VK_SHIFT) => Some(Key::Clipboard),
-                0x41 if wants(3) && plain && !down(VK_SHIFT) => Some(Key::Control),
-                0x4E if wants(4) && plain && !down(VK_SHIFT) => Some(Key::Centre),
-                0x53 | 0x51 if wants(0) && plain && !down(VK_SHIFT) => Some(Key::Search),
-                n @ 0x31..=0x39 if wants(5) && plain => Some(Key::Number { n: (n - 0x30) as u8, shift: down(VK_SHIFT) }),
-                _ => None,
-            };
-            if !up { WIN_USED.store(true, Relaxed); }
-            if let Some(k) = ours { if !up { tell(k, &[]); } return stop; }
+        if wanted.volume && let Some(k) = match key { VK_VOLUME_UP => Some(Key::Louder), VK_VOLUME_DOWN => Some(Key::Softer), VK_VOLUME_MUTE => Some(Key::Mute), _ => None } {
+            if !up { mention(k); }
+            return stop;
         }
+
+        // The release may have been missed (the lock screen takes the keyboard away).
+        if WIN.load(Relaxed) && !down(VK_LWIN) && !down(VK_RWIN) { WIN.store(false, Relaxed); mention(Key::Held(false)); }
+        let win = WIN.load(Relaxed);
+        if up { return next(); }
+        if win && !WIN_USED.swap(true, Relaxed) { mention(Key::Held(false)); }
+
+        let held = Combo { ctrl: down(VK_CONTROL), alt: down(VK_MENU), shift: down(VK_SHIFT), win, key: key.0 };
+        let ours = match wanted.combos.iter().position(|c| *c == held) {
+            Some(i) => Some(Key::Combo(i as u16)),
+            None if win && wanted.numbers && !held.ctrl && !held.alt && (0x31..=0x39).contains(&key.0) => Some(Key::Number { n: (key.0 - 0x30) as u8, shift: held.shift }),
+            None => None,
+        };
+        if let Some(k) = ours {
+            // Held down it repeats itself; once is enough.
+            if cell.fetch_or(bit, Relaxed) & bit == 0 { tell(k, &[]); }
+            return stop;
+        }
+        if key == VK_SNAPSHOT || key.0 == 0x53 && win && held.shift { mention(Key::Picture); }
         next()
     }
 }
@@ -151,10 +247,10 @@ const SET: u32 = WM_APP + 1;
 pub struct Keys;
 
 impl Keys {
-    /// `sink` is only used when the hotkey could not be had.
-    pub fn start(sink: Sink<()>) -> Keys {
+    /// `sink` gets what can be done at once, or None: look at what is `pending`; the hotkey may say that too.
+    pub fn start(sink: Sink<Option<Key>>) -> Keys {
         if let Ok(mut s) = SINK.lock() { *s = Some(sink); }
-        WANTED.store(0, Relaxed); // the first `set` has to hook anew
+        if let Ok(mut w) = WANTED.write() { *w = Wanted::default(); } // the first `set` has to hook anew
         let (ready, wait) = std::sync::mpsc::channel();
         crate::util::worker("keys", move || unsafe {
             let mut m = MSG::default();
@@ -163,13 +259,23 @@ impl Keys {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
             let _ = ready.send(());
             let unhook = || { let h = HOOK.swap(0, Relaxed); if h != 0 { let _ = UnhookWindowsHookEx(HHOOK(h as _)); } };
+            let hook = || if let Ok(module) = GetModuleHandleW(None) && let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(module.into()), 0) { HOOK.store(h.0 as isize, Relaxed); };
+            // Windows quietly drops a hook that once answered too late (the PC was busy, or asleep) and tells nobody:
+            // it is made anew now and then.
+            SetTimer(None, 0, 30_000, None);
             while GetMessageW(&mut m, None, 0, 0).as_bool() {
+                if m.message == WM_TIMER {
+                    let busy = WIN.load(Relaxed) || SWITCHING.load(Relaxed) || TAKEN.iter().any(|t| t.load(Relaxed) != 0);
+                    let stuck = GetAsyncKeyState(VK_LWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_RWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_MENU.0 as i32) >= 0;
+                    if HOOK.load(Relaxed) != 0 && (!busy || stuck) { unhook(); hook(); }
+                    continue;
+                }
                 if m.message != SET { continue; }
                 unhook();
                 WIN.store(false, Relaxed);
                 SWITCHING.store(false, Relaxed);
-                if m.wParam.0 != 0 && let Ok(module) = GetModuleHandleW(None)
-                    && let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(module.into()), 0) { HOOK.store(h.0 as isize, Relaxed); }
+                for t in &TAKEN { t.store(0, Relaxed); }
+                if m.wParam.0 != 0 { hook(); }
             }
             unhook();
         });
@@ -179,22 +285,49 @@ impl Keys {
 
     /// Which keys to take; none at all takes the hook away.
     pub fn set(&self, w: Wanted) {
-        let bits = [w.start, w.switch, w.clipboard, w.control, w.centre, w.numbers].iter().enumerate().fold(0, |b, (i, on)| b | (*on as u32) << i);
-        let before = WANTED.swap(bits, Relaxed);
-        if (before == 0) != (bits == 0) { unsafe { let _ = PostThreadMessageW(THREAD.load(Relaxed), SET, WPARAM(bits as usize), LPARAM(0)); } }
+        let any = |w: &Wanted| *w != Wanted::default();
+        let Ok(mut now) = WANTED.write() else { return };
+        let (before, after) = (any(&now), any(&w));
+        *now = w;
+        drop(now);
+        if before != after { self.post(after); }
     }
+    fn post(&self, on: bool) { unsafe { let _ = PostThreadMessageW(THREAD.load(Relaxed), SET, WPARAM(on as usize), LPARAM(0)); } }
+
+    /// After a sleep or the lock screen: whatever was held then is not held now, and the hook may be gone.
+    pub fn again(&self) { let on = WANTED.read().is_ok_and(|w| *w != Wanted::default()); self.post(on); }
 
     /// The window that gets WM_HOTKEY when something was pressed.
     pub fn attach(&self, h: isize) {
         let mut all = true;
-        for (i, held) in [MOD_WIN, MOD_ALT, MOD_WIN | MOD_SHIFT, MOD_ALT | MOD_SHIFT].into_iter().enumerate() {
-            all &= unsafe { RegisterHotKey(Some(HWND(h as _)), 0x5A00 + i as i32, held, SIGNAL.0 as u32).is_ok() };
-        }
+        for i in 0..16 { all &= unsafe { RegisterHotKey(Some(HWND(h as _)), 0x5A00 + i, HOT_KEY_MODIFIERS(i as u32), SIGNAL.0 as u32).is_ok() }; }
         HOTKEY.store(all, Relaxed);
     }
-    pub fn is_ours(id: usize) -> bool { (0x5A00..0x5A04).contains(&id) }
+    pub fn is_ours(id: usize) -> bool { (0x5A00..0x5A10).contains(&id) }
 }
 
 impl Drop for Keys {
     fn drop(&mut self) { unsafe { let _ = PostThreadMessageW(THREAD.load(Relaxed), WM_QUIT, WPARAM(0), LPARAM(0)); } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combos_by_name() {
+        let c = Combo { ctrl: true, alt: true, key: 0x4B, ..Default::default() };
+        assert_eq!((Combo::parse("Ctrl+Alt+K"), c.name().as_str()), (Some(c), "Ctrl+Alt+K"));
+        assert_eq!(Combo::parse("F13").map(|c| c.key), Some(0x7C));
+        assert_eq!(Combo::parse("win + shift+tab").map(|c| c.name()).as_deref(), Some("Shift+Win+Tab"));
+        assert_eq!((Combo::parse("Alt+D3").map(|c| c.key), Combo::parse("Alt+D").map(|c| c.key)), (Some(0x33), Some(0x44)));
+        for bad in ["", "Ctrl+", "Ctrl", "Win+Nothing", "F25"] { assert_eq!(Combo::parse(bad), None, "{bad}"); }
+        for n in NAMES { let c = Combo { win: true, key: n.1, ..Default::default() }; assert_eq!(Combo::parse(&c.name()), Some(c)); }
+    }
+
+    #[test]
+    fn nothing_everybody_needs() {
+        for bad in ["K", "Shift+K", "Ctrl+C", "Alt+Tab", "Alt+F4", "Win+L", "Enter", "Tab"] { assert!(!Combo::parse(bad).unwrap().may_be_taken(), "{bad}"); }
+        for good in ["Win+Tab", "F13", "Pause", "Ctrl+Shift+K", "Win+Period", "PrintScreen", "Alt+Backquote"] { assert!(Combo::parse(good).unwrap().may_be_taken(), "{good}"); }
+    }
 }

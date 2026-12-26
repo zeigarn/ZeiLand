@@ -7,15 +7,15 @@ use windows::{
 use zei_core::{motion::{Feel, Spring}, *};
 use zei_gfx::{Backdrop, Gpu, ScreenCapture, Surface, decode};
 use zei_machine::idle::{Idle, Watch};
-use zei_shell::{Apps, apps, keys::{Key, Keys, Wanted}, screens, taskbar, tray::Tray, wallpaper, windows as wins};
+use zei_shell::{Apps, apps, keys::{self, Key, Keys, Wanted}, screens, taskbar, tray::Tray, wallpaper, windows as wins};
 
 use crate::{
-    agenda, aod::{self, Aod}, bar::{self, Bar}, centre::Centre, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, notify::{self, Icon}, settings_ui::SettingsView, start, welcome::Welcome,
+    agenda, aod::{self, Aod}, bar::{self, Bar}, centre::Centre, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, guide::Guide, overview::Overview, combos, notify::{self, Icon}, settings_ui::SettingsView, start, welcome::Welcome,
     menu::MenuView, preview::PreviewView, switcher::{Switch, Switcher}, tip::Tip, ui::{Pointer, Ui},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Role { Dock, Bar, Island, Tip, Aod, Panel(Panel) }
+enum Role { Dock, Bar, Island, Tip, Aod, Corner(usize), Panel(Panel) }
 
 struct Slot {
     role: Role,
@@ -27,7 +27,13 @@ struct Slot {
     _strip: Option<taskbar::Strip>,
     /// When it wants to be drawn again though nothing happened (a clock, a blinking cursor).
     again: Option<Instant>,
+    /// Closed, and given up then: what is not used gives its memory back.
+    closed: Option<Instant>,
 }
+
+/// A corner of the screen: nothing to see, but the pointer is felt there.
+struct Corner;
+impl View for Corner { fn live(&self, _: &Cx) -> bool { false } fn draw(&mut self, _: &mut Ui, _: &mut Cx, _: Room) -> Option<Rect> { None } }
 
 /// The live picture of a screen, while some glass shows it.
 struct Seeing { capture: ScreenCapture, picture: Rc<Backdrop>, ready: bool, since: Instant, last_used: Instant }
@@ -45,8 +51,16 @@ pub struct Program {
     end_at: Option<Instant>,
     script: Option<crate::script::Script>,
     idle: Option<Idle>,
-    /// The screen a game or film fills.
-    full: Option<isize>,
+    /// The screen a game or film fills, and all screens where something does.
+    full: Option<isize>, filled: Vec<isize>,
+    /// What the combinations the hook watches for do, in its order.
+    table: Vec<&'static str>,
+    /// The Windows key is held since then; it was last pressed alone then.
+    held: Option<Instant>, tapped: Option<Instant>,
+    /// The corner the pointer is in, since when, and whether it has done its work.
+    corner: Option<(usize, Instant)>, cornered: Option<usize>,
+    /// The message by which Windows tells that a program calls for attention.
+    flash: u32,
     keys: Option<Keys>,
     tray: Option<Tray>,
     taken: Option<taskbar::Taken>,
@@ -104,7 +118,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], table: vec![], held: None, tapped: None, corner: None, cornered: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -116,6 +130,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let s = p.cx.settings.clone();
     p.cx.services.attach(ear, &s);
     let _watch = wins::watch();
+    if !stage { p.flash = wins::hear_flashes(ear); host::hear_sessions(ear); }
     if !trying {
         if p.cx.settings.shell { p.take_over(); } else { p.icon = Some(Icon::show(ear)); }
         let busy = p.busy.clone();
@@ -146,6 +161,13 @@ static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 struct Step(&'static str, Instant);
 fn step(name: &'static str) -> Step { Step(name, Instant::now()) }
 impl Drop for Step { fn drop(&mut self) { let ms = self.1.elapsed().as_millis(); if ms >= 12 && TRACE.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("{:>5} ms  {}", ms, self.0); } } }
+
+/// How long the Windows key is held before it shows what the keys do; how soon a second press has to follow the first;
+/// how long the pointer rests in a corner; and after how long a closed sheet is given up.
+const HELD: Duration = Duration::from_millis(850);
+const TWICE: Duration = Duration::from_millis(420);
+const CORNER: Duration = Duration::from_millis(130);
+const UNUSED: Duration = Duration::from_secs(150);
 
 impl Program {
     // ---- Taking the taskbar's place ----
@@ -184,18 +206,22 @@ impl Program {
         }
         self.tray = Tray::start().ok();
         let post = self.mail.post();
-        let keys = Keys::start(std::sync::Arc::new(move |_| post(Event::Keys)));
+        let keys = Keys::start(std::sync::Arc::new(move |k| post(Event::Keys(k))));
         keys.attach(self.ear);
         self.keys = Some(keys);
         self.set_keys();
     }
 
     /// In a game every key belongs to the game.
-    fn set_keys(&self) {
+    fn set_keys(&mut self) {
         let Some(k) = &self.keys else { return };
         let s = &self.cx.settings;
+        let mut all = combos::table(&self.cx);
+        if !s.clipboard { all.retain(|c| c.1 != "clipboard"); }
+        self.table = all.iter().map(|c| c.1).collect();
         k.set(if self.full.is_some() { Wanted::default() } else {
-            Wanted { start: s.take_win_key, switch: s.take_alt_tab, clipboard: s.take_win_v && s.clipboard, control: s.take_win_a, centre: s.take_win_n, numbers: s.take_win_numbers }
+            // Without our own sign for it the volume keys stay with Windows, which has one.
+            Wanted { start: s.take_win_key, switch: s.take_alt_tab, numbers: s.take_win_numbers, volume: s.take_volume_keys && s.show_volume, combos: all.into_iter().map(|c| c.0).collect() }
         });
     }
 
@@ -250,7 +276,7 @@ impl Program {
                     s.reserve(info.area, (h * k).round());
                     s
                 });
-                slots.push(Slot { role, window, view, screen: i, open: Spring::at(1.0), _strip: strip, again: None });
+                slots.push(Slot { role, window, view, screen: i, open: Spring::at(1.0), _strip: strip, again: None, closed: None });
                 Ok(())
             };
             let s = &self.cx.settings;
@@ -265,16 +291,24 @@ impl Program {
                 let strip = (s.dock_hide == settings::Hide::Never).then_some((false, s.dock_size * 1.34 + 12.0));
                 add(&mut self.slots, Role::Dock, "ZeiLand Dock", rect(info.area.x, bottom - h, info.area.w, h), Box::new(Dock::default()), strip)?;
             }
-            self.cx.screens.push(ScreenState { info, wall, bright_top: false, covered: false });
+            // The corners feel the pointer; a point of the screen that would do nothing gets no window.
+            for (c, what) in s.corners.iter().enumerate().filter(|c| !c.1.is_empty()) {
+                let _ = what;
+                let (x, y) = (if c % 2 == 0 { info.area.x } else { info.area.right() - 2.0 }, if c < 2 { info.area.y } else { info.area.bottom() - 2.0 });
+                add(&mut self.slots, Role::Corner(c), "ZeiLand Corner", rect(x, y, 2.0, 2.0), Box::new(Corner), None)?;
+            }
+            self.cx.screens.push(ScreenState { info, wall, small: None, bright_top: false, covered: false });
         }
         if let Some((screen, area)) = self.island_place() {
             let k = self.cx.screens[screen].info.scale;
             let window = Window::new(&self.cx.gpu, "ZeiLand Island", area, k, Kind::Passive, true)?;
-            self.slots.push(Slot { role: Role::Island, window, view: Box::new(Island::default()), screen, open: Spring::at(1.0), _strip: None, again: None });
+            self.slots.push(Slot { role: Role::Island, window, view: Box::new(Island::default()), screen, open: Spring::at(1.0), _strip: None, again: None, closed: None });
         }
         self.read_wallpapers();
         // A game that just changed the screen keeps it for itself.
-        for s in &mut self.slots { if !self.cx.screens.get(s.screen).is_some_and(|c| self.cx.settings.hide_in_fullscreen && Some(c.info.handle) == self.full) { s.window.show(); } }
+        for s in &mut self.slots { if !self.cx.screens.get(s.screen).is_some_and(|c| self.cx.settings.hide_in_fullscreen && self.filled.contains(&c.info.handle)) { s.window.show(); } }
+        // Laid over the bar, or they would never feel anything.
+        for s in &self.slots { if matches!(s.role, Role::Corner(_)) && s.window.visible { s.window.to_top(); } }
         self.refresh_at.get_or_insert(Instant::now() + Duration::from_millis(100));
         for s in panels { s.window.to_top(); self.slots.push(s); }
         Ok(())
@@ -340,7 +374,7 @@ impl Program {
         for i in all {
             let info = self.cx.screens[i].info.clone();
             let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Always On", info.area, info.scale, Kind::Passive, true) else { continue };
-            self.slots.push(Slot { role: Role::Aod, window, view: Box::new(Aod::new(by_input)), screen: i, open: Spring::at(1.0), _strip: None, again: None });
+            self.slots.push(Slot { role: Role::Aod, window, view: Box::new(Aod::new(by_input)), screen: i, open: Spring::at(1.0), _strip: None, again: None, closed: None });
             self.slots.last_mut().unwrap().window.show();
         }
         self.aod_since = by_input.then(Instant::now);
@@ -374,6 +408,8 @@ impl Program {
             Panel::Clipboard => (Box::new(Shelf::default()), Kind::Active),
             Panel::Welcome => (Box::new(Welcome::default()), Kind::Active),
             Panel::Centre => (Box::new(Centre::default()), Kind::Active),
+            Panel::Overview => (Box::new(Overview::default()), Kind::Active),
+            Panel::Guide => (Box::new(Guide::default()), Kind::Passive),
         }
     }
 
@@ -382,7 +418,7 @@ impl Program {
     fn show(&mut self, panel: Panel, at: At) -> Result<()> {
         let Some(screen) = self.cx.screens.get(at.screen).map(|s| s.info.clone()) else { return Ok(()) };
         // One large panel at a time; menus and previews come on top of what is there.
-        if !matches!(panel, Panel::Menu | Panel::Preview) {
+        if !matches!(panel, Panel::Menu | Panel::Preview | Panel::Guide) {
             for p in self.cx.open.clone() { if p != panel { self.hide(p); } }
         }
         let _s = step(" show");
@@ -391,8 +427,9 @@ impl Program {
             let (view, kind) = Self::view_of(panel);
             let window = Window::new(&self.cx.gpu, "ZeiLand", rect(screen.area.x, screen.area.y, 16.0, 16.0), screen.scale, kind, true)?;
             window.hide_from_capture(true);
-            let open = Spring { feel: Feel::new(0.24, 0.9), ..Spring::at(0.0) };
-            self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, _strip: None, again: None });
+            let feel = if panel == Panel::Overview { Feel::new(0.36, 1.0) } else { Feel::new(0.24, 0.9) };
+            let open = Spring { feel, ..Spring::at(0.0) };
+            self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, _strip: None, again: None, closed: None });
         }
         let i = self.panel(panel).unwrap();
         let slot = &mut self.slots[i];
@@ -402,6 +439,7 @@ impl Program {
         if area.is_empty() { return Ok(()); }
         slot.window.place(area);
         slot.open.target = 1.0;
+        slot.closed = None;
         slot.window.dirty = true;
         if !self.cx.open.insert(panel) { return Ok(()); }
         slot.view.opened(&mut self.cx);
@@ -412,11 +450,13 @@ impl Program {
             if !self.slots.iter().any(|s| s.window.hwnd == front) { self.cx.before = front; }
             self.slots[i].window.take_focus();
         }
+        // The dock, the bar and the island stay in reach over it.
+        if panel == Panel::Overview && !host::on_stage() { for s in &self.slots { if s.window.visible && matches!(s.role, Role::Dock | Role::Bar | Role::Island | Role::Corner(_)) { s.window.to_top(); } } }
         self.redraw();
         Ok(())
     }
 
-    fn kind(panel: Panel) -> Kind { if matches!(panel, Panel::Preview | Panel::Switcher) { Kind::Passive } else { Kind::Active } }
+    fn kind(panel: Panel) -> Kind { if matches!(panel, Panel::Preview | Panel::Switcher | Panel::Guide) { Kind::Passive } else { Kind::Active } }
 
     fn hide(&mut self, panel: Panel) {
         if !self.cx.open.remove(&panel) { return; }
@@ -464,7 +504,9 @@ impl Program {
             let (asks, bells) = if host::on_stage() { (None, None) } else { (self.cx.agenda.tick(), agenda::ring(&mut self.cx)) };
             if std::mem::take(&mut self.cx.show_welcome) { let at = self.cx.middle_of(0); self.act(Action::Show(Panel::Welcome, at)); }
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
-            let next = [look, self.keys_at, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let corner = self.corner.map(|c| c.1 + CORNER);
+            let closed = self.slots.iter().filter_map(|s| s.closed).min();
+            let next = [look, self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -479,9 +521,15 @@ impl Program {
             "settings" => self.act(Action::Show(Panel::Settings, at)), "clipboard" => self.act(Action::Show(Panel::Clipboard, at)), "launcher" => self.act(Action::Show(Panel::Launcher, at)), "centre" => self.act(Action::Show(Panel::Centre, at)),
             "switcher" => { self.cx.switch = Switch::begin(&self.cx); self.act(Action::Show(Panel::Switcher, at)); }
             g if g.ends_with(".gif") => { self.cx.settings.gif_path = Some(g.to_owned()); self.redraw(); }
-            "win" => { zei_shell::keys::pretend(Key::Start); self.keys_pressed(); }
-            "day" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Day),
+            "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
+            "overview" | "guide" | "app-windows" => { crate::services::command(&mut self.cx, name); self.redraw(); }
+            "day" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Day), "keys" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Keys),
             "aod" => self.cx.show_aod = true, "welcome" => self.cx.show_welcome = true, "light" => { self.cx.dark = false; self.redraw(); }
+            // The overview with one program's windows only: for tests on the real screen.
+            p if p.starts_with("all:") => if let Some(w) = self.cx.windows.list.iter().find(|w| w.app.to_lowercase().contains(&p[4..])) {
+                self.cx.overview_app = Some(w.app.clone());
+                self.act(Action::Show(Panel::Overview, at));
+            },
             // The windows of a program, by a part of its id, over the middle of the dock.
             p if p.starts_with("peek:") => if let Some(app) = self.cx.windows.list.iter().find(|w| w.app.to_lowercase().contains(&p[5..])).map(|w| w.app.clone()) {
                 let i = &self.cx.screens[0].info; let at = At { screen: 0, x: i.area.cx(), y: i.work.bottom() - 90.0 * i.scale };
@@ -505,6 +553,18 @@ impl Program {
             }
         }
         if self.keys_at.is_some_and(|t| t <= now) { self.keys_pressed(); }
+        if self.held.is_some_and(|t| t.elapsed() >= HELD) {
+            self.held = None;
+            if self.cx.settings.hold_win && self.full.is_none() && !self.cx.open.contains(&Panel::Guide) { keys::use_up(); let at = self.cx.middle_of(self.cx.screen_in_use()); self.act(Action::Show(Panel::Guide, at)); }
+        }
+        if let Some((c, t)) = self.corner && t.elapsed() >= CORNER {
+            self.corner = None;
+            let what = self.cx.settings.corners.get(c).cloned().unwrap_or_default();
+            // Something being dragged is on its way elsewhere.
+            if self.full.is_none() && !host::pressed() { crate::services::command(&mut self.cx, &what); }
+        }
+        // Big sheets that nobody has opened for a while give their memory back; the search stays, it has to be quick.
+        self.slots.retain(|s| s.closed.is_none_or(|t| t > now));
         if self.pictured.is_some_and(|t| t.elapsed().as_millis() > 1200) && !wins::picks_on_screen(unsafe { GetForegroundWindow() }) {
             self.pictured = None;
             for s in &self.slots { if matches!(s.role, Role::Panel(_) | Role::Tip) { s.window.hide_from_capture(true); } }
@@ -526,14 +586,16 @@ impl Program {
     /// What the windows on screen mean for us: is something full-screen, does something lie over the dock.
     fn look_around(&mut self) {
         let full = wins::full_screen();
-        if full != self.full {
-            self.full = full;
+        let mut filled = if self.cx.screens.len() > 1 { wins::filled_elsewhere() } else { vec![] };
+        filled.extend(full);
+        if full != self.full || filled != self.filled {
+            (self.full, self.filled) = (full, filled);
             self.cx.full = full.is_some();
             self.set_keys();
             if full.is_some() { for p in self.cx.open.clone() { self.hide(p); } }
             for s in &mut self.slots {
-                if !matches!(s.role, Role::Dock | Role::Bar | Role::Island) { continue; }
-                let covered = self.cx.settings.hide_in_fullscreen && self.cx.screens.get(s.screen).is_some_and(|c| Some(c.info.handle) == full);
+                if !matches!(s.role, Role::Dock | Role::Bar | Role::Island | Role::Corner(_)) { continue; }
+                let covered = self.cx.settings.hide_in_fullscreen && self.cx.screens.get(s.screen).is_some_and(|c| self.filled.contains(&c.info.handle));
                 if covered { s.window.hide(); } else { s.window.show(); }
             }
             if full.is_some() { self.seeing.clear(); self.cx.gpu.trim(); crate::services::hush(&mut self.cx); }
@@ -560,7 +622,7 @@ impl Program {
             let live = {
                 let s = &self.slots[i];
                 if !s.window.visible || !s.window.dirty { continue; }
-                !matches!(s.role, Role::Bar | Role::Island | Role::Aod) && s.view.live(&self.cx)
+                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_)) && s.view.live(&self.cx)
             };
             let screen = self.slots[i].screen;
             let Some(info) = self.cx.screens.get(screen).map(|s| (s.wall.clone(), s.info.clone())) else { continue };
@@ -580,9 +642,15 @@ impl Program {
             let dt = host::frame_time(&mut s.window.last, info.hz) * self.cx.settings.speed;
             if !self.cx.settings.animations { s.open.snap(); }
             let opening = s.open.step(dt);
-            if s.open.target == 0.0 && s.open.value < 0.015 { s.open.jump(0.0); s.window.hide(); continue; }
+            if s.open.target == 0.0 && s.open.value < 0.015 {
+                s.open.jump(0.0);
+                s.window.hide();
+                // Live pictures of windows cost something as long as they exist.
+                s.closed = match s.role { Role::Panel(Panel::Overview | Panel::Switcher) => Some(Instant::now()), Role::Panel(p) if p != Panel::Launcher => Some(Instant::now() + UNUSED), _ => None };
+                continue;
+            }
             let kept = self.cx.again.take();
-            let _s = step(match s.role { Role::Dock => " dock", Role::Bar => " bar", Role::Island => " island", Role::Tip => " tip", Role::Aod => " aod", Role::Panel(_) => " panel" });
+            let _s = step(match s.role { Role::Dock => " dock", Role::Bar => " bar", Role::Island => " island", Role::Tip => " tip", Role::Aod => " aod", Role::Corner(_) => " corner", Role::Panel(_) => " panel" });
             let (region, again) = Self::paint(&mut self.cx, s, None, &behind, info.area, dt);
             s.again = std::mem::replace(&mut self.cx.again, kept);
             let scale = s.window.scale;
@@ -656,7 +724,7 @@ impl Program {
             None => {
                 let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Tip", area, self.cx.screens[screen].info.scale, Kind::Ghost, true) else { return };
                 window.hide_from_capture(true);
-                self.slots.push(Slot { role: Role::Tip, window, view: Box::new(Tip), screen, open: Spring::at(1.0), _strip: None, again: None });
+                self.slots.push(Slot { role: Role::Tip, window, view: Box::new(Tip), screen, open: Spring::at(1.0), _strip: None, again: None, closed: None });
                 self.slots.len() - 1
             }
         };
@@ -671,6 +739,7 @@ impl Program {
         let find = |slots: &Vec<Slot>, h: isize| slots.iter().position(|s| s.window.hwnd == h);
         match raw {
             Raw::Pointer(h, p) => if let Some(i) = find(&self.slots, h) {
+                if let Role::Corner(c) = self.slots[i].role { self.corner = match p { Pointer::Move(_) => self.corner.or(Some((c, Instant::now()))).filter(|_| self.cornered != Some(c)), _ => None }; self.cornered = if matches!(p, Pointer::Leave) { None } else { Some(c) }; return; }
                 if self.slots[i].window.ui.pointer(p) { self.slots[i].window.dirty = true; }
                 if matches!(p, Pointer::Leave) { self.cx.tip = None; self.cx.preview_held &= self.slots[i].role != Role::Panel(Panel::Preview); self.redraw(); }
                 if matches!(p, Pointer::Down(..)) { self.cx.tip = None; }
@@ -706,6 +775,10 @@ impl Program {
                 _ => {}
             },
             WM_ENDSESSION if w != 0 => { self.cx.settings.save_later(&self.settings_file); zei_core::written(); self.quit = true; }
+            m if m == self.flash && m != 0 => if wins::flashes(w) && l != self.cx.windows.active && self.cx.windows.get(l).is_some() { self.cx.windows.flashing.insert(l); self.redraw(); },
+            // Back from a sleep or from the lock screen: keys may have been let go of unseen, and the hook may be gone.
+            WM_WTSSESSION_CHANGE if w as u32 == WTS_SESSION_UNLOCK => self.awake(),
+            WM_POWERBROADCAST if w as u32 == PBT_APMRESUMEAUTOMATIC => self.awake(),
             WM_DISPLAYCHANGE | WM_DPICHANGED => self.screens_anew(),
             WM_DWMCOMPOSITIONCHANGED => self.renew(),
             WM_SETTINGCHANGE if w == SPI_SETDESKWALLPAPER.0 as usize => self.read_wallpapers(),
@@ -718,17 +791,34 @@ impl Program {
         }
     }
 
+    fn awake(&mut self) {
+        if let Some(k) = &self.keys { k.again(); }
+        self.held = None;
+        self.refresh_at.get_or_insert(Instant::now() + Duration::from_millis(200));
+        self.redraw();
+    }
+
     fn keys_pressed(&mut self) {
         self.keys_at = None;
-        for k in zei_shell::keys::pending() {
+        for k in keys::pending() { self.key(k); }
+    }
+
+    fn key(&mut self, k: Key) {
             let screen = self.cx.screen_in_use();
             let at = self.cx.middle_of(screen);
-            let corner = self.cx.screens.get(screen).map_or(at, |s| At { screen, x: s.info.area.right() - 10.0, y: s.info.area.y + bar::HEIGHT * s.info.scale });
             match k {
-                Key::Start | Key::Search => self.act(Action::Toggle(Panel::Launcher, at)),
-                Key::Control => self.act(Action::Toggle(Panel::Control, corner)),
-                Key::Centre => self.act(Action::Toggle(Panel::Centre, corner)),
-                Key::Clipboard => self.act(Action::Toggle(Panel::Clipboard, at)),
+                Key::Start => {
+                    // Twice in a row it shows all windows; in the overview it leads back.
+                    let twice = self.cx.settings.double_win && self.tapped.replace(Instant::now()).is_some_and(|t| t.elapsed() < TWICE);
+                    if self.cx.open.contains(&Panel::Overview) { self.tapped = None; self.act(Action::Hide(Panel::Overview)); }
+                    else if twice { self.tapped = None; crate::services::command(&mut self.cx, "overview"); }
+                    else { self.act(Action::Toggle(Panel::Launcher, at)); }
+                }
+                Key::Held(on) => { self.held = on.then(Instant::now); if !on { self.act(Action::Hide(Panel::Guide)); } }
+                Key::Combo(i) => if let Some(what) = self.table.get(i as usize) { crate::services::command(&mut self.cx, what); },
+                Key::Recorded(c) => { self.cx.recorded = Some(c); self.redraw(); }
+                Key::Louder | Key::Softer => { let step = self.cx.settings.wheel_step_percent as f32 / 100.0; self.cx.services.nudge(if k == Key::Louder { step } else { -step }); }
+                Key::Mute => self.cx.services.toggle_sound(),
                 Key::Number { n, shift } => {
                     let app = self.cx.settings.dock_pins.as_ref().and_then(|p| p.get(n as usize - 1)).cloned();
                     if let Some(app) = app {
@@ -746,7 +836,7 @@ impl Program {
                     if !self.cx.open.contains(&Panel::Switcher) {
                         if !host::on_stage() { self.cx.windows.refresh(&self.cx.apps); }
                         self.cx.switch = Switch::begin(&self.cx);
-                        if self.cx.switch.list.is_empty() { continue; }
+                        if self.cx.switch.list.is_empty() { return; }
                         // Nothing in front (the desktop): the first window is the one to go to.
                         if self.cx.switch.list.first() == Some(&self.cx.windows.active) || back { self.cx.switch.step(back); }
                         let _ = self.show(Panel::Switcher, at);
@@ -761,7 +851,6 @@ impl Program {
                 Key::SwitchCancel => self.hide(Panel::Switcher),
                 Key::Picture => { self.pictured = Some(Instant::now()); for s in &self.slots { s.window.hide_from_capture(false); } }
             }
-        }
     }
 
     fn window_event(&mut self, event: u32, h: isize) {
@@ -778,7 +867,8 @@ impl Program {
                 for s in &mut self.slots { if s.window.visible && s.role != Role::Bar && s.view.live(&self.cx) { s.window.dirty = true; } }
                 return;
             }
-            Event::Keys => if zei_shell::keys::at_once() { self.keys_pressed() } else { self.keys_at = Some(Instant::now() + Duration::from_millis(45)); return; },
+            Event::Keys(Some(k)) => { self.key(k); return; }
+            Event::Keys(None) => if keys::at_once() { self.keys_pressed() } else { self.keys_at = Some(Instant::now() + Duration::from_millis(45)); return; },
             Event::Gif(file, frames) => if self.cx.gif.0.as_ref() == Some(&file) {
                 // Only what is really no GIF is given up; a drive may just not be there yet.
                 if frames.is_empty() && std::fs::File::open(&file).is_ok() { self.cx.settings.gif_path = None; self.cx.save(); self.cx.island.tell(island::Notice::long("gif", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Bu GIF okunamadı", "This GIF could not be read"))); }
@@ -817,6 +907,7 @@ impl Program {
                     if let Some(px) = &picture {
                         let _ = s.wall.set_image(px, wallpaper::place(w.fit, px.w as f32, px.h as f32, s.info.area, all), w.color);
                     } else { let _ = s.wall.paint(|p| p.fill(rect(0.0, 0.0, 1e5, 1e5), w.color)); }
+                    s.small = s.wall.small().ok().and_then(|p| self.cx.gpu.image(&p).ok());
                     s.bright_top = s.wall.average(rect(0.0, 0.0, 1.0, 0.03)).is_ok_and(|c| c.luminance() > 0.62);
                 }
             }

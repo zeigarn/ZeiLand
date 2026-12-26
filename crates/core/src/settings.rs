@@ -58,6 +58,13 @@ pub struct Settings {
     pub bar_language: bool, pub bar_seconds: bool, pub bar_date: bool, pub bar_glass: bool, pub tray_pinned: Vec<String>,
 
     pub take_win_key: bool, pub take_alt_tab: bool, pub take_win_v: bool, pub take_win_a: bool, pub take_win_n: bool, pub take_win_numbers: bool,
+    pub take_volume_keys: bool,
+    /// Combinations the user changed, by what they do; empty: none.
+    pub keys: std::collections::BTreeMap<String, String>,
+    /// Pressed twice the Windows key shows all windows; held it shows what the keys do.
+    pub double_win: bool, pub hold_win: bool,
+    /// What the pointer does in each corner of the screen: upper left, upper right, lower left, lower right.
+    pub corners: Vec<String>,
     pub search_files: bool, pub search_web: String,
     pub clipboard: bool, pub clipboard_keep: u32, pub clipboard_pictures: bool,
     pub weather_place: Option<Place>, pub calendars: Vec<String>,
@@ -96,6 +103,7 @@ impl Default for Settings {
             bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true,
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
+            take_volume_keys: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
             search_files: true, search_web: "https://www.google.com/search?q=".into(),
             clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),
@@ -117,6 +125,11 @@ impl Settings {
         self.dock_size = self.dock_size.clamp(32.0, 96.0);
         self.dock_magnify = self.dock_magnify.clamp(0.0, 1.2);
         self.clipboard_keep = self.clipboard_keep.clamp(10, 1000);
+        self.corners.resize(4, String::new());
+        // Since 1.1 these are three among many.
+        for (on, name) in [(&mut self.take_win_v, "clipboard"), (&mut self.take_win_a, "control"), (&mut self.take_win_n, "centre")] {
+            if !std::mem::replace(on, true) { self.keys.entry(name.to_owned()).or_default(); }
+        }
         self
     }
 
@@ -174,5 +187,7 @@ mod tests {
         let s = Settings::parse(r#"{ "ShowMedia": false, "DockSize": "big", "SkipSeconds": 7 }"#);
         assert_eq!((s.show_media, s.dock_size, s.skip_seconds), (false, 52.0, 10));
         assert_eq!(Settings::parse("not json"), Settings::default());
+        let s = Settings::parse(r#"{ "TakeWinV": false, "Corners": ["overview"] }"#);
+        assert_eq!((s.keys.get("clipboard").map(String::as_str), s.take_win_v, s.corners.len()), (Some(""), true, 4));
     }
 }

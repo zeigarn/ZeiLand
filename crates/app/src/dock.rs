@@ -63,7 +63,7 @@ impl Dock {
 }
 
 impl View for Dock {
-    fn live(&self, cx: &Cx) -> bool { cx.screens.iter().any(|s| s.covered) }
+    fn live(&self, cx: &Cx) -> bool { cx.screens.iter().any(|s| s.covered) && !cx.open.contains(&Panel::Overview) }
 
     /// On a program: opened with it. On the bin: thrown away. Between them a program finds a place of its own.
     fn files(&mut self, at: Vec2, files: Vec<std::path::PathBuf>, cx: &mut Cx) {

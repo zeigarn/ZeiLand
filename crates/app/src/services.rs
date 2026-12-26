@@ -8,6 +8,7 @@ use zei_content::{Access, Bin, BinState, Clipboard, ClipboardEvent, Files, Files
 use zei_core::{Settings, rgb};
 use zei_devices::{Bluetooth, Brightness, Downloads, Drives, LockKeys, Wifi, Wireless, bluetooth, brightness, downloads, drives, lock_keys, wifi, wireless};
 use zei_gfx::icon;
+use zei_shell::keys::Combo;
 use zei_machine::{appearance, assistant, elevation, power, processes, stats, update};
 
 use crate::{cx::{Action, At, Cx, Panel}, find::{self, Hit, Mode}, island::{Face, Notice}, menu::Menu, tr, ui::Touch, widgets::*};
@@ -209,6 +210,7 @@ impl Services {
 
     pub fn set_volume(&mut self, v: f32) { self.volume.level = v; if v > 0.0 { self.volume.muted = false; } if let Some(a) = &self.audio { a.set_volume(v); } }
     pub fn nudge(&self, by: f32) { if let Some(a) = &self.audio { a.nudge(by); } }
+    pub fn toggle_sound(&self) { if let Some(a) = &self.audio { a.toggle_muted(); } }
     pub fn toggle_mic(&self) { if let Some(a) = &self.audio { a.toggle_microphone(); } }
     pub fn use_device(&self, id: &str) { if let Some(a) = &self.audio { a.set_default(id); } }
     pub fn set_app_volume(&self, id: &str, v: f32) { if let Some(a) = &self.audio { a.set_app_volume(id, v); } }
@@ -261,42 +263,12 @@ impl Services {
         let window = Some(HWND(self.window as _));
         unsafe { let _ = UnregisterHotKey(window, MIC_KEY); }
         self.mic_key = keys.to_owned();
-        let Some((held, key)) = hotkey(keys) else { return keys.is_empty() };
-        unsafe { RegisterHotKey(window, MIC_KEY, held | MOD_NOREPEAT, key as u32).is_ok() }
+        let Some((held, key)) = Combo::parse(keys).map(|c| c.windows()) else { return keys.is_empty() };
+        unsafe { RegisterHotKey(window, MIC_KEY, held | MOD_NOREPEAT, key).is_ok() }
     }
 }
 
 pub const MIC_KEY: i32 = 0x5A4D;
-
-/// "Ctrl+Alt+K" as Windows wants it.
-pub fn hotkey(keys: &str) -> Option<(HOT_KEY_MODIFIERS, u16)> {
-    let (mut held, mut key) = (HOT_KEY_MODIFIERS(0), None);
-    for part in keys.split('+').map(str::trim) {
-        match part.to_ascii_lowercase().as_str() {
-            "ctrl" => held |= MOD_CONTROL, "alt" => held |= MOD_ALT, "shift" => held |= MOD_SHIFT, "win" => held |= MOD_WIN,
-            k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => key = Some(k.as_bytes()[0].to_ascii_uppercase() as u16),
-            k if k.starts_with('d') && k.len() == 2 && k.as_bytes()[1].is_ascii_digit() => key = Some(k.as_bytes()[1] as u16),
-            k if k.starts_with('f') => key = k[1..].parse::<u16>().ok().filter(|n| (1..=24).contains(n)).map(|n| 0x6F + n),
-            "space" => key = Some(0x20), "insert" => key = Some(0x2D), "pause" => key = Some(0x13), "home" => key = Some(0x24), "end" => key = Some(0x23),
-            "pageup" => key = Some(0x21), "pagedown" => key = Some(0x22), "delete" => key = Some(0x2E),
-            _ => return None,
-        }
-    }
-    key.map(|k| (held, k))
-}
-/// The same back into words, from what is held and pressed.
-pub fn hotkey_name(k: crate::host::KeyPress, win: bool) -> Option<String> {
-    let key = match k.code {
-        0x30..=0x39 | 0x41..=0x5A => (k.code as u8 as char).to_string(), 0x70..=0x87 => format!("F{}", k.code - 0x6F), 0x20 => "Space".into(), 0x2D => "Insert".into(), 0x13 => "Pause".into(),
-        0x24 => "Home".into(), 0x23 => "End".into(), 0x21 => "PageUp".into(), 0x22 => "PageDown".into(), 0x2E => "Delete".into(), _ => return None,
-    };
-    let mut parts: Vec<&str> = vec![];
-    if k.ctrl { parts.push("Ctrl"); } if k.alt { parts.push("Alt"); } if k.shift { parts.push("Shift"); } if win { parts.push("Win"); }
-    // A letter alone would be taken away from every program.
-    if parts.is_empty() && !(0x70..=0x87).contains(&k.code) && k.code != 0x13 { return None; }
-    parts.push(&key);
-    Some(parts.join("+"))
-}
 
 // ---- What came in ----
 
@@ -622,10 +594,18 @@ pub fn command(cx: &mut Cx, key: &str) {
         "night" => toggle_night(cx),
         "mic" => cx.services.toggle_mic(),
         "screenshot" => if !cx.services.stage { elevation::open_as_user("ms-screenclip:") },
-        "desktop" => {
-            let open: Vec<isize> = cx.windows.list.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
-            for h in open { cx.act(Action::Minimize(h)); }
+        // Windows' own way: pressed again everything comes back.
+        "desktop" => if !cx.services.stage { zei_shell::keys::press(&[0x5B, 0x44]) },
+        "search" | "clipboard" | "overview" | "guide" | "control" | "centre" => {
+            let screen = cx.screen_in_use();
+            let (at, corner) = (cx.middle_of(screen), cx.corner_of(screen));
+            if key == "overview" && !cx.open.contains(&Panel::Overview) { cx.overview_app = None; }
+            cx.act(match key { "search" => Action::Toggle(Panel::Launcher, at), "clipboard" => Action::Toggle(Panel::Clipboard, at), "overview" => Action::Toggle(Panel::Overview, at), "guide" => Action::Toggle(Panel::Guide, at), "control" => Action::Toggle(Panel::Control, corner), _ => Action::Toggle(Panel::Centre, corner) });
         }
+        "app-windows" => if let Some(app) = cx.windows.get(cx.windows.active).or_else(|| cx.windows.recent.first().and_then(|h| cx.windows.get(*h))).map(|w| w.app.clone()) {
+            let at = cx.middle_of(cx.screen_in_use());
+            if cx.open.contains(&Panel::Overview) { cx.act(Action::Hide(Panel::Overview)); } else { cx.overview_app = Some(app); cx.act(Action::Show(Panel::Overview, at)); }
+        },
         "bin" => if let Some(b) = &cx.services.bin { b.empty(0); },
         "task-manager" => cx.act(Action::Open("taskmgr.exe".into())),
         "settings" => open_settings(cx),
@@ -700,14 +680,6 @@ pub fn search_opened(cx: &mut Cx) { (cx.services.looking, cx.services.found, cx.
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn keys() {
-        assert_eq!(hotkey("Ctrl+Alt+K"), Some((MOD_CONTROL | MOD_ALT, 0x4B)));
-        assert_eq!(hotkey("F13").map(|k| k.1), Some(0x7C));
-        assert_eq!((hotkey(""), hotkey("Ctrl+")), (None, None));
-        assert_eq!(hotkey_name(crate::host::KeyPress { code: 0x4B, ctrl: true, shift: false, alt: true }, false).as_deref(), Some("Ctrl+Alt+K"));
-        assert_eq!(hotkey_name(crate::host::KeyPress { code: 0x4B, ctrl: false, shift: false, alt: false }, false), None);
-    }
     #[test]
     fn timers() {
         let t = Timer::new(Some(Duration::from_secs(300)));

@@ -83,13 +83,16 @@ pub fn is_cloaked(h: HWND) -> bool {
 }
 
 /// Windows' own rules for what stands on the taskbar and in Alt+Tab.
-fn is_program_window(h: HWND) -> bool {
+fn is_program_window(h: HWND) -> bool { could_be_program(h) && !is_cloaked(h) }
+
+/// The same, wherever it is: also on another desktop.
+pub fn could_be_program(h: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() { return false; }
         let ex = long(h, GWL_EXSTYLE);
         let app = ex & WS_EX_APPWINDOW.0 != 0;
         if !app && (ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) { return false; }
-        if GetWindowTextLengthW(h) == 0 || is_cloaked(h) { return false; }
+        if GetWindowTextLengthW(h) == 0 { return false; }
         if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() { return false; }
         let class = class_name(h);
         !matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow")
@@ -236,8 +239,36 @@ pub fn full_screen() -> Option<isize> {
     unsafe {
         let h = GetForegroundWindow();
         if h.is_invalid() { return None; }
+        if SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) { return Some(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize); }
+        fills(h)
+    }
+}
+
+/// Screens without the window in front that something fills all the same: a film goes on there while the user works here.
+pub fn filled_elsewhere() -> Vec<isize> {
+    unsafe extern "system" fn one(h: HWND, seen: LPARAM) -> BOOL {
+        let seen = unsafe { &mut *(seen.0 as *mut Vec<(isize, bool)>) };
+        if !is_program_window(h) || unsafe { IsIconic(h) }.as_bool() { return true.into(); }
+        let m = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
+        if seen.iter().any(|s| s.0 == m.0 as isize) { return true.into(); }
+        // The topmost large window decides; a small one may well float over a film.
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !unsafe { GetMonitorInfoW(m, &mut info) }.as_bool() { return true.into(); }
+        let (a, r) = (to_rect(info.rcMonitor), seen_rect(h.0 as isize));
+        if r.w * r.h > a.w * a.h * 0.4 { seen.push((m.0 as isize, fills(h).is_some())); }
+        true.into()
+    }
+    unsafe {
+        let mut seen: Vec<(isize, bool)> = vec![(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY).0 as isize, false)];
+        let _ = EnumWindows(Some(one), LPARAM(&raw mut seen as isize));
+        seen.into_iter().filter(|s| s.1).map(|s| s.0).collect()
+    }
+}
+
+/// The screen this window fills to its edges, if it does.
+fn fills(h: HWND) -> Option<isize> {
+    unsafe {
         let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
-        if SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) { return Some(m.0 as isize); }
         if window_process(h) == std::process::id() || matches!(class_name(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "ForegroundStaging" | "Windows.UI.Core.CoreWindow") { return None; }
         let style = long(h, GWL_STYLE);
         if !IsWindowVisible(h).as_bool() || style & WS_CAPTION.0 == WS_CAPTION.0 && IsZoomed(h).as_bool() { return None; }
@@ -248,6 +279,11 @@ pub fn full_screen() -> Option<isize> {
         (r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom && !is_cloaked(h) && !picks_on_screen(h)).then_some(m.0 as isize)
     }
 }
+
+/// Programs that call for attention are told to this window with the message this returns; see `flashes`.
+pub fn hear_flashes(ours: isize) -> u32 { unsafe { let _ = RegisterShellHookWindow(hwnd(ours)); RegisterWindowMessageW(w!("SHELLHOOK")) } }
+/// Whether such a message means that a window wants to be looked at.
+pub fn flashes(what: usize) -> bool { what as u32 == HSHELL_REDRAW | HSHELL_HIGHBIT }
 
 /// Covers the screen only for a moment, to let something be chosen on it: a part of the screen, a colour, a length.
 pub fn picks_on_screen(h: HWND) -> bool {

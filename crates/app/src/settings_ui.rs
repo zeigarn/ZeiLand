@@ -2,9 +2,9 @@
 use zei_core::{Settings, motion::Feel, settings::*, *};
 use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
 use zei_machine::{cpu_temp, update};
-use zei_shell::Screen;
+use zei_shell::{Screen, keys::Combo};
 
-use crate::{cx::{Action, At, Cx, Room, View}, host::KeyPress, services as sv, tr, ui::{Ui, id}, widgets::*};
+use crate::{combos, cx::{Action, At, Cx, Room, View}, host::KeyPress, services as sv, tr, ui::{Ui, id}, widgets::*};
 
 const SIDE: f32 = 60.0;
 const W: f32 = 860.0;
@@ -12,16 +12,16 @@ const H: f32 = 640.0;
 const LEFT: f32 = 216.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
-pub enum Page { #[default] General, Dock, Bar, Island, Player, Day, Search, Shortcuts, Display, About }
+pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Day, Search, Shortcuts, Display, About }
 
-const PAGES: [(Page, char, u32, &str, &str); 10] = [
+const PAGES: [(Page, char, u32, &str, &str); 11] = [
     (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
-    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar ve tuşlar", "Player and keys"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
+    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
     (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
 ];
 
 #[derive(Default)]
-pub struct SettingsView { page: Page, content: f32, keys: bool, taken: bool, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2> }
+pub struct SettingsView { page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2> }
 
 /// Lines of a page: a title, what it means, and something to set it with.
 struct Form<'x, 'a, 'b> { ui: &'x mut Ui<'a, 'b>, cx: &'x mut Cx, r: Rect, card: Option<Rect> }
@@ -98,6 +98,12 @@ pub fn segments(ui: &mut Ui, key: crate::ui::Id, r: Rect, options: &[&str], now:
         if t.click && i != now { picked = Some(i); }
     }
     picked
+}
+
+fn set_corner(cx: &mut Cx, i: usize, what: &str) {
+    let old = cx.settings.clone();
+    if let Some(c) = cx.settings.corners.get_mut(i) { *c = what.into(); }
+    cx.changed(&old);
 }
 
 /// Opens the settings on one page.
@@ -236,10 +242,6 @@ impl SettingsView {
         f.toggle(tr("Tekerlekle ses", "Volume by wheel"), tr("Adanın üzerinde tekerleği çevir", "Turn the wheel over the island"), &mut s.wheel_controls_volume);
         let all = [1, 2, 5];
         if let Some(i) = f.choose(tr("Bir adım", "One step"), "", &["%1", "%2", "%5"], index(&all, &s.wheel_step_percent)) { s.wheel_step_percent = all[i]; }
-        f.group(tr("Mikrofon kısayolu", "Microphone key"));
-        let text = if self.keys { tr("Tuşlara bas…", "Press the keys…").to_owned() } else if s.mic_mute_hotkey.is_empty() { tr("Yok", "None").into() } else { s.mic_mute_hotkey.clone() };
-        let sub = if self.taken { tr("Bu kısayolu başka bir program kullanıyor", "Another program uses these keys") } else if self.keys { tr("Esc vazgeçer, Backspace kaldırır", "Esc cancels, Backspace removes it") } else { "" };
-        if f.button(tr("Her yerden aç / kapat", "Mute from anywhere"), sub, &text, self.keys.then_some(BLUE)) { self.keys = !self.keys; }
         f.group("GIF");
         let text = if s.gif_path.is_some() { tr("Açık çalarda, düğmelerin solunda oynar", "Plays in the open player, left of the buttons") } else { tr("Açık çalarda oynayacak bir GIF seç", "Choose a GIF to play in the open player") };
         if f.button(tr("GIF seç", "Choose a GIF"), text, tr("Seç…", "Choose…"), None) { f.cx.pick_gif(); }
@@ -256,10 +258,6 @@ impl SettingsView {
     }
 
     fn search(&mut self, f: &mut Form, s: &mut Settings) {
-        f.group(tr("Tuşlar", "Keys"));
-        f.note(tr("Yalnızca ZeiLand görev çubuğunun yerini aldığında geçerlidir.", "Only while ZeiLand stands in for the taskbar."));
-        for (name, sub, v) in [("Win", tr("Arama ve uygulamalar", "Search and apps"), &mut s.take_win_key), ("Alt+Tab", tr("Pencere geçişi", "Switching windows"), &mut s.take_alt_tab), ("Win+V", tr("Pano", "Clipboard"), &mut s.take_win_v),
-            ("Win+A", tr("Denetim merkezi", "Control centre"), &mut s.take_win_a), ("Win+N", tr("Bildirimler ve takvim", "Notifications and calendar"), &mut s.take_win_n), ("Win+1…9", tr("Dock'taki uygulamalar", "Apps in the dock"), &mut s.take_win_numbers)] { f.toggle(name, sub, v); }
         f.group(tr("Arama", "Search"));
         f.toggle(tr("Dosyalarda da ara", "Search files too"), "", &mut s.search_files);
         let all = ["https://www.google.com/search?q=", "https://duckduckgo.com/?q=", "https://www.bing.com/search?q=", "https://search.brave.com/search?q="];
@@ -270,6 +268,64 @@ impl SettingsView {
             f.toggle(tr("Resimleri de tut", "Keep pictures too"), "", &mut s.clipboard_pictures);
             let all = [50, 200, 500];
             if let Some(i) = f.choose(tr("Kaç kopya tutulsun", "How many to keep"), "", &["50", "200", "500"], index(&all, &s.clipboard_keep)) { s.clipboard_keep = all[i]; }
+        }
+    }
+
+    /// The keys the user pressed for `self.keys`.
+    fn pressed(&mut self, cx: &mut Cx, c: Combo) {
+        let Some(what) = self.keys.take() else { return };
+        self.taken = None;
+        let plain = !c.ctrl && !c.alt && !c.shift && !c.win;
+        let name = match c.key { 0x1B if plain => return, 0x08 if plain => String::new(), _ if !c.may_be_taken() => { self.taken = Some(tr("Bu tuşlar başka işlere gerekli", "These keys are needed for other things").into()); return; } _ => c.name() };
+        if !name.is_empty() && let Some(other) = combos::table(cx).iter().find(|t| t.0 == c && t.1 != what) {
+            let other = combos::ALL.iter().find(|e| e.id == other.1).map_or("", |e| e.name());
+            self.taken = Some(format!("{}: {other}", tr("Bu tuşlar kullanılıyor", "These keys are in use")));
+            return;
+        }
+        if what == "mic" { if !cx.services.set_mic_key(&name) { self.taken = Some(tr("Bu tuşları başka bir program kullanıyor", "Another program uses these keys").into()); } cx.settings.mic_mute_hotkey = name; }
+        else if combos::ALL.iter().any(|e| e.id == what && e.keys == name) { cx.settings.keys.remove(what); } else { cx.settings.keys.insert(what.into(), name); }
+        cx.save();
+    }
+
+    fn keys(&mut self, f: &mut Form, s: &mut Settings) {
+        f.group(tr("Windows tuşu", "The Windows key"));
+        f.note(tr("Bu sayfadaki tuşlar, ZeiLand görev çubuğunun yerini aldığında geçerlidir. Tam ekran oyunda hepsi oyuna kalır.", "The keys on this page work while ZeiLand stands in for the taskbar. In a full-screen game they all belong to the game."));
+        f.toggle(tr("Bir kez: arama ve uygulamalar", "Once: search and apps"), "", &mut s.take_win_key);
+        if s.take_win_key { f.toggle(tr("İki kez: bütün pencereler", "Twice: all windows"), "", &mut s.double_win); }
+        f.toggle(tr("Basılı tut: tuş listesi", "Held: what the keys do"), "", &mut s.hold_win);
+        f.toggle(tr("Win+1…9: dock'taki uygulamalar", "Win+1…9: apps in the dock"), "", &mut s.take_win_numbers);
+        f.toggle(tr("Alt+Tab: pencere geçişi", "Alt+Tab: switching windows"), "", &mut s.take_alt_tab);
+        f.toggle(tr("Ses tuşları", "Volume keys"), tr("Ses, Windows'un kutusu yerine adada görünür", "The volume shows on the island instead of in Windows' box"), &mut s.take_volume_keys);
+
+        let line = |this: &mut Self, f: &mut Form, id: &'static str, title: &str, now: String| {
+            let mine = this.keys == Some(id);
+            let text = if mine { tr("Tuşlara bas…", "Press the keys…").to_owned() } else if now.is_empty() { tr("Yok", "None").into() } else { combos::shown(&now) };
+            if f.button(title, if mine { tr("Esc vazgeçer, Backspace kaldırır", "Esc cancels, Backspace removes it") } else { "" }, &text, mine.then_some(BLUE)) {
+                this.keys = if mine { None } else { Some(id) };
+                this.taken = None;
+                zei_shell::keys::record(!mine);
+            }
+        };
+        for g in 0..3 {
+            f.group(combos::group(g));
+            for e in combos::ALL.iter().filter(|e| e.group == g) { line(self, f, e.id, e.name(), combos::of(f.cx, e.id).map(|c| c.name()).unwrap_or_default()); }
+            if g == 2 { line(self, f, "mic", tr("Mikrofonu aç / kapat", "Microphone on / off"), s.mic_mute_hotkey.clone()); }
+        }
+        if let Some(t) = &self.taken { f.note(t); }
+        if !s.keys.is_empty() && f.button(tr("Tuşları sıfırla", "Reset the keys"), "", tr("Sıfırla", "Reset"), None) { s.keys.clear(); }
+
+        f.group(tr("Ekranın köşeleri", "Corners of the screen"));
+        f.note(tr("Fareyi köşeye götürünce ne olsun?", "What happens when the pointer goes into a corner?"));
+        for (i, name) in [tr("Sol üst", "Upper left"), tr("Sağ üst", "Upper right"), tr("Sol alt", "Lower left"), tr("Sağ alt", "Lower right")].into_iter().enumerate() {
+            let now = s.corners.get(i).cloned().unwrap_or_default();
+            let text = combos::ALL.iter().find(|e| e.id == now).map_or_else(|| crate::find::COMMANDS.iter().find(|c| c.0 == now).map_or(tr("Hiçbir şey", "Nothing"), |c| tr(c.3, c.4)), |e| e.name());
+            if f.button(name, "", text, None) {
+                let mut m = crate::menu::Menu::new(false).check(now.is_empty(), tr("Hiçbir şey", "Nothing"), move |cx| set_corner(cx, i, ""));
+                for id in ["overview", "search", "control", "centre", "clipboard"] { if let Some(e) = combos::ALL.iter().find(|e| e.id == id) { m = m.check(now == id, e.name(), move |cx| set_corner(cx, i, id)); } }
+                for id in ["desktop", "lock"] { if let Some(c) = crate::find::COMMANDS.iter().find(|c| c.0 == id) { m = m.check(now == id, tr(c.3, c.4), move |cx| set_corner(cx, i, id)); } }
+                let p = crate::host::pointer();
+                m.open(f.cx, At { screen: f.cx.drawing.0, x: p.x, y: p.y + 10.0 });
+            }
         }
     }
 
@@ -445,21 +501,15 @@ impl View for SettingsView {
         let at = vec2(screen.area.cx() - w / 2.0 + self.moved.x, screen.area.cy() - h / 2.0 + self.moved.y);
         rect(at.x.round(), at.y.round(), w, h)
     }
-    fn opened(&mut self, _: &mut Cx) { self.add = Field::default(); (self.keys, self.taken, self.sure, self.asked) = (false, false, false, false); }
+    fn opened(&mut self, _: &mut Cx) { self.add = Field::default(); (self.keys, self.taken, self.sure, self.asked) = (None, None, false, false); }
     fn stays(&self) -> bool { true }
 
     fn typed(&mut self, c: char, _: &mut Cx) { if self.types() { self.add.typed(c); } }
     fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
-        if self.keys {
-            match k.code {
-                0x1B => self.keys = false,
-                0x08 => { cx.settings.mic_mute_hotkey.clear(); cx.services.set_mic_key(""); self.keys = false; cx.save(); }
-                _ => if let Some(name) = sv::hotkey_name(k, unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x5B) } < 0) {
-                    self.taken = !cx.services.set_mic_key(&name);
-                    cx.settings.mic_mute_hotkey = name;
-                    self.keys = false;
-                    cx.save();
-                },
+        // Without the hook (ZeiLand stands beside the taskbar) the keys arrive here.
+        if self.keys.is_some() {
+            if !(0x10..=0x12).contains(&k.code) && !matches!(k.code, 0x5B | 0x5C) {
+                cx.recorded = Some(Combo { ctrl: k.ctrl, alt: k.alt, shift: k.shift, win: unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x5B) } < 0, key: k.code });
             }
             return true;
         }
@@ -469,6 +519,7 @@ impl View for SettingsView {
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         if let Some(p) = cx.settings_page.take() { self.page = p; }
+        if let Some(c) = cx.recorded.take() { self.pressed(cx, c); }
         let all = room.all().inset(SIDE);
         ui.zoom(all.center(), 0.94 + 0.06 * room.open);
         let mut g = panel_glass(ui, cx, all, 28.0);
@@ -490,7 +541,7 @@ impl View for SettingsView {
             ui.icon(glyph, i.center(), 16.0, WHITE, Face::IconFill);
             let ink = ui.ink();
             ui.text(tr(turkish, english), rect(r.x + 44.0, r.y, r.w - 50.0, r.h), &TextStyle::new(13.5, 560).color(ink));
-            if t.click { self.page = page; self.content = 0.0; self.keys = false; self.sure = false; self.add = Field::default(); ui.s.scrolls.remove(&id(("settings", page))); }
+            if t.click { self.page = page; self.content = 0.0; self.keys = None; self.taken = None; zei_shell::keys::record(false); self.sure = false; self.add = Field::default(); ui.s.scrolls.remove(&id(("settings", page))); }
             y += 41.0;
         }
 
@@ -513,7 +564,7 @@ impl View for SettingsView {
         self.adding = false;
         match self.page {
             Page::General => self.general(&mut f, &mut s), Page::Dock => self.dock(&mut f, &mut s), Page::Bar => self.bar(&mut f, &mut s), Page::Island => self.island(&mut f, &mut s), Page::Player => self.player(&mut f, &mut s),
-            Page::Day => self.day(&mut f, &mut s), Page::Search => self.search(&mut f, &mut s), Page::Shortcuts => self.shortcuts(&mut f, &mut s), Page::Display => self.display(&mut f, &mut s), Page::About => self.about(&mut f, &mut s),
+            Page::Keys => self.keys(&mut f, &mut s), Page::Day => self.day(&mut f, &mut s), Page::Search => self.search(&mut f, &mut s), Page::Shortcuts => self.shortcuts(&mut f, &mut s), Page::Display => self.display(&mut f, &mut s), Page::About => self.about(&mut f, &mut s),
         }
         f.end();
         let content = f.r.y - top + 10.0;

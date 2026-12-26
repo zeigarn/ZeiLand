@@ -54,6 +54,7 @@ impl View for Launcher {
         self.asked.clear();
         self.show = false;
         crate::services::search_opened(cx);
+        if let Some(q) = cx.search_for.take() { self.field.set(&q); self.look(cx); }
     }
 
     fn typed(&mut self, c: char, cx: &mut Cx) { if self.field.typed(c) { self.look(cx); self.show = true; } }
