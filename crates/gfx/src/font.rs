@@ -1,0 +1,162 @@
+use std::collections::HashMap;
+
+use windows::{
+    Win32::Graphics::DirectWrite::*,
+    core::{HSTRING, Interface, PCWSTR, Result},
+};
+use zei_core::{Color, WHITE};
+
+static INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
+static ICONS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor.ttf");
+static ICONS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-Bold.ttf");
+static ICONS_FILL: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-Fill.ttf");
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Face { Text, Icon, IconBold, IconFill, Mono }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Align { Left, Center, Right }
+
+/// How a text looks. Sizes are in design units (96 per inch); the painter scales them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TextStyle {
+    pub size: f32,
+    pub weight: u16,
+    pub color: Color,
+    pub align: Align,
+    pub face: Face,
+    /// Every digit equally wide, for clocks and counters that must not wobble.
+    pub tabular: bool,
+    /// More than one line; then the text starts at the top instead of being centred.
+    pub lines: u8,
+}
+
+impl TextStyle {
+    pub const fn new(size: f32, weight: u16) -> TextStyle {
+        TextStyle { size, weight, color: WHITE, align: Align::Left, face: Face::Text, tabular: false, lines: 1 }
+    }
+    pub const fn color(self, color: Color) -> Self { TextStyle { color, ..self } }
+    pub const fn center(self) -> Self { TextStyle { align: Align::Center, ..self } }
+    pub const fn right(self) -> Self { TextStyle { align: Align::Right, ..self } }
+    pub const fn tabular(self) -> Self { TextStyle { tabular: true, ..self } }
+    pub const fn lines(self, lines: u8) -> Self { TextStyle { lines, ..self } }
+    pub const fn face(self, face: Face) -> Self { TextStyle { face, ..self } }
+}
+
+#[derive(PartialEq, Eq, Hash, Clone)]
+struct FormatKey { face: Face, size: u32, weight: u16, align: Align, tabular: bool, lines: u8 }
+
+#[derive(PartialEq, Eq, Hash)]
+struct LayoutKey { text: String, format: FormatKey, w: i32, h: i32 }
+
+struct Cached { layout: IDWriteTextLayout, used: u64 }
+
+pub(crate) struct Fonts {
+    write: IDWriteFactory6,
+    ours: Vec<(HSTRING, IDWriteFontCollection2)>,
+    system: IDWriteFontCollection2,
+    formats: HashMap<FormatKey, IDWriteTextFormat3>,
+    layouts: HashMap<LayoutKey, Cached>,
+    ellipsis: HashMap<FormatKey, IDWriteInlineObject>,
+    tabular: IDWriteTypography,
+    clock: u64,
+}
+
+const LOCALE: PCWSTR = windows::core::w!("");
+
+impl Fonts {
+    pub fn new(write: IDWriteFactory6) -> Result<Fonts> {
+        unsafe {
+            let loader = write.CreateInMemoryFontFileLoader()?;
+            write.RegisterFontFileLoader(&loader)?;
+            // One collection per font, asked for its own name: DirectWrite takes words like "Bold" out of family names.
+            let mut ours = vec![];
+            for data in [INTER, ICONS_REGULAR, ICONS_BOLD, ICONS_FILL] {
+                let builder: IDWriteFontSetBuilder1 = write.cast::<IDWriteFactory5>()?.CreateFontSetBuilder()?;
+                let file = loader.CreateInMemoryFontFileReference(&write, data.as_ptr().cast(), data.len() as u32, None)?;
+                builder.AddFontFile(&file)?;
+                let collection = write.CreateFontCollectionFromFontSet(&builder.CreateFontSet()?, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)?;
+                let names = collection.GetFontFamily(0)?.GetFamilyNames()?;
+                let mut name = vec![0; names.GetStringLength(0)? as usize + 1];
+                names.GetString(0, &mut name)?;
+                ours.push((HSTRING::from_wide(&name[..name.len() - 1]), collection));
+            }
+            let system = write.GetSystemFontCollection(false, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)?;
+            let tabular = write.CreateTypography()?;
+            tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            Ok(Fonts { write, ours, system, formats: HashMap::new(), layouts: HashMap::new(), ellipsis: HashMap::new(), tabular, clock: 0 })
+        }
+    }
+
+    fn format(&mut self, key: &FormatKey) -> Result<IDWriteTextFormat3> {
+        if let Some(f) = self.formats.get(key) { return Ok(f.clone()); }
+        let size = key.size as f32 / 8.0;
+        let axis = |tag: DWRITE_FONT_AXIS_TAG, value: f32| DWRITE_FONT_AXIS_VALUE { axisTag: tag, value };
+        let weight = axis(DWRITE_FONT_AXIS_TAG_WEIGHT, key.weight as f32);
+        // Inter's own "optical size": large text gets the tighter display letters.
+        let text = [weight, axis(DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, size.clamp(14.0, 32.0))];
+        let mono = (HSTRING::from("Cascadia Mono"), self.system.clone());
+        let ((family, collection), axes): (&(HSTRING, IDWriteFontCollection2), &[DWRITE_FONT_AXIS_VALUE]) = match key.face {
+            Face::Text => (&self.ours[0], &text),
+            Face::Icon => (&self.ours[1], &[]),
+            Face::IconBold => (&self.ours[2], &[]),
+            Face::IconFill => (&self.ours[3], &[]),
+            Face::Mono => (&mono, &text[..1]),
+        };
+        unsafe {
+            let f = self.write.CreateTextFormat(family, collection, axes, size, LOCALE)?;
+            f.SetTextAlignment(match key.align {
+                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            })?;
+            if key.lines <= 1 {
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            } else {
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+            }
+            self.formats.insert(key.clone(), f.clone());
+            Ok(f)
+        }
+    }
+
+    pub fn layout(&mut self, text: &str, style: &TextStyle, w: f32, h: f32) -> Result<IDWriteTextLayout> {
+        let format = FormatKey {
+            face: style.face, size: (style.size * 8.0).round() as u32, weight: style.weight, align: style.align,
+            tabular: style.tabular, lines: style.lines,
+        };
+        let key = LayoutKey { text: text.to_owned(), format, w: (w * 4.0).round() as i32, h: (h * 4.0).round() as i32 };
+        self.clock += 1;
+        let clock = self.clock;
+        if let Some(c) = self.layouts.get_mut(&key) { c.used = clock; return Ok(c.layout.clone()); }
+        if self.layouts.len() > 700 {
+            // Out goes everything not used by the last few hundred texts drawn.
+            self.layouts.retain(|_, c| clock - c.used < 400);
+        }
+        unsafe {
+            let format = self.format(&key.format)?;
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let layout = self.write.CreateTextLayout(&wide, &format, w.max(0.0), h.max(0.0))?;
+            if key.format.tabular {
+                layout.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
+            }
+            if matches!(key.format.face, Face::Text | Face::Mono) {
+                let dots = match self.ellipsis.get(&key.format) {
+                    Some(d) => d.clone(),
+                    None => {
+                        let d = self.write.CreateEllipsisTrimmingSign(&format)?;
+                        self.ellipsis.insert(key.format.clone(), d.clone());
+                        d
+                    }
+                };
+                let trim = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+                layout.SetTrimming(&trim, &dots)?;
+            }
+            self.layouts.insert(key, Cached { layout: layout.clone(), used: clock });
+            Ok(layout)
+        }
+    }
+
+    pub fn clear_cache(&mut self) { self.layouts.clear(); self.ellipsis.clear(); self.formats.clear(); }
+}

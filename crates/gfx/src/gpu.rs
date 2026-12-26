@@ -1,0 +1,106 @@
+use std::{cell::RefCell, rc::Rc};
+
+use windows::{
+    Win32::{
+        Foundation::HMODULE,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            Direct3D::*,
+            Direct3D11::*,
+            DirectComposition::*,
+            DirectWrite::*,
+            Dxgi::*,
+            Imaging::*,
+        },
+        System::Com::*,
+    },
+    core::{Interface, Result},
+};
+
+use crate::{font::Fonts, glass::GlassPipeline};
+
+/// Everything the drawing shares. Cheap to clone; lives on one thread.
+#[derive(Clone)]
+pub struct Gpu(pub(crate) Rc<Inner>);
+
+pub(crate) struct Inner {
+    pub d3d: ID3D11Device,
+    pub ctx: ID3D11DeviceContext,
+    pub dxgi: IDXGIDevice,
+    pub factory: IDXGIFactory2,
+    pub d2d_factory: ID2D1Factory1,
+    pub d2d: ID2D1DeviceContext,
+    pub comp: Option<IDCompositionDesktopDevice>,
+    pub wic: IWICImagingFactory,
+    pub fonts: RefCell<Fonts>,
+    pub glass: GlassPipeline,
+    pub brush: ID2D1SolidColorBrush,
+    pub round_caps: ID2D1StrokeStyle,
+}
+
+impl Gpu {
+    /// `on_screen` is false for pictures drawn into files, which need no compositor.
+    pub fn new(on_screen: bool) -> Result<Gpu> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let (d3d, ctx) = create_device()?;
+            let dxgi: IDXGIDevice = d3d.cast()?;
+            let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+            // One frame in the queue: what is drawn answers the pointer as directly as it can.
+            if let Ok(one) = dxgi.cast::<IDXGIDevice1>() { let _ = one.SetMaximumFrameLatency(1); }
+
+            let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            d2d.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+            d2d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            d2d.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+            let write: IDWriteFactory6 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
+            let comp = if on_screen { Some(DCompositionCreateDevice2(&dxgi)?) } else { None };
+            let wic = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let brush = d2d.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, None)?;
+            let round_caps = d2d_factory.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 {
+                startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 4.0, ..Default::default()
+            }, None)?.cast()?;
+            let glass = GlassPipeline::new(&d3d)?;
+            Ok(Gpu(Rc::new(Inner {
+                fonts: RefCell::new(Fonts::new(write)?), d3d, ctx, dxgi, factory, d2d_factory, d2d, comp, wic, glass, brush, round_caps,
+            })))
+        }
+    }
+
+    /// The device went away (driver update, card reset): everything has to be made anew.
+    pub fn is_lost(&self) -> bool { unsafe { self.0.d3d.GetDeviceRemovedReason().is_err() } }
+
+    pub fn commit(&self) -> Result<()> {
+        match &self.0.comp { Some(c) => unsafe { c.Commit() }, None => Ok(()) }
+    }
+
+    /// Lets go of caches and unused video memory; called when nothing is on screen (a game is in front).
+    pub fn trim(&self) {
+        unsafe {
+            self.0.fonts.borrow_mut().clear_cache();
+            if let Ok(d) = self.0.d2d.GetDevice() { d.ClearResources(0); }
+            self.0.ctx.ClearState();
+            self.0.ctx.Flush();
+            if let Ok(d) = self.0.dxgi.cast::<IDXGIDevice3>() { d.Trim(); }
+        }
+    }
+}
+
+fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+    let mut last = Ok(());
+    // WARP, Windows' own software drawing, when there is no usable card (a virtual machine, a broken driver).
+    for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+        let (mut device, mut context) = (None, None);
+        last = unsafe {
+            D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&levels), D3D11_SDK_VERSION,
+                Some(&mut device), None, Some(&mut context))
+        };
+        if let (Ok(()), Some(d), Some(c)) = (&last, device, context) { return Ok((d, c)); }
+    }
+    last?;
+    Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))
+}

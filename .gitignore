@@ -19,3 +19,6 @@ AGENTS.md
 # Installer build output and the downloads (PawnIO, BatteryHub) fetched by installer/build.ps1
 installer/out/
 installer/vendor/
+
+# Rust
+target/

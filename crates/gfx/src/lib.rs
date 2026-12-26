@@ -1,0 +1,23 @@
+//! Drawing: Direct3D for the glass, Direct2D and DirectWrite for what lies on it, DirectComposition to put it on
+//! screen. One `Gpu` per program; a `Surface` per window (or an off-screen one for pictures).
+mod backdrop;
+mod capture;
+mod font;
+mod glass;
+mod gpu;
+mod icons;
+mod image;
+mod paint;
+mod surface;
+
+pub use backdrop::Backdrop;
+pub use capture::ScreenCapture;
+pub use font::{Align, Face, TextStyle};
+pub use glass::{Glass, Shape};
+pub use gpu::Gpu;
+pub use icons::*;
+pub use image::{Image, Pixels, decode, decode_bytes, save_png};
+pub use paint::{Painter, Seg};
+pub use surface::{Frame, Surface};
+
+pub use windows::core::{Error, Result};

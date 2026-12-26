@@ -1,0 +1,24 @@
+"""Writes crates/gfx/src/icons.rs: the names we use from the Phosphor icon font and their places in it.
+Run after adding a name:  python tools/icons.py path/to/fill/style.css"""
+import re, sys
+NAMES = """apple-logo app-window arrow-clockwise arrow-counter-clockwise arrow-left arrow-right arrow-up-right arrows-out-simple arrow-bend-down-left
+bell bell-slash bluetooth battery-charging browser browsers broom calculator calendar-blank calendar-dots camera caret-down caret-left caret-right caret-up
+caret-up-down chat-circle check check-circle circle circle-half clipboard clipboard-text clock clock-countdown cloud cloud-fog cloud-lightning cloud-moon cloud-rain cloud-snow cloud-sun
+command copy cpu cube currency-circle-dollar desktop desktop-tower device-mobile dots-three dots-nine download-simple drop eject envelope-simple eye eyedropper eye-slash
+file file-audio file-doc file-image file-pdf file-text file-video file-zip folder folder-open folder-simple
+game-controller gauge gear gear-six globe globe-simple graphics-card hard-drive hard-drives headphones headset hourglass-medium house image image-square info
+keyboard key laptop leaf lightning link list list-checks lock lock-simple magnifying-glass memory microphone microphone-slash minus minus-circle monitor monitor-play moon moon-stars mouse
+music-note music-notes note-pencil notification palette paper-plane-tilt paperclip pause pencil-simple phone phone-call play play-pause plug plugs plugs-connected plus plus-circle power presentation-chart prohibit push-pin push-pin-slash
+question rocket-launch screencast screwdriver selection shield shield-check sidebar-simple sign-out skip-back skip-forward sliders sliders-horizontal snowflake sparkle speaker-high speaker-low speaker-none speaker-simple-high speaker-simple-low speaker-simple-none speaker-simple-slash speaker-slash
+square squares-four stack star stop stopwatch sun sun-dim sun-horizon text-aa text-t thermometer thermometer-simple timer toggle-right translate trash tray tray-arrow-down
+usb user user-circle video-camera video-camera-slash warning warning-circle wave-sine waveform wifi-high wifi-low wifi-medium wifi-none wifi-slash wifi-x wind windows-logo wrench x x-circle
+network network-slash ethernet arrows-clockwise arrow-square-out app-store-logo hand-tap corners-out frame-corners rows columns grid-four numpad smiley math-operations ruler percent hash at link-simple floppy-disk lightbulb sun-dim fan cards""".split()
+css = open(sys.argv[1], encoding="utf-8").read()
+at = {n: c for n, c in re.findall(r"\.ph-([a-z0-9-]+):before \{\s*content: \"\\([0-9a-f]+)\"", css)}
+missing = [n for n in NAMES if n not in at]
+if missing: print("not in the font:", " ".join(missing))
+with open("crates/gfx/src/icons.rs", "w", encoding="utf-8", newline="\n") as f:
+    f.write("//! Made by tools/icons.py from the Phosphor icon font. Do not edit.\n#[allow(dead_code)]\npub mod icon {\n")
+    for n in sorted(set(NAMES)):
+        if n in at: f.write(f"    pub const {n.upper().replace('-', '_')}: char = '\\u{{{at[n]}}}';\n")
+    f.write("}\n")
