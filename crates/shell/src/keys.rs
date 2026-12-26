@@ -83,6 +83,8 @@ pub enum Key {
     Recorded(Combo),
     /// Louder, softer, mute.
     Louder, Softer, Mute,
+    /// Caps Lock or Num Lock, by its code, was let go of.
+    Lock(u16),
     /// A window was taken with the Windows key held; it comes to the front.
     Taken(isize),
     /// The place on the screen it would fill if it were let go now.
@@ -215,10 +217,12 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 tell(Key::Start, &[(key, true)]);
                 return stop;
             }
-            if SHOWN.swap(false, Relaxed) { let keys = [typed(signal(), false), typed(signal(), true), typed(key, true)]; SendInput(&keys, size_of::<INPUT>() as i32); return stop; }
+            // (On trial always: the copy in use would take what is left of it for a press of its own.)
+            if SHOWN.swap(false, Relaxed) || signal() != VK_F24 { let keys = [typed(signal(), false), typed(signal(), true), typed(key, true)]; SendInput(&keys, size_of::<INPUT>() as i32); return stop; }
             return next();
         }
         if up && cell.fetch_and(!bit, Relaxed) & bit != 0 { return stop; }
+        if up && (key == VK_CAPITAL || key == VK_NUMLOCK) { mention(Key::Lock(key.0)); }
         if RECORD.load(Relaxed) && !matches!(key, VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU) {
             if !up {
                 RECORD.store(false, Relaxed);
@@ -335,7 +339,8 @@ impl Keys {
             let leave = || { drag::give_up(&heard); let h = MOUSE.swap(0, Relaxed); if h != 0 { let _ = UnhookWindowsHookEx(HHOOK(h as _)); } };
             // Windows quietly drops a hook that once answered too late (the PC was busy, or asleep) and tells nobody:
             // it is made anew now and then.
-            SetTimer(None, 0, 30_000, None);
+            // (A copy on trial stays before the one in use, which does the same.)
+            SetTimer(None, 0, if signal() == VK_F24 { 30_000 } else { 400 }, None);
             while GetMessageW(&mut m, None, 0, 0).as_bool() {
                 if m.message == WM_TIMER {
                     let busy = WIN.load(Relaxed) || SWITCHING.load(Relaxed) || TAKEN.iter().any(|t| t.load(Relaxed) != 0);

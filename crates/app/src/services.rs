@@ -81,7 +81,7 @@ pub struct Services {
     pub stage: bool,
     post: Post,
     window: isize,
-    pub ears: Rc<Ears>,
+    pub ears: Rc<Ears>, /** Our own hook hears the keys. */ watched: bool,
 
     audio: Option<Audio>,
     pub volume: Volume, pub mic: Microphone, pub outputs: Arc<[Device]>, pub inputs: Arc<[Device]>, pub mixer: Arc<[MixerApp]>,
@@ -121,7 +121,7 @@ impl Services {
     pub fn start(settings: &Settings, stage: bool, data: std::path::PathBuf, post: impl Fn(News) + Send + Sync + Clone + 'static) -> Services {
         let post: Post = Arc::new(post);
         let mut s = Services {
-            stage, post, window: 0, ears: Rc::default(), audio: None, volume: Volume::default(), mic: Microphone::default(), outputs: Arc::new([]), inputs: Arc::new([]),
+            stage, post, window: 0, ears: Rc::default(), watched: false, audio: None, volume: Volume::default(), mic: Microphone::default(), outputs: Arc::new([]), inputs: Arc::new([]),
             mixer: Arc::new([]), players: Arc::new([]), player: None, privacy: PrivacyState::default(), metering: None,
             power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
             heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
@@ -158,6 +158,12 @@ impl Services {
         self.apply(settings);
     }
 
+    /// Whether the hook for our own keys runs: it tells of the lock keys then, and would not be heard beside the raw input.
+    pub fn keys_are_watched(&mut self, yes: bool) {
+        if std::mem::replace(&mut self.watched, yes) != yes && let Some(k) = &*self.ears.keys.borrow() { k.raw(!yes); }
+    }
+    pub fn lock_key(&self, code: u16) { if let Some(k) = &*self.ears.keys.borrow() { k.let_go(code); } }
+
     /// Starts and stops what the settings want or no longer want.
     pub fn apply(&mut self, s: &Settings) {
         if self.stage { return; }
@@ -166,7 +172,7 @@ impl Services {
             if s.show_drives != self.ears.drives.borrow().is_some() { *self.ears.drives.borrow_mut() = s.show_drives.then(|| Drives::start(self.sink(News::Drive))); }
             if s.show_lock_keys != self.ears.keys.borrow().is_some() {
                 let keys = s.show_lock_keys.then(|| LockKeys::start(self.sink(News::Key)));
-                if let Some(k) = &keys { k.attach(self.window); }
+                if let Some(k) = &keys { k.attach(self.window); if self.watched { k.raw(false); } }
                 if let Some(old) = self.ears.keys.replace(keys) && !s.show_lock_keys { old.attach(0); }
             }
             self.set_mic_key(&s.mic_mute_hotkey);

@@ -230,6 +230,7 @@ impl Program {
             // First the strips of the screen and our stand-in for the tray, then the taskbar itself comes back.
             self.slots.retain(|s| matches!(s.role, Role::Panel(_) | Role::Pin));
             (self.keys, self.tray, self.taken) = (None, None, None);
+            self.cx.services.keys_are_watched(false);
             self.cx.tray.clear();
             taskbar::announce();
             self.icon = Some(Icon::show(self.ear));
@@ -262,10 +263,13 @@ impl Program {
         if !s.clipboard { all.retain(|c| c.1 != "clipboard"); }
         self.table = all.iter().map(|c| c.1).collect();
         let game = self.full.is_some();
-        k.set(if game && s.keys_in_games { Wanted { start: s.take_win_key, switch: s.take_alt_tab, combos: all.into_iter().map(|c| c.0).collect(), ..Wanted::default() } } else if game { Wanted::default() } else {
+        let wanted = if game && s.keys_in_games { Wanted { start: s.take_win_key, switch: s.take_alt_tab, combos: all.into_iter().map(|c| c.0).collect(), ..Wanted::default() } } else if game { Wanted::default() } else {
             // Without our own sign for it the volume keys stay with Windows, which has one.
             Wanted { start: s.take_win_key, switch: s.take_alt_tab, numbers: s.take_win_numbers, volume: s.take_volume_keys && s.show_volume, drag: s.win_drag, look: s.quick_look, combos: all.into_iter().map(|c| c.0).collect() }
-        });
+        };
+        let any = wanted != Wanted::default();
+        k.set(wanted);
+        self.cx.services.keys_are_watched(any);
     }
 
     fn list_programs(&mut self) {
@@ -1077,6 +1081,7 @@ impl Program {
                 Key::Zone(z) => self.offer(z),
                 Key::Look | Key::LookEnd if self.cx.open.contains(&Panel::Look) => self.act(Action::Hide(Panel::Look)),
                 Key::Look => self.cx.look_into(None),
+                Key::Lock(code) => self.cx.services.lock_key(code),
                 Key::LookEnd => keys::looking(false),
                 // Explorer gets the key after us: a moment later it has chosen.
                 Key::LookAgain => self.look_at = Some(Instant::now() + Duration::from_millis(70)),

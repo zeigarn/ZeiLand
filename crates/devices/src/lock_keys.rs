@@ -1,6 +1,9 @@
 //! Caps Lock and Num Lock pressed: whether it is now on or off. Windows hands a window of ours the keyboard's raw
 //! input (RIDEV_INPUTSINK, without taking it from anyone); of each key only its code is looked at, and only these
 //! two keys are acted on. Nothing is polled and nothing is kept.
+//!
+//! While a program listens to the raw keyboard, Windows leaves out that program's own keyboard hooks whenever one of its
+//! windows is in front. So where such a hook runs, it tells of the two keys (`let_go`) and the raw input is off (`raw`).
 use std::sync::atomic::{AtomicIsize, AtomicU8, Ordering::SeqCst};
 
 use windows::Win32::{
@@ -40,17 +43,27 @@ impl LockKeys {
         done
     }
 
+    /// Whether Windows hands us the raw keyboard; without it `let_go` has to be told.
+    pub fn raw(&self, on: bool) { let window = self.window.load(SeqCst); if window != 0 { register(if on { window } else { 0 }); } }
+
+    /// Somebody else saw this key let go of. On the window's thread.
+    pub fn let_go(&self, code: u16) { if let Some(i) = KEYS.iter().position(|k| k.1.0 == code) { self.changed(i); } }
+
+    fn changed(&self, i: usize) {
+        let window = self.window.load(SeqCst);
+        if window == 0 { return; }
+        self.released.fetch_or(1 << i, SeqCst);
+        // The key's new state is read once Windows has taken the press in.
+        unsafe { SetTimer(Some(HWND(window as _)), TIMER, 40, None) };
+    }
+
     /// Every message of that window, on its thread. DefWindowProc must still see WM_INPUT: it frees the input.
     pub fn message(&self, msg: u32, wparam: usize, lparam: isize) {
         let window = self.window.load(SeqCst);
         if window == 0 { return; }
         let window = Some(HWND(window as _));
         match msg {
-            WM_INPUT => if let Some(i) = released(lparam) {
-                self.released.fetch_or(1 << i, SeqCst);
-                // The key's new state is read once Windows has taken the press in.
-                unsafe { SetTimer(window, TIMER, 40, None) };
-            },
+            WM_INPUT => if let Some(i) = released(lparam) { self.changed(i); },
             WM_TIMER if wparam == TIMER => {
                 let _ = unsafe { KillTimer(window, TIMER) };
                 let released = self.released.swap(0, SeqCst);
