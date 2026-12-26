@@ -33,6 +33,8 @@ pub enum Event {
     Look(u32, crate::look::Found),
     /// The copy of the settings was written, or not; another one was read.
     Kept(bool), Brought(Option<Box<Settings>>),
+    /// What a program offers in its menu.
+    Jumps(String, zei_shell::jumps::Jumps),
 }
 
 /// The place of the GIF in the player, in design units.
@@ -110,6 +112,12 @@ pub struct Cx {
     pub actions: Vec<Action>,
     pub open: HashSet<Panel>,
     pub menu: Option<Menu>,
+    /// The program it is about, the window it is for, and where it opened: it is made anew when more is known.
+    pub menu_app: Option<(String, Option<isize>, At, bool)>,
+    /// What programs offer in their menus, as last read.
+    pub jumps: HashMap<String, zei_shell::jumps::Jumps>,
+    /// When a program was last in front: what it told before that is no news any more.
+    visited: HashMap<String, std::time::SystemTime>,
     /// The program whose windows the preview shows, and the middle of its icon.
     pub preview: Option<(String, At)>,
     /// The preview has the pointer: it must not close.
@@ -177,7 +185,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), offered: None, settings_page: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), offered: None, settings_page: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);
@@ -218,6 +226,20 @@ impl Cx {
     pub fn got_icon(&mut self, key: String, px: Option<Pixels>) {
         let image = px.and_then(|p| self.gpu.image(&p).ok());
         self.icons.insert(key, image);
+    }
+
+    /// Reads what a program offers in its menu; the answer comes as an event.
+    pub fn ask_jumps(&self, app: &str) {
+        let (app, post) = (app.to_owned(), self.post.clone());
+        zei_shell::util::worker("jumps", move || { let j = if crate::host::on_stage() { crate::script::pretend_jumps() } else { zei_shell::jumps::of(&app, 6) }; post(Event::Jumps(app, j)); });
+    }
+
+    /// How many notifications of a program came since it was last in front.
+    pub fn news_of(&mut self, app: &str, in_front: bool) -> usize {
+        if in_front { self.visited.insert(app.to_lowercase(), std::time::SystemTime::now()); return 0; }
+        if !self.settings.dock_badges || self.services.notifications.is_empty() { return 0; }
+        let since = self.visited.get(&app.to_lowercase());
+        self.services.notifications.iter().filter(|n| n.app_id.eq_ignore_ascii_case(app) && since.is_none_or(|s| n.at > *s)).count()
     }
 
     /// The picture of the GIF that stands now. Read only when it is first asked for.

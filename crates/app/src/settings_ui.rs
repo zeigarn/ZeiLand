@@ -204,6 +204,7 @@ impl SettingsView {
         f.toggle(tr("Her ekranda göster", "On every screen"), "", &mut s.dock_all_screens);
         f.group(tr("Simgeler", "Icons"));
         f.toggle(tr("Simgeleri kareye yerleştir", "Icons on tiles"), tr("Bütün simgeler aynı biçimde durur", "All icons get the same shape"), &mut s.dock_tiles);
+        f.toggle(tr("Bildirim sayısı", "Number of notifications"), tr("Programa bakınca silinir", "Goes away once you look at the program"), &mut s.dock_badges);
         f.toggle(tr("Pencere önizlemesi", "Window previews"), "", &mut s.dock_previews);
         f.toggle(tr("Açılırken zıplasın", "Bounce when starting"), "", &mut s.dock_bounce);
         f.toggle(tr("İndirilenler", "Downloads"), "", &mut s.dock_downloads);

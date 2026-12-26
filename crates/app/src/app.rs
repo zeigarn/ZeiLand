@@ -1002,6 +1002,11 @@ impl Program {
                 if let Some(i) = self.panel(Panel::Look) { self.slots[i].window.dirty = true; }
                 return;
             }
+            Event::Jumps(app, jumps) => {
+                let news = self.cx.jumps.insert(app.clone(), jumps.clone()) != Some(jumps);
+                let Some((_, front, at, up)) = self.cx.menu_app.clone().filter(|m| news && m.0 == app && self.cx.open.contains(&Panel::Menu)) else { return };
+                crate::bar::app_menu(&mut self.cx, &app, front, at, up);
+            }
             Event::Kept(ok) => {
                 let title = if ok { crate::tr("Ayarlar kaydedildi", "Settings saved") } else { crate::tr("Kaydedilemedi", "Could not be saved") };
                 self.cx.island.tell(island::Notice::short("settings", island::Face::Glyph(if ok { icon::CHECK_CIRCLE } else { icon::WARNING_CIRCLE }, if ok { crate::widgets::GREEN } else { crate::widgets::ORANGE }), title));

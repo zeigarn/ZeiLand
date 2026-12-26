@@ -183,6 +183,11 @@ impl View for Dock {
             }
             let carried = self.carried.as_ref().is_some_and(|c| c.0 == key);
             if !carried { draw_item(ui, cx, &item, r, 1.0 - 0.28 * sink); }
+            if let Some(app) = &app {
+                let n = cx.news_of(app, active);
+                let on = ui.spring(id(("dock news", &key)), (n > 0 && !carried) as u8 as f32, Feel::new(0.24, 0.62));
+                if on > 0.02 { badge(ui, vec2(r.right() - r.w * 0.09, r.y + r.w * 0.09), r.w, n, on); }
+            }
 
             if !open.is_empty() || calls {
                 let on = ui.spring(id(("dock on", &key)), active as u8 as f32, Feel::SMOOTH).max(0.0);
@@ -264,6 +269,17 @@ impl View for Dock {
         let r = body.inset_xy(-34.0, 0.0);
         Some(rect(r.x, r.y - above, r.w, r.h + above + margin).intersect(&rect(0.0, 0.0, room.w, room.h)))
     }
+}
+
+/// The number of news at the corner of an icon.
+fn badge(ui: &mut Ui, at: Vec2, icon: f32, n: usize, on: f32) {
+    let text = if n > 99 { "99+".to_owned() } else { n.max(1).to_string() };
+    let h = (icon * 0.36).max(15.0) * on;
+    let style = TextStyle::new(h * 0.66, 700).color(WHITE).center();
+    let r = Rect::centered(at, (ui.measure(&text, &style).x + h * 0.52).max(h), h);
+    ui.round(r.inset(-1.0), h / 2.0 + 1.0, BLACK.alpha(0.16));
+    ui.round(r, h / 2.0, crate::widgets::RED);
+    ui.text(&text, r, &style);
 }
 
 fn draw_item(ui: &mut Ui, cx: &mut Cx, item: &Item, r: Rect, light: f32) {

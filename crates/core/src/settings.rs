@@ -86,7 +86,7 @@ pub struct Settings {
     pub speed: f32,
 
     pub dock_size: f32, pub dock_magnify: f32, pub dock_hide: Hide, pub dock_pins: Option<Vec<String>>, pub dock_all_screens: bool,
-    pub dock_tiles: bool, pub dock_previews: bool, pub dock_bounce: bool, pub dock_downloads: bool, pub dock_bin: bool,
+    pub dock_tiles: bool, pub dock_badges: bool, pub dock_previews: bool, pub dock_bounce: bool, pub dock_downloads: bool, pub dock_bin: bool,
     pub bar: bool, pub bar_all_screens: bool, pub bar_hide: Hide, pub bar_app_name: bool, pub bar_stats: bool, pub bar_weather: bool,
     pub bar_language: bool, pub bar_seconds: bool, pub bar_date: bool, pub bar_glass: bool, pub tray_pinned: Vec<String>,
 
@@ -142,7 +142,7 @@ impl Default for Settings {
 
             shell: false, look: Look::System, glass_strength: 0.4, animations: true, speed: 1.0,
             dock_size: 52.0, dock_magnify: 0.45, dock_hide: Hide::Never, dock_pins: None, dock_all_screens: false,
-            dock_tiles: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true,
+            dock_tiles: true, dock_badges: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true,
             bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true,
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,

@@ -89,6 +89,12 @@ pub fn pretend_windows(cx: &mut Cx) {
     cx.windows.active = cx.windows.recent.get(1).copied().unwrap_or(0);
 }
 
+pub fn pretend_jumps() -> zei_shell::jumps::Jumps {
+    let jump = |title: &str, target: &str| zei_shell::jumps::Jump { title: title.into(), target: target.into(), arguments: String::new() };
+    (vec![jump(tr("Yeni pencere", "New window"), "a.exe"), jump(tr("Yeni gizli pencere", "New private window"), "a.exe")],
+     vec![jump(tr("bütçe.pdf", "budget.pdf"), r"C:\Windows\a.pdf"), jump(tr("tatil planı.txt", "holiday plan.txt"), r"C:\Windows\win.ini"), jump(tr("gün batımı.jpg", "sunset.jpg"), r"C:\Windows\a.jpg")])
+}
+
 pub fn pretend_desktops() -> Vec<zei_shell::desktops::Desktop> {
     [Some(tr("Günlük", "Daily")), Some(tr("İş", "Work")), None].iter().enumerate().map(|(i, n)| zei_shell::desktops::Desktop { id: Default::default(), name: n.map(Into::into), current: i == 0, windows: vec![] }).collect()
 }
@@ -107,7 +113,11 @@ pub fn pretend_services(s: &mut crate::services::Services) {
     (p.cover, p.cover_generation, p.playing) = (Some(picture()), 1, true);
     (p.can_seek, p.can_next, p.can_previous) = (true, true, true);
     let p = Arc::new(p.at(Duration::from_secs(83), Duration::from_secs(214)));
-    (s.players, s.player) = (Arc::new([p.clone()]), Some(p));
+    // A second one, in a browser, for the keys under its windows.
+    let mut film = zei_audio::Player::default();
+    (film.id, film.app, film.title, film.artist, film.can_next) = (2, "Brave".into(), tr("Deniz belgeseli", "A film about the sea").into(), tr("Örnek Kanal", "Sample Channel").into(), true);
+    let film = Arc::new(film);
+    (s.players, s.player) = (Arc::new([p.clone(), film]), Some(p));
     s.power = zei_machine::power::Status { battery: false, mains: true, charging: false, percent: 100, seconds_left: None, saver: false };
     (s.mode, s.night, s.quiet) = (Some(zei_machine::power::Mode::Balanced), Some(false), Some(false));
     let net = |ssid: &str, signal, connected| wifi::Network { ssid: ssid.into(), signal, lock: wifi::Lock::Password, known: connected, connected };

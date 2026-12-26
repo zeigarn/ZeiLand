@@ -217,6 +217,8 @@ impl Services {
     pub fn set_app_muted(&self, id: &str, m: bool) { if let Some(a) = &self.audio { a.set_app_muted(id, m); } }
     pub fn play(&self, c: PlayerCommand) { if let (Some(a), Some(p)) = (&self.audio, &self.player) { a.control(p.id, c); } }
 
+    pub fn play_on(&self, player: u32, c: PlayerCommand) { if let Some(a) = &self.audio { a.control(player, c); } }
+
     // ---- Network, Bluetooth, screens, drives ----
 
     pub fn set_wifi(&mut self, on: bool) { self.net.power = if on { wifi::Power::On } else { wifi::Power::Off }; if let Some(w) = &self.wifi { w.set_power(on); } }

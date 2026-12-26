@@ -218,6 +218,12 @@ unsafe fn as_user(target: &str, arguments: &str) -> Result<()> {
     }
 }
 
+/// Starts a program with arguments.
+pub fn start(target: &str, arguments: &str, elevated: bool) {
+    let (target, arguments) = (target.to_owned(), arguments.to_owned());
+    crate::util::worker("start", move || unsafe { if !elevated || as_user(&target, &arguments).is_err() { execute(&target, &arguments); } });
+}
+
 /// Opens files with one program, as when they are dropped on its icon.
 pub fn open_with(app: &App, files: &[PathBuf], elevated: bool) {
     let (id, target, files) = (app.id.clone(), app.target.clone(), files.to_vec());

@@ -4,6 +4,7 @@ pub mod apps;
 pub mod desktops;
 pub mod drag;
 pub mod explorer;
+pub mod jumps;
 pub mod keys;
 pub mod preview;
 pub mod screens;

@@ -165,11 +165,16 @@ impl View for Bar {
 /// The menu of a program: its windows, and what can be done with it.
 pub fn app_menu(cx: &mut Cx, app: &str, front: Option<isize>, at: crate::cx::At, up: bool) {
     let app = app.to_owned();
+    // Made anew because the answer came: it is not asked for again.
+    let again = cx.menu_app.as_ref().is_none_or(|m| m.0 != app) || !cx.open.contains(&Panel::Menu);
     let name = cx.app_name(&app);
     let windows: Vec<(isize, String)> = cx.windows.of(&app).map(|w| (w.hwnd, w.title.clone())).collect();
     let program = cx.windows.of(&app).find_map(|w| w.program.clone()).or_else(|| cx.apps.by_id(&app).and_then(|a| a.target.clone()));
     let pinned = cx.settings.dock_pins.as_ref().is_some_and(|p| p.iter().any(|p| p.eq_ignore_ascii_case(&app)));
-    let mut m = Menu::new(up).head(name);
+    let mut m = Menu::new(up);
+    // What the program itself offers stands at the far end, so that nothing moves when it comes a moment later.
+    if up { m = offers(cx, m, &app).rule(); }
+    m = m.head(name);
     for (h, title) in windows.iter().take(12).cloned() {
         m = m.check(h == cx.windows.active, title, move |cx| cx.act(Action::Activate(h)));
     }
@@ -197,7 +202,31 @@ pub fn app_menu(cx: &mut Cx, app: &str, front: Option<isize>, at: crate::cx::At,
         m = m.rule().item(icon::X, if all.len() > 1 { tr("Tüm pencereleri kapat", "Close all windows") } else { tr("Kapat", "Close") }, move |_| for h in all { wins::close(h) });
         if let Some(pid) = ending { m = m.danger(icon::STOP, tr("Zorla kapat", "Force quit"), move |_| wins::end_process(pid)); }
     }
+    if !up { m = offers(cx, m.rule(), &app); }
     m.open(cx, at);
+    cx.menu_app = Some((app.clone(), front, at, up));
+    if again { cx.ask_jumps(&app); }
+}
+
+/// Its own tasks, and the files opened with it last.
+fn offers(cx: &Cx, mut m: Menu, app: &str) -> Menu {
+    let Some((own, files)) = cx.jumps.get(app) else { return m };
+    if !files.is_empty() {
+        m = m.head(tr("Son açılanlar", "Recent"));
+        for f in files.iter().cloned() {
+            let app = app.to_owned();
+            m = m.file(f.target.clone(), f.title, move |cx| match cx.apps.by_id(&app) {
+                _ if crate::host::on_stage() => {}
+                Some(a) => zei_shell::apps::open_with(a, &[f.target.into()], cx.elevated),
+                None => cx.act(Action::Open(f.target)),
+            });
+        }
+    }
+    if !own.is_empty() {
+        m = m.head(tr("Görevler", "Tasks"));
+        for j in own.iter().cloned() { m = m.item(None, j.title, move |cx| if !crate::host::on_stage() { zei_shell::apps::start(&j.target, &j.arguments, cx.elevated) }); }
+    }
+    m
 }
 
 /// The menu under our sign.

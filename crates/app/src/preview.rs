@@ -1,6 +1,7 @@
 //! The windows of a program, live, over its icon in the dock.
 use std::collections::HashMap;
 
+use zei_audio::PlayerCommand;
 use zei_core::*;
 use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
 use zei_shell::{Screen, preview::Preview};
@@ -8,10 +9,12 @@ use zei_shell::{Screen, preview::Preview};
 use crate::{cx::{Action, At, Cx, Panel, Room, View}, ui::{Ui, id}, widgets::*};
 
 #[derive(Default)]
-pub struct PreviewView { app: String, live: HashMap<isize, Preview>, cells: Vec<(isize, Rect)>, size: Vec2 }
+pub struct PreviewView { app: String, live: HashMap<isize, Preview>, cells: Vec<(isize, Rect)>, size: Vec2, player: Option<u32> }
 
 const SIDE: f32 = 44.0;
 const HEAD: f32 = 32.0;
+/// The keys of a player.
+const MEDIA: f32 = 40.0;
 
 impl View for PreviewView {
     fn area(&mut self, cx: &mut Cx, screen: &Screen, at: At) -> Rect {
@@ -34,8 +37,10 @@ impl View for PreviewView {
             x += w + gap;
             wide = wide.max(x);
         }
+        // Whether the program plays something, so that it can be stopped from here.
+        self.player = cx.services.players.iter().find(|p| p.has_media() && cx.windows.of(&app).any(|w| p.app.eq_ignore_ascii_case(&w.app) || zei_audio::is_app(&p.app, w.pid))).map(|p| p.id);
         self.app = app;
-        self.size = vec2(wide - gap + pad, y + HEAD + height + pad);
+        self.size = vec2(wide - gap + pad, y + HEAD + height + pad + if self.player.is_some() { MEDIA } else { 0.0 });
         let (w, h) = ((self.size.x + SIDE * 2.0) * k, (self.size.y + SIDE * 2.0) * k);
         let left = within(at.x - w / 2.0, screen.area.x - (SIDE - 8.0) * k, screen.area.right() - w + (SIDE - 8.0) * k);
         rect(left.round(), (at.y - h + (SIDE - 8.0) * k).round(), w.round(), h.round())
@@ -73,6 +78,28 @@ impl View for PreviewView {
             }
             if t.click { cx.act(Action::Hide(Panel::Preview)); cx.act(Action::Activate(h)); }
             if t.middle { cx.act(Action::Close(h)); }
+        }
+        if let Some(p) = self.player.and_then(|id| cx.services.players.iter().find(|p| p.id == id)).cloned() {
+            let line = rect(body.x + 16.0, body.bottom() - MEDIA - 4.0, body.w - 32.0, MEDIA);
+            let (ink, soft) = (ui.ink(), ui.soft());
+            let keys = [(icon::SKIP_BACK, 15.0, PlayerCommand::Previous, p.can_previous), (if p.playing { icon::PAUSE } else { icon::PLAY }, 19.0, PlayerCommand::PlayPause, true), (icon::SKIP_FORWARD, 15.0, PlayerCommand::Next, p.can_next)];
+            // In a narrow card the keys stand alone.
+            let alone = line.w < 230.0;
+            let mid = if alone { line.cx() } else { line.right() - 48.0 };
+            if !alone {
+                let r = rect(line.x, line.y, line.w - 104.0, line.h);
+                if p.artist.is_empty() { ui.text(&p.title, r, &TextStyle::new(12.0, 580).color(ink)); }
+                else {
+                    ui.text(&p.title, rect(r.x, r.cy() - 16.0, r.w, 16.0), &TextStyle::new(12.0, 600).color(ink));
+                    ui.text(&p.artist, rect(r.x, r.cy(), r.w, 15.0), &TextStyle::new(11.0, 480).color(soft));
+                }
+            }
+            for (i, (glyph, size, command, can)) in keys.into_iter().enumerate() {
+                ui.save();
+                if !can { ui.fade(0.35); }
+                if plain_button(ui, id(("pv media", i)), vec2(mid + (i as f32 - 1.0) * 34.0, line.cy()), size, glyph, Face::IconFill).click && can { cx.services.play_on(p.id, command); }
+                ui.restore();
+            }
         }
         Some(rect(body.x - 20.0, body.y - 20.0, body.w + 40.0, body.h + 20.0 + SIDE))
     }
