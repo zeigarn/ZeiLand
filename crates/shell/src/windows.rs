@@ -265,6 +265,21 @@ pub fn filled_elsewhere() -> Vec<isize> {
     }
 }
 
+/// Where everything that can be seen stands, the topmost first.
+pub fn seen() -> Vec<Rect> {
+    unsafe extern "system" fn one(h: HWND, list: LPARAM) -> BOOL {
+        let list = unsafe { &mut *(list.0 as *mut Vec<Rect>) };
+        let skip = !unsafe { IsWindowVisible(h) }.as_bool() || unsafe { IsIconic(h) }.as_bool() || is_cloaked(h) || long(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 != 0 || window_process(h) == std::process::id()
+            || matches!(class_name(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+        let r = if skip { Rect::ZERO } else { seen_rect(h.0 as isize) };
+        if r.w >= 24.0 && r.h >= 24.0 { list.push(r); }
+        true.into()
+    }
+    let mut list: Vec<Rect> = vec![];
+    unsafe { let _ = EnumWindows(Some(one), LPARAM(&raw mut list as isize)); }
+    list
+}
+
 /// The screen this window fills to its edges, if it does.
 fn fills(h: HWND) -> Option<isize> {
     unsafe {

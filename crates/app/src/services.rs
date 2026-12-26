@@ -18,7 +18,7 @@ pub enum News {
     Wifi(wifi::Event), Bluetooth(bluetooth::Event), Brightness, Wireless(wireless::Event),
     Download(downloads::Finished), Drive(drives::Event), Key(lock_keys::Pressed),
     Clip(ClipboardEvent), Shot(ScreenshotEvent), Note(NotificationEvent), File(FilesEvent), Bin(BinState),
-    Update(update::Status), Zei(assistant::Event), Night(bool), Quiet(bool),
+    Update(update::Status), Zei(assistant::Event), Night(bool), Quiet(bool), Words(Option<String>),
 }
 
 type Post = Arc<dyn Fn(News) + Send + Sync>;
@@ -236,6 +236,12 @@ impl Services {
         if let Some(m) = self.monitors.iter_mut().find(|m| m.id == id) { m.percent = percent; }
         if let Some(b) = &*self.ears.brightness.borrow() { b.set(id, percent); }
     }
+    /// Copies a picture the user took, and saves it if asked to.
+    pub fn keep_picture(&self, px: zei_core::Pixels, save: bool) {
+        if self.stage { if let Some(f) = std::env::var_os("ZEILAND_KEEP") { let _ = zei_gfx::save_png(&px, f.as_ref()); } return; }
+        { zei_content::take(px, save.then(|| tr("Ekran görüntüsü", "Screenshot").to_owned()), self.sink(News::Shot)); }
+    }
+    pub fn read_words(&self, px: zei_core::Pixels) { if !self.stage { let post = self.post.clone(); zei_content::read_text(px, move |t| post(News::Words(t))); } }
     pub fn eject(&self, root: &str) { if let Some(d) = &*self.ears.drives.borrow() { d.eject(root); } }
     pub fn refresh_air(&self) { if let Some(w) = &self.wireless { w.refresh_if_stale(); } }
     pub fn close_app(&self, app: &processes::App) { if let Some(m) = &self.monitor { if app.closing || !app.has_window { m.end_task(app); } else { m.close(app); } } }
@@ -401,6 +407,17 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
         News::File(FilesEvent::Found { id, hits, .. }) => if cx.services.looking.1 == id { cx.services.found = hits; cx.services.news = true; } else { return false; },
         News::File(FilesEvent::Recent(hits)) => { cx.services.found = hits; cx.services.news = true; }
         News::Bin(b) => cx.services.bin_state = b,
+        News::Words(t) => {
+            let text = t.as_deref().unwrap_or_default().trim().to_owned();
+            if text.is_empty() {
+                let why = if t.is_none() { tr("Windows'ta dilinin metin tanıma paketi yok", "Windows lacks the text recognition for your language") } else { "" };
+                cx.island.tell(Notice::long("words", Face::Glyph(icon::TEXT_T, ORANGE), tr("Metin bulunamadı", "No text found")).sub(why));
+            } else {
+                crate::clip_text::set(&text);
+                let first = text.lines().next().unwrap_or_default().to_owned();
+                cx.island.tell(Notice::long("words", Face::Glyph(icon::TEXT_T, GREEN), tr("Metin kopyalandı", "Text copied")).sub(first).seconds(4.0));
+            }
+        }
     }
     true
 }
@@ -593,7 +610,9 @@ pub fn command(cx: &mut Cx, key: &str) {
         "dark" => toggle_dark(cx),
         "night" => toggle_night(cx),
         "mic" => cx.services.toggle_mic(),
-        "screenshot" => if !cx.services.stage { elevation::open_as_user("ms-screenclip:") },
+        "screenshot" => cx.act(Action::Shoot(crate::shot::For::Picture)),
+        "read-text" => cx.act(Action::Shoot(crate::shot::For::Text)),
+        "colour" => cx.act(Action::Shoot(crate::shot::For::Colour)),
         // Windows' own way: pressed again everything comes back.
         "desktop" => if !cx.services.stage { zei_shell::keys::press(&[0x5B, 0x44]) },
         "search" | "clipboard" | "overview" | "guide" | "control" | "centre" => {

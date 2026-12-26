@@ -117,6 +117,8 @@ impl Painter<'_> {
         self.state.scale *= k;
         self.apply();
     }
+    /// Everything from here on (until `restore`) is drawn larger, from the point that is the origin now.
+    pub fn enlarge(&mut self, k: f32) { self.state.scale *= k; self.apply(); }
     /// Whatever was faded so far: from here on (until `restore`) nothing is.
     pub fn unfaded(&mut self) { self.state.alpha = 1.0; }
     pub fn fade(&mut self, k: f32) { self.state.alpha *= k.clamp(0.0, 1.0); }

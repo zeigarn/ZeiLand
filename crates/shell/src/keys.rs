@@ -54,7 +54,7 @@ impl Combo {
         let named = matches!(self.key, 0x30..=0x39 | 0x41..=0x5A | 0x70..=0x87) || NAMES.iter().any(|n| n.1 == self.key);
         let free = self.win || self.ctrl && self.alt || self.ctrl && self.shift || self.alt && self.shift || matches!(self.key, 0x70..=0x87 | 0x13 | 0x2C) || self.alt && !matches!(self.key, 0x09 | 0x20 | 0x73);
         let windows_own = self.win && !self.ctrl && !self.alt && !self.shift && self.key == 0x4C;
-        named && free && !windows_own
+        named && free && !windows_own && !(self.alt && self.key == 0x73)
     }
 
     pub fn windows(&self) -> (HOT_KEY_MODIFIERS, u32) {
@@ -92,7 +92,10 @@ pub struct Wanted { pub start: bool, pub switch: bool, pub numbers: bool, pub vo
 const OURS: usize = 0x5A45_4931;
 /// A key no keyboard has. Pressed by us together with the held Windows or Alt key it arrives as a hotkey, and Windows
 /// lets the program that receives a hotkey come to the front.
-const SIGNAL: VIRTUAL_KEY = VK_F24;
+static SIGNAL: AtomicU32 = AtomicU32::new(VK_F24.0 as u32);
+/// A copy that is only being tried has a key of its own, or it would take this one from the copy in use.
+pub fn try_out() { SIGNAL.store(VK_F23.0 as u32, Relaxed); }
+fn signal() -> VIRTUAL_KEY { VIRTUAL_KEY(SIGNAL.load(Relaxed) as u16) }
 
 static WANTED: RwLock<Wanted> = RwLock::new(Wanted { start: false, switch: false, numbers: false, volume: false, combos: vec![] });
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -131,7 +134,7 @@ fn typed(k: VIRTUAL_KEY, up: bool) -> INPUT {
 
 fn tell(k: Key, then: &[(VIRTUAL_KEY, bool)]) {
     note(k);
-    let mut keys = vec![typed(SIGNAL, false), typed(SIGNAL, true)];
+    let mut keys = vec![typed(signal(), false), typed(signal(), true)];
     keys.extend(then.iter().map(|(k, up)| typed(*k, *up)));
     unsafe { SendInput(&keys, size_of::<INPUT>() as i32); }
     // Told in both ways: should the hotkey get lost (the key was let go of too soon), it is still done a moment later,
@@ -184,7 +187,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 tell(Key::Start, &[(key, true)]);
                 return stop;
             }
-            if SHOWN.swap(false, Relaxed) { let keys = [typed(SIGNAL, false), typed(SIGNAL, true), typed(key, true)]; SendInput(&keys, size_of::<INPUT>() as i32); return stop; }
+            if SHOWN.swap(false, Relaxed) { let keys = [typed(signal(), false), typed(signal(), true), typed(key, true)]; SendInput(&keys, size_of::<INPUT>() as i32); return stop; }
             return next();
         }
         if up && cell.fetch_and(!bit, Relaxed) & bit != 0 { return stop; }
@@ -300,7 +303,7 @@ impl Keys {
     /// The window that gets WM_HOTKEY when something was pressed.
     pub fn attach(&self, h: isize) {
         let mut all = true;
-        for i in 0..16 { all &= unsafe { RegisterHotKey(Some(HWND(h as _)), 0x5A00 + i, HOT_KEY_MODIFIERS(i as u32), SIGNAL.0 as u32).is_ok() }; }
+        for i in 0..16 { all &= unsafe { RegisterHotKey(Some(HWND(h as _)), 0x5A00 + i, HOT_KEY_MODIFIERS(i as u32), signal().0 as u32).is_ok() }; }
         HOTKEY.store(all, Relaxed);
     }
     pub fn is_ours(id: usize) -> bool { (0x5A00..0x5A10).contains(&id) }

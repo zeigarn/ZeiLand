@@ -36,7 +36,7 @@ pub const GIF: (u32, u32) = (78, 46);
 
 /// Windows that open over everything and close again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Welcome, Switcher, Menu, Preview, Overview, Guide }
+pub enum Panel { Launcher, Control, Centre, Clipboard, Settings, Welcome, Switcher, Menu, Preview, Overview, Guide, Shot }
 
 /// Where a panel opens from, in pixels of the desktop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +66,12 @@ pub enum Action {
     /// Starts again: the graphics card did.
     Renew,
     Quit,
+    /// Takes a picture of the screen the pointer is on, for the user to choose from.
+    Shoot(crate::shot::For),
+    /// Keeps a picture on the screen, over everything else.
+    Pin(Image, Rect),
+    /// Moves or sizes such a picture's window; None closes it.
+    PlacePin(isize, Option<Rect>),
     Do(Box<dyn FnOnce(&mut Cx)>),
 }
 
@@ -113,6 +119,8 @@ pub struct Cx {
     pub overview_app: Option<String>,
     /// The search opens with this in it.
     pub search_for: Option<String>,
+    /// The picture of the screen that is being chosen from.
+    pub shot: Option<Rc<crate::shot::Taken>>,
     /// The combination the settings asked for.
     pub recorded: Option<zei_shell::keys::Combo>,
     /// The words under the pointer, and since when it rests there.
@@ -158,7 +166,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);

@@ -18,7 +18,9 @@ pub const ALL: &[Entry] = &[
     e("guide", "Win+F1", KEYBOARD, "Bu liste", "This list", 0),
     e("overview", "Win+Tab", SQUARES_FOUR, "Bütün pencereler", "All windows", 1),
     e("app-windows", "Shift+Win+Tab", CARDS, "Bu uygulamanın pencereleri", "Windows of this app", 1),
-    e("screenshot", "Shift+Win+S", SELECTION, "Ekran görüntüsü", "Screenshot", 2),
+    e("screenshot", "PrintScreen", SELECTION, "Ekran görüntüsü", "Screenshot", 2),
+    e("read-text", "Shift+Win+T", TEXT_T, "Ekrandaki metni kopyala", "Copy text from the screen", 2),
+    e("colour", "Shift+Win+C", EYEDROPPER, "Ekrandan renk al", "Pick a colour from the screen", 2),
     e("dark", "", CIRCLE_HALF, "Koyu / açık görünüm", "Dark / light mode", 2),
     e("night", "", SUN_HORIZON, "Gece ışığı", "Night light", 2),
 ];
@@ -40,8 +42,10 @@ pub fn of(cx: &Cx, id: &str) -> Option<Combo> {
 /// Every combination in use, and what it does.
 pub fn table(cx: &Cx) -> Vec<(Combo, &'static str)> {
     let mut all: Vec<(Combo, &'static str)> = ALL.iter().filter_map(|e| Some((of(cx, e.id)?, e.id))).collect();
-    // Windows has two keys for its own search; both lead here as long as ours has not been given away.
-    if let Some(q) = Combo::parse("Win+Q") && of(cx, "search").is_some() && !all.iter().any(|c| c.0 == q) { all.push((q, "search")); }
+    // Windows has two ways to these; both lead here as long as ours has not been given away.
+    for (keys, id) in [("Win+Q", "search"), ("Shift+Win+S", "screenshot")] {
+        if let Some(c) = Combo::parse(keys) && of(cx, id).is_some() && !all.iter().any(|x| x.0 == c) { all.push((c, id)); }
+    }
     all
 }
 

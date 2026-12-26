@@ -60,6 +60,26 @@ impl Screenshots {
     pub fn save(&self, shot: &Screenshot, name: &str) { self.pump.send(Order { file: shot.file.clone(), name: name.to_owned() }); }
 }
 
+/// A picture of our own making: goes on the clipboard, is kept like those of Windows' tool, and is saved with this name
+/// if one is given. `Taken` follows, or `Saved` with the place it went to.
+pub fn take(px: Pixels, name: Option<String>, sink: Sink<ScreenshotEvent>) {
+    crate::sys::thread("picture", move || {
+        let Ok(png) = picture::encode_png(&px) else { return };
+        if let Some(clip) = Clip::open(HWND::default()) { clip.put(&crate::clip::picture_things(png.clone(), &px)); }
+        let Some(file) = keep(&folder(), &png, &stamp(true)) else { return };
+        match name {
+            Some(name) => {
+                let to = known_folder(&FOLDERID_Screenshots).or_else(|| Some(known_folder(&FOLDERID_Pictures)?.join("Screenshots")));
+                sink(ScreenshotEvent::Saved(to.and_then(|f| save(&f, &file, &name, &stamp(false)))));
+            }
+            None => {
+                let small = picture::shrink(&px, PREVIEW).unwrap_or_else(|_| Pixels::new(1, 1));
+                sink(ScreenshotEvent::Taken(Screenshot { at: SystemTime::now(), w: px.w, h: px.h, picture: Arc::new(small), file }));
+            }
+        }
+    });
+}
+
 struct Watcher { window: HWND, sink: Sink<ScreenshotEvent>, last: Option<(Vec<u8>, Instant)> }
 
 impl Watcher {

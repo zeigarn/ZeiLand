@@ -137,6 +137,8 @@ impl<'a, 'b> Ui<'a, 'b> {
     pub fn line_soft(&self) -> Color { if self.dark { WHITE.alpha(0.13) } else { BLACK.alpha(0.10) } }
 
     pub fn mouse(&self) -> Vec2 { self.p.from_px(self.s.mouse) }
+    /// Where the button went down last.
+    pub fn pressed_at(&self) -> Vec2 { self.p.from_px(self.s.down_at) }
     pub fn inside(&self) -> bool { self.s.inside }
     pub fn wheel(&self) -> f32 { self.s.wheel }
 

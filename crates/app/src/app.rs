@@ -10,12 +10,12 @@ use zei_machine::idle::{Idle, Watch};
 use zei_shell::{Apps, apps, keys::{self, Key, Keys, Wanted}, screens, taskbar, tray::Tray, wallpaper, windows as wins};
 
 use crate::{
-    agenda, aod::{self, Aod}, bar::{self, Bar}, centre::Centre, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, guide::Guide, overview::Overview, combos, notify::{self, Icon}, settings_ui::SettingsView, start, welcome::Welcome,
+    agenda, aod::{self, Aod}, bar::{self, Bar}, centre::Centre, clipboard::Shelf, control::Control, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, island::{self, Island}, launcher::Launcher, guide::Guide, overview::Overview, combos, pin::{self, Pin}, shot::{For, Shot, Taken}, notify::{self, Icon}, settings_ui::SettingsView, start, welcome::Welcome,
     menu::MenuView, preview::PreviewView, switcher::{Switch, Switcher}, tip::Tip, ui::{Pointer, Ui},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Role { Dock, Bar, Island, Tip, Aod, Corner(usize), Panel(Panel) }
+enum Role { Dock, Bar, Island, Tip, Aod, Corner(usize), Pin, Panel(Panel) }
 
 struct Slot {
     role: Role,
@@ -38,6 +38,9 @@ impl View for Corner { fn live(&self, _: &Cx) -> bool { false } fn draw(&mut sel
 /// The live picture of a screen, while some glass shows it.
 struct Seeing { capture: ScreenCapture, picture: Rc<Backdrop>, ready: bool, since: Instant, last_used: Instant }
 
+/// A picture of the screen on its way: first our own windows have to be seen on it.
+struct Shooting { what: For, screen: usize, start: Instant, capture: Option<(ScreenCapture, Rc<Backdrop>)> }
+
 pub struct Program {
     cx: Cx,
     slots: Vec<Slot>,
@@ -59,6 +62,7 @@ pub struct Program {
     held: Option<Instant>, tapped: Option<Instant>,
     /// The corner the pointer is in, since when, and whether it has done its work.
     corner: Option<(usize, Instant)>, cornered: Option<usize>,
+    shooting: Option<Shooting>,
     /// The message by which Windows tells that a program calls for attention.
     flash: u32,
     keys: Option<Keys>,
@@ -118,7 +122,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], table: vec![], held: None, tapped: None, corner: None, cornered: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -141,6 +145,8 @@ pub fn run(args: &[String]) -> Result<()> {
     if p.cx.agenda.damaged { p.cx.island.tell(island::Notice::long("file", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Görevler okunamadı", "The tasks could not be read")).sub(crate::tr("Eski dosya agenda.json.bad adıyla duruyor", "The old file is kept as agenda.json.bad")).seconds(12.0)); }
     // For a test of the real thing with nobody at the PC: takes the taskbar's place until somebody touches the PC.
     if trying && !stage && args.iter().any(|a| a == "--stand-in") { if !args.iter().any(|a| a == "--stay") { p.end_on_input = Some((Idle::new(), Instant::now())); } p.take_over(); }
+    // Only the keys, beside whatever stands there: for tests with real presses.
+    if trying && !stage && args.iter().any(|a| a == "--hook") { keys::try_out(); p.watch_keys(); }
     p.make_screens()?;
     p.list_programs();
     if !stage { p.cx.windows.refresh(&p.cx.apps); }
@@ -190,7 +196,7 @@ impl Program {
         if self.cx.settings.shell { self.icon = None; self.take_over(); }
         else {
             // First the strips of the screen and our stand-in for the tray, then the taskbar itself comes back.
-            self.slots.retain(|s| matches!(s.role, Role::Panel(_)));
+            self.slots.retain(|s| matches!(s.role, Role::Panel(_) | Role::Pin));
             (self.keys, self.tray, self.taken) = (None, None, None);
             self.cx.tray.clear();
             taskbar::announce();
@@ -205,6 +211,10 @@ impl Program {
             Err(e) => { eprintln!("the taskbar stays: {e}"); return; }
         }
         self.tray = Tray::start().ok();
+        self.watch_keys();
+    }
+
+    fn watch_keys(&mut self) {
         let post = self.mail.post();
         let keys = Keys::start(std::sync::Arc::new(move |k| post(Event::Keys(k))));
         keys.attach(self.ear);
@@ -260,7 +270,7 @@ impl Program {
     fn make_screens(&mut self) -> Result<()> {
         // Open panels stay (the settings change what is being rebuilt), but not across a change of screens.
         let same = screens::all().iter().map(|s| (s.handle, s.area)).eq(self.cx.screens.iter().map(|s| (s.info.handle, s.info.area)));
-        let panels: Vec<Slot> = std::mem::take(&mut self.slots).into_iter().filter(|s| same && matches!(s.role, Role::Panel(_))).collect();
+        let panels: Vec<Slot> = std::mem::take(&mut self.slots).into_iter().filter(|s| same && matches!(s.role, Role::Panel(_) | Role::Pin)).collect();
         if !same { self.cx.open.clear(); }
         self.seeing.clear();
         self.cx.screens.clear();
@@ -410,6 +420,7 @@ impl Program {
             Panel::Centre => (Box::new(Centre::default()), Kind::Active),
             Panel::Overview => (Box::new(Overview::default()), Kind::Active),
             Panel::Guide => (Box::new(Guide::default()), Kind::Passive),
+            Panel::Shot => (Box::new(Shot::default()), Kind::Active),
         }
     }
 
@@ -427,7 +438,7 @@ impl Program {
             let (view, kind) = Self::view_of(panel);
             let window = Window::new(&self.cx.gpu, "ZeiLand", rect(screen.area.x, screen.area.y, 16.0, 16.0), screen.scale, kind, true)?;
             window.hide_from_capture(true);
-            let feel = if panel == Panel::Overview { Feel::new(0.36, 1.0) } else { Feel::new(0.24, 0.9) };
+            let feel = if panel == Panel::Overview { Feel::new(0.36, 1.0) } else if panel == Panel::Shot { Feel::new(0.14, 1.0) } else { Feel::new(0.24, 0.9) };
             let open = Spring { feel, ..Spring::at(0.0) };
             self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, _strip: None, again: None, closed: None });
         }
@@ -461,6 +472,7 @@ impl Program {
     fn hide(&mut self, panel: Panel) {
         if !self.cx.open.remove(&panel) { return; }
         if panel == Panel::Preview { self.cx.preview = None; self.cx.preview_held = false; }
+        if panel == Panel::Shot { self.cx.shot = None; if let Some(i) = self.panel(panel) { self.slots[i].open.jump(0.0); } }
         let Some(i) = self.panel(panel) else { return };
         self.slots[i].open.target = 0.0;
         self.slots[i].window.dirty = true;
@@ -506,7 +518,7 @@ impl Program {
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
             let corner = self.corner.map(|c| c.1 + CORNER);
             let closed = self.slots.iter().filter_map(|s| s.closed).min();
-            let next = [look, self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.save_at, self.rebuild_at, self.end_at, again, ends, rings, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -522,7 +534,7 @@ impl Program {
             "switcher" => { self.cx.switch = Switch::begin(&self.cx); self.act(Action::Show(Panel::Switcher, at)); }
             g if g.ends_with(".gif") => { self.cx.settings.gif_path = Some(g.to_owned()); self.redraw(); }
             "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
-            "overview" | "guide" | "app-windows" => { crate::services::command(&mut self.cx, name); self.redraw(); }
+            "overview" | "guide" | "app-windows" | "screenshot" | "read-text" | "colour" => { crate::services::command(&mut self.cx, name); self.redraw(); }
             "day" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Day), "keys" => crate::settings_ui::open_at(&mut self.cx, crate::settings_ui::Page::Keys),
             "aod" => self.cx.show_aod = true, "welcome" => self.cx.show_welcome = true, "light" => { self.cx.dark = false; self.redraw(); }
             // The overview with one program's windows only: for tests on the real screen.
@@ -557,6 +569,7 @@ impl Program {
             self.held = None;
             if self.cx.settings.hold_win && self.full.is_none() && !self.cx.open.contains(&Panel::Guide) { keys::use_up(); let at = self.cx.middle_of(self.cx.screen_in_use()); self.act(Action::Show(Panel::Guide, at)); }
         }
+        self.expose();
         if let Some((c, t)) = self.corner && t.elapsed() >= CORNER {
             self.corner = None;
             let what = self.cx.settings.corners.get(c).cloned().unwrap_or_default();
@@ -622,11 +635,12 @@ impl Program {
             let live = {
                 let s = &self.slots[i];
                 if !s.window.visible || !s.window.dirty { continue; }
-                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_)) && s.view.live(&self.cx)
+                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_) | Role::Pin) && s.view.live(&self.cx)
             };
             let screen = self.slots[i].screen;
             let Some(info) = self.cx.screens.get(screen).map(|s| (s.wall.clone(), s.info.clone())) else { continue };
             let (mut behind, info) = info;
+            if self.slots[i].role == Role::Panel(Panel::Shot) && let Some(t) = &self.cx.shot { behind = t.backdrop.clone(); }
             if live {
                 if self.slots[i].role == Role::Dock && self.pictured.is_none() { self.slots[i].window.hide_from_capture(true); }
                 match self.see(screen) {
@@ -646,11 +660,11 @@ impl Program {
                 s.open.jump(0.0);
                 s.window.hide();
                 // Live pictures of windows cost something as long as they exist.
-                s.closed = match s.role { Role::Panel(Panel::Overview | Panel::Switcher) => Some(Instant::now()), Role::Panel(p) if p != Panel::Launcher => Some(Instant::now() + UNUSED), _ => None };
+                s.closed = match s.role { Role::Panel(Panel::Overview | Panel::Switcher | Panel::Shot) => Some(Instant::now()), Role::Panel(p) if p != Panel::Launcher => Some(Instant::now() + UNUSED), _ => None };
                 continue;
             }
             let kept = self.cx.again.take();
-            let _s = step(match s.role { Role::Dock => " dock", Role::Bar => " bar", Role::Island => " island", Role::Tip => " tip", Role::Aod => " aod", Role::Corner(_) => " corner", Role::Panel(_) => " panel" });
+            let _s = step(match s.role { Role::Dock => " dock", Role::Bar => " bar", Role::Island => " island", Role::Tip => " tip", Role::Aod => " aod", Role::Corner(_) => " corner", Role::Pin => " pin", Role::Panel(_) => " panel" });
             let (region, again) = Self::paint(&mut self.cx, s, None, &behind, info.area, dt);
             s.again = std::mem::replace(&mut self.cx.again, kept);
             let scale = s.window.scale;
@@ -693,6 +707,52 @@ impl Program {
             if let Ok(px) = surface.pixels() { crate::script::lay(&mut picture, &px, s.window.area); }
         }
         crate::script::save(&picture, area, file);
+    }
+
+    // ---- A picture of the screen to choose from ----
+
+    fn shoot_screen(&mut self, what: For) {
+        if self.cx.open.contains(&Panel::Shot) { return self.hide(Panel::Shot); }
+        if self.shooting.is_some() || self.full.is_some() && wins::holds_the_screen() { return; }
+        let p = host::pointer();
+        let screen = if host::on_stage() { 0 } else { self.cx.screens.iter().position(|s| s.info.area.contains(p)).unwrap_or(0) };
+        // Our own windows are left out of pictures for the sake of the glass; this one is for the user.
+        for s in &self.slots { s.window.hide_from_capture(false); }
+        self.pictured = Some(Instant::now());
+        self.shooting = Some(Shooting { what, screen, start: Instant::now(), capture: None });
+    }
+
+    /// Takes the picture as soon as there is one, and opens it.
+    fn expose(&mut self) {
+        let Some(s) = &mut self.shooting else { return };
+        let Some(info) = self.cx.screens.get(s.screen).map(|x| x.info.clone()) else { self.shooting = None; return };
+        if host::on_stage() {
+            let wall = self.cx.screens[s.screen].wall.clone();
+            return self.exposed(wall, vec![rect(300.0, 300.0, 900.0, 600.0), rect(900.0, 500.0, 1100.0, 700.0)]);
+        }
+        // Two pictures of the compositor later they can be seen.
+        if s.capture.is_none() && s.start.elapsed().as_millis() >= 40 {
+            let post = self.mail.post();
+            let picture = Backdrop::new(&self.cx.gpu, info.area.w as u32, info.area.h as u32);
+            let capture = ScreenCapture::start(&self.cx.gpu, info.handle, move || post(Event::Seen));
+            match (picture, capture) { (Ok(p), Ok(c)) => s.capture = Some((c, Rc::new(p))), _ => { self.shooting = None; return } }
+        }
+        if let Some((c, p)) = &s.capture && c.update(p) {
+            let windows = wins::seen().into_iter().map(|r| r.offset(-info.area.x, -info.area.y)).filter(|r| r.intersects(&rect(0.0, 0.0, info.area.w, info.area.h))).collect();
+            let p = p.clone();
+            return self.exposed(p, windows);
+        }
+        if self.shooting.as_ref().is_some_and(|s| s.start.elapsed().as_secs() >= 2) { self.shooting = None; }
+    }
+
+    fn exposed(&mut self, backdrop: Rc<Backdrop>, windows: Vec<Rect>) {
+        let Some(s) = self.shooting.take() else { return };
+        let Ok(mut px) = backdrop.pixels() else { return };
+        for p in px.data.as_chunks_mut::<4>().0 { p[3] = 255; }
+        let Ok(image) = self.cx.gpu.image(&px) else { return };
+        self.cx.shot = Some(Rc::new(Taken { px, image, backdrop, screen: s.screen, what: s.what, windows }));
+        let at = self.cx.middle_of(s.screen);
+        let _ = self.show(Panel::Shot, at);
     }
 
     /// The live picture of a screen: Some(None) while the first one is awaited, None when there is none to be had.
@@ -933,6 +993,21 @@ impl Program {
                 if p == Panel::Launcher && !host::on_stage() && self.cx.apps_ready && self.listed.elapsed().as_secs() > 120 { self.list_programs(); }
             },
             Action::Hide(p) => self.hide(p),
+            Action::Shoot(what) => self.shoot_screen(what),
+            Action::Pin(image, area) => {
+                let i = self.cx.screens.iter().position(|s| s.info.area.contains(area.center())).unwrap_or(0);
+                let Some(info) = self.cx.screens.get(i).map(|s| s.info.clone()) else { return };
+                let area = area.inset(-pin::SIDE * info.scale);
+                let area = rect(area.x.round(), area.y.round(), area.w.round(), area.h.round());
+                if let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Pin", area, info.scale, Kind::Passive, true) {
+                    self.slots.push(Slot { role: Role::Pin, window, view: Box::new(Pin::new(image)), screen: i, open: Spring::at(1.0), _strip: None, again: None, closed: None });
+                    self.slots.last_mut().unwrap().window.show();
+                }
+            }
+            Action::PlacePin(h, to) => match to {
+                Some(area) => if let Some(s) = self.slots.iter_mut().find(|s| s.window.hwnd == h) { s.window.place(area); s.window.dirty = true; },
+                None => self.slots.retain(|s| s.window.hwnd != h),
+            },
             Action::HideAll => for p in self.cx.open.clone() { self.hide(p); },
             Action::Save => {
                 self.save_at = Some(Instant::now() + Duration::from_millis(500));
