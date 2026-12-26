@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::{Duration, Instant}};
 use windows::Win32::{Foundation::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 use zei_audio::{Audio, AudioEvent, Device, Microphone, MixerApp, Player, PlayerCommand, PrivacyState, Volume};
 use zei_content::{Access, Bin, BinState, Clipboard, ClipboardEvent, Files, FilesEvent, Item, Limits, Notification, NotificationEvent, Notifications, Screenshot, ScreenshotEvent, Screenshots};
-use zei_core::{Settings, rgb};
+use zei_core::{Settings, rgb, settings::SceneKind};
 use zei_devices::{Bluetooth, Brightness, Downloads, Drives, LockKeys, Wifi, Wireless, bluetooth, brightness, downloads, drives, lock_keys, wifi, wireless};
 use zei_gfx::icon;
 use zei_shell::keys::Combo;
@@ -588,18 +588,19 @@ pub fn power(what: &str) {
     power::run(a, |r| if let Err(e) = r { eprintln!("power: {e:?}"); });
 }
 
-pub fn toggle_dark(cx: &mut Cx) { let dark = !cx.dark; cx.dark = dark; if !cx.services.stage { appearance::set_dark(dark); } }
-pub fn toggle_night(cx: &mut Cx) {
-    let Some(on) = cx.services.night else { return };
-    cx.services.night = Some(!on);
+pub fn toggle_dark(cx: &mut Cx) { set_dark(cx, !cx.dark); }
+pub fn set_dark(cx: &mut Cx, dark: bool) { cx.dark = dark; if !cx.services.stage { appearance::set_dark(dark); } }
+pub fn toggle_night(cx: &mut Cx) { if let Some(on) = cx.services.night { set_night(cx, !on); } }
+pub fn set_night(cx: &mut Cx, on: bool) {
+    cx.services.night = Some(on);
     let post = cx.services.post.clone();
-    if !cx.services.stage { appearance::set_night_light(!on, move |ok| post(News::Night(ok))); }
+    if !cx.services.stage { appearance::set_night_light(on, move |ok| post(News::Night(ok))); }
 }
-pub fn toggle_quiet(cx: &mut Cx) {
-    let Some(on) = cx.services.quiet else { return };
-    cx.services.quiet = Some(!on);
+pub fn toggle_quiet(cx: &mut Cx) { if let Some(on) = cx.services.quiet { set_quiet(cx, !on); } }
+pub fn set_quiet(cx: &mut Cx, on: bool) {
+    cx.services.quiet = Some(on);
     let post = cx.services.post.clone();
-    if !cx.services.stage { appearance::set_do_not_disturb(!on, move |ok| post(News::Quiet(ok))); }
+    if !cx.services.stage { appearance::set_do_not_disturb(on, move |ok| post(News::Quiet(ok))); }
 }
 /// The switch jumps back by itself; this says why.
 fn radio_refused(cx: &mut Cx, kind: &'static str, glyph: char, name: &str) {
@@ -617,6 +618,9 @@ pub fn command(cx: &mut Cx, key: &str) {
         "sign-out" => crate::bar::confirm_power(cx, "sign-out"),
         "dark" => toggle_dark(cx),
         "night" => toggle_night(cx),
+        "work" => crate::scenes::toggle(cx, SceneKind::Work),
+        "game" => crate::scenes::toggle(cx, SceneKind::Game),
+        "evening" => crate::scenes::toggle(cx, SceneKind::Evening),
         "mic" => cx.services.toggle_mic(),
         "screenshot" => cx.act(Action::Shoot(crate::shot::For::Picture)),
         "read-text" => cx.act(Action::Shoot(crate::shot::For::Text)),

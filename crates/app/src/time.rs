@@ -9,6 +9,15 @@ pub fn now() -> Now {
     Now { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32, weekday: t.wDayOfWeek as u32, hour: t.wHour as u32, minute: t.wMinute as u32, second: t.wSecond as u32, ms: t.wMilliseconds as u32 }
 }
 
+/// How many minutes this clock is ahead of universal time.
+pub fn ahead() -> i32 {
+    let (here, there) = (now(), unsafe { windows::Win32::System::SystemInformation::GetSystemTime() });
+    let m = (here.hour * 60 + here.minute) as i32 - (there.wHour as i32 * 60 + there.wMinute as i32);
+    // A day apart where the date line is near; steps of five so that a minute passing in between does not show.
+    let m = if m > 14 * 60 { m - 1440 } else if m < -12 * 60 { m + 1440 } else { m };
+    (m as f32 / 5.0).round() as i32 * 5
+}
+
 const MONTHS: [(&str, &str); 12] = [("Ocak", "January"), ("Şubat", "February"), ("Mart", "March"), ("Nisan", "April"), ("Mayıs", "May"), ("Haziran", "June"),
     ("Temmuz", "July"), ("Ağustos", "August"), ("Eylül", "September"), ("Ekim", "October"), ("Kasım", "November"), ("Aralık", "December")];
 const DAYS: [(&str, &str); 7] = [("Pazar", "Sunday"), ("Pazartesi", "Monday"), ("Salı", "Tuesday"), ("Çarşamba", "Wednesday"), ("Perşembe", "Thursday"), ("Cuma", "Friday"), ("Cumartesi", "Saturday")];

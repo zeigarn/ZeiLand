@@ -41,8 +41,8 @@ impl View for Bar {
         let ink = if bright { Ink { main: rgb(0x17171B), shade: WHITE.alpha(0.25) } } else { Ink { main: WHITE, shade: BLACK.alpha(0.38) } };
         // Out of the way when the user wants it so; the highest line of the screen brings it back.
         let busy = ui.inside() || [Panel::Menu, Panel::Control, Panel::Centre].iter().any(|p| cx.open.contains(p));
-        if busy || cx.settings.bar_hide == settings::Hide::Never { self.rest = None; }
-        let hidden = cx.settings.bar_hide != settings::Hide::Never && !busy && { let ms = self.rest.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() as u64; if ms < 600 { cx.redraw_in(610 - ms); } ms >= 600 };
+        if busy || cx.bar_hides() == settings::Hide::Never { self.rest = None; }
+        let hidden = cx.bar_hides() != settings::Hide::Never && !busy && { let ms = self.rest.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() as u64; if ms < 600 { cx.redraw_in(610 - ms); } ms >= 600 };
         let away = ui.spring(id("bar away"), hidden as u8 as f32, Feel::new(0.34, 1.0));
         if away > 0.995 && hidden { return Some(rect(0.0, 0.0, room.w, 2.0)); }
         if away > 0.001 { ui.translate(0.0, -away * (HEIGHT + 6.0)); }

@@ -44,6 +44,7 @@ pub struct UiState {
     springs: HashMap<Id, (Spring, u32)>,
     frame: u32,
     pub scrolls: HashMap<Id, f32>,
+    taken: HashMap<Id, i32>,
 }
 
 impl UiState {
@@ -170,6 +171,13 @@ impl<'a, 'b> Ui<'a, 'b> {
     pub fn spring(&mut self, id: Id, target: f32, feel: Feel) -> f32 { self.spring_from(id, target, target, feel) }
 
     /// The same, starting from `from` the first time (for things that appear).
+    /// A value changed by dragging over it: how many steps of `unit` it moved to the right or up since the last frame.
+    pub fn steps(&mut self, id: Id, drag: Option<Vec2>, unit: f32) -> i32 {
+        let Some(d) = drag else { self.s.taken.remove(&id); return 0 };
+        let n = ((d.x - d.y) / unit) as i32;
+        n - self.s.taken.insert(id, n).unwrap_or(0)
+    }
+
     pub fn spring_from(&mut self, id: Id, from: f32, target: f32, feel: Feel) -> f32 {
         let frame = self.s.frame;
         let e = self.s.springs.entry(id).or_insert_with(|| (Spring::at(from), frame));

@@ -6,10 +6,10 @@ use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
 use zei_machine::power::Mode;
 use zei_shell::Screen;
 
-use crate::{bar, cx::{Action, At, Cx, Room, View}, host::KeyPress, services as sv, tr, ui::{Id, Ui, id}, widgets::*};
+use crate::{bar, cx::{Action, At, Cx, Room, View}, host::KeyPress, scenes, services as sv, tr, ui::{Id, Ui, id}, widgets::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
-pub enum Page { #[default] None, Network, Bluetooth, Sound, Display, Power, Timer }
+pub enum Page { #[default] None, Network, Bluetooth, Sound, Display, Power, Timer, Scenes }
 
 const SIDE: f32 = 40.0;
 const U: f32 = 72.0;
@@ -113,7 +113,9 @@ impl Control {
         y += span(2) + G;
 
         let quiet = cx.services.quiet;
-        if self.wide(ui, cx, rect(col(0), y, span(2), U), Page::None, icon::MOON, quiet == Some(true), tr("Odak", "Focus"), if quiet == Some(true) { tr("Açık", "On") } else { tr("Kapalı", "Off") }) { sv::toggle_quiet(cx); }
+        let scene = scenes::active(cx).map(|s| s.kind);
+        let (glyph, sub) = match scene { Some(k) => (scenes::glyph(k), scenes::name(k)), None => (icon::MOON, if quiet == Some(true) { tr("Rahatsız etme", "Do not disturb") } else { tr("Kapalı", "Off") }) };
+        if self.wide(ui, cx, rect(col(0), y, span(2), U), Page::Scenes, glyph, quiet == Some(true) || scene.is_some(), tr("Odak", "Focus"), sub) { match scene { Some(k) => scenes::toggle(cx, k), None => sv::toggle_quiet(cx) } }
         let dark = cx.dark;
         if self.small(ui, cx, rect(col(2), y, U, U), tr("Koyu görünüm", "Dark mode"), icon::CIRCLE_HALF, dark.then_some(rgb(0x3A3A40)), room) { sv::toggle_dark(cx); }
         let night = cx.services.night == Some(true);
@@ -289,6 +291,22 @@ impl Control {
         }
     }
 
+    fn scenes(&mut self, ui: &mut Ui, cx: &mut Cx, r: &mut Rect) {
+        self.head(ui, r, tr("Odak", "Focus"), None);
+        let quiet = cx.services.quiet == Some(true);
+        if self.entry(ui, r, id("quiet"), icon::MOON, quiet, tr("Rahatsız etme", "Do not disturb"), "", &[]).click { sv::toggle_quiet(cx); }
+        self.rule(ui, r);
+        for (i, s) in cx.settings.scenes.clone().iter().enumerate() {
+            if self.entry(ui, r, id(("scene", i)), scenes::glyph(s.kind), cx.scenes.on[i], scenes::name(s.kind), &scenes::when(cx, i), &[]).click { scenes::toggle(cx, s.kind); }
+        }
+        self.rule(ui, r);
+        let l = r.cut_top(38.0).inset_xy(6.0, 2.0);
+        let t = row(ui, id("change scenes"), l, false);
+        let c = ui.ink();
+        ui.text(tr("Modları düzenle…", "Change the scenes…"), l.inset_xy(12.0, 0.0), &TextStyle::new(13.0, 540).color(c));
+        if t.click { cx.act(Action::HideAll); crate::settings_ui::open_at(cx, crate::settings_ui::Page::Scenes); }
+    }
+
     fn timer(&mut self, ui: &mut Ui, cx: &mut Cx, r: &mut Rect) {
         self.head(ui, r, tr("Zamanlayıcı", "Timer"), None);
         if let Some(t) = cx.services.timer {
@@ -378,7 +396,7 @@ impl View for Control {
             let top = inner.y;
             match self.last {
                 Page::Network => self.network(ui, cx, &mut inner), Page::Bluetooth => self.bluetooth(ui, cx, &mut inner), Page::Sound => self.sound(ui, cx, &mut inner),
-                Page::Display => self.display(ui, cx, &mut inner), Page::Power => self.power(ui, cx, &mut inner), Page::Timer => self.timer(ui, cx, &mut inner), Page::None => {}
+                Page::Display => self.display(ui, cx, &mut inner), Page::Power => self.power(ui, cx, &mut inner), Page::Timer => self.timer(ui, cx, &mut inner), Page::Scenes => self.scenes(ui, cx, &mut inner), Page::None => {}
             }
             let content = inner.y - top + 16.0;
             if (content - self.content).abs() > 0.5 { self.content = content; ui.moving = true; }

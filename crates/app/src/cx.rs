@@ -29,6 +29,8 @@ pub enum Event {
     Lost,
     /// The user chose a GIF, or none.
     Picked(Option<PathBuf>),
+    /// The copy of the settings was written, or not; another one was read.
+    Kept(bool), Brought(Option<Box<Settings>>),
 }
 
 /// The place of the GIF in the player, in design units.
@@ -72,6 +74,7 @@ pub enum Action {
     Pin(Image, Rect),
     /// Moves or sizes such a picture's window; None closes it.
     PlacePin(isize, Option<Rect>),
+    EndOffer,
     Do(Box<dyn FnOnce(&mut Cx)>),
 }
 
@@ -129,6 +132,9 @@ pub struct Cx {
     pub tip_from: isize, pub tip_new: bool,
     pub services: crate::services::Services,
     pub agenda: crate::agenda::Agenda,
+    pub scenes: crate::scenes::Scenes,
+    /// Where a dragged window would fall into place, in pixels of the desktop.
+    pub offered: Option<Rect>,
     /// The page the settings open on.
     pub settings_page: Option<crate::settings_ui::Page>,
     pub island: crate::island::Live,
@@ -166,7 +172,7 @@ impl Cx {
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); } else { agenda.apply(&settings); }
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), offered: None, settings_page: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
         };
         cx.pick_theme(false);
@@ -231,7 +237,22 @@ impl Cx {
         let ask = move |_| zei_machine::autostart::query(move |on| post(Event::Starts(on)));
         match set { Some(on) => zei_machine::autostart::set(on, ask), None => ask(true) }
     }
-    pub fn pick_gif(&mut self) { let post = self.post.clone(); crate::pick::gif(crate::tr("GIF seç", "Choose a GIF"), move |f| post(Event::Picked(f))); }
+    pub fn pick_gif(&mut self) { let post = self.post.clone(); crate::pick::open(crate::tr("GIF seç", "Choose a GIF"), "gif", move |f| post(Event::Picked(f))); }
+    /// A copy of the settings where the user wants it.
+    pub fn keep_settings(&mut self) {
+        let text = self.settings.text();
+        let (n, post) = (crate::time::now(), self.post.clone());
+        let name = format!("ZeiLand {:04}-{:02}-{:02}.json", n.year, n.month, n.day);
+        crate::pick::save(crate::tr("Ayarları yedekle", "Save the settings"), "json", name, move |f| if let Some(f) = f { post(Event::Kept(zei_core::write_own(&f, &text).is_ok())); });
+    }
+    pub fn bring_settings(&mut self) {
+        let post = self.post.clone();
+        crate::pick::open(crate::tr("Yedeği seç", "Choose the copy"), "json", move |f| if let Some(f) = f {
+            // Any other file with that ending has none of these names.
+            let text = std::fs::read_to_string(f).ok().filter(|t| t.len() < 4 << 20 && zei_core::json(t).is_some_and(|v| v.get("DockSize").is_some() && v.get("Scenes").or(v.get("Shell")).is_some()));
+            post(Event::Brought(text.map(|t| Box::new(Settings::parse(&t)))));
+        });
+    }
 
     /// A picture kept by a name of the caller's; `make` is only called for a new name.
     pub fn picture(&mut self, name: &str, make: impl FnOnce() -> Option<Pixels>) -> Option<Image> {
@@ -276,9 +297,14 @@ impl Cx {
         if s.dock_tiles != old.dock_tiles { self.icons.clear(); self.asked.clear(); }
         if self.settings.language != old.language { crate::set_english(match self.settings.language.as_deref() { Some(l) => l == "en", None => !crate::app::windows_speaks_turkish() }); }
         if self.settings.look != old.look { let light = self.services.look.is_some_and(|l| !l.dark_system); self.pick_theme(light); }
+        if self.settings.scenes != old.scenes || self.settings.weather_place != old.weather_place { crate::scenes::changed(self); }
         if rebuild { self.act(Action::Rebuild); }
         self.save();
     }
+
+    /// How dock and bar keep out of the way, scenes included.
+    pub fn dock_hides(&self) -> zei_core::settings::Hide { if crate::scenes::aside(self) { zei_core::settings::Hide::Always } else { self.settings.dock_hide } }
+    pub fn bar_hides(&self) -> zei_core::settings::Hide { if crate::scenes::aside(self) { zei_core::settings::Hide::Always } else { self.settings.bar_hide } }
 
     pub fn launch(&mut self, app: &str) {
         self.launching.insert(app.to_owned(), Instant::now());

@@ -98,7 +98,7 @@ impl View for Dock {
         // At rest: how wide everything is, and where it stands.
         // Out of the way when the user wants it so; the lowest line of the screen brings it back.
         let cover = cx.screens.get(room.screen).is_some_and(|s| s.covered);
-        let aside = match cx.settings.dock_hide { Hide::Never => false, Hide::Covered => cover, Hide::Always => true };
+        let aside = match cx.dock_hides() { Hide::Never => false, Hide::Covered => cover, Hide::Always => true };
         let busy = ui.inside() || self.carried.is_some() || [Panel::Preview, Panel::Menu, Panel::Launcher].iter().any(|p| cx.open.contains(p));
         if busy || !aside { self.rest = None; }
         let hidden = aside && !busy && { let since = *self.rest.get_or_insert_with(Instant::now); let ms = since.elapsed().as_millis() as u64; if ms < 450 && self.started { cx.redraw_in(460 - ms); false } else { true } };

@@ -126,7 +126,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_ACTIVATE => push(Raw::Focus(id, wp.0 & 0xFFFF != 0)),
             WM_ERASEBKGND => return LRESULT(1),
-            WM_PAINT => { let _ = ValidateRect(Some(h), None); return LRESULT(0); }
+            // Begun and ended, not only declared valid: a window the pointer goes through is asked again for ever otherwise.
+            WM_PAINT => { let mut p = PAINTSTRUCT::default(); BeginPaint(h, &mut p); let _ = EndPaint(h, &p); return LRESULT(0); }
             WM_CLOSE => { push(Raw::Other(id, m, wp.0, lp.0)); return LRESULT(0); }
             _ => {
                 HEAR.with(|f| if let Ok(f) = f.try_borrow() && let Some((w, f)) = &*f && *w == id { f(m, wp.0, lp.0); });
@@ -222,6 +223,8 @@ impl Window {
         }
     }
     pub fn to_top(&self) { unsafe { let _ = SetWindowPos(self.h(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
+    /// Right below another window, above everything that one is above of.
+    pub fn under(&self, other: isize) { if !on_stage() { unsafe { let _ = SetWindowPos(self.h(), Some(HWND(other as _)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } } }
     pub fn take_focus(&self) {
         if on_stage() { return; }
         unsafe {

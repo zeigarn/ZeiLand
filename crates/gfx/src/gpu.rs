@@ -103,7 +103,7 @@ fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
     let mut last = Ok(());
     // WARP, Windows' own software drawing, when there is no usable card (a virtual machine, a broken driver).
-    for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+    for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP].into_iter().skip(std::env::var_os("ZEILAND_SOFTWARE").is_some() as usize) {
         let (mut device, mut context) = (None, None);
         last = unsafe {
             D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&levels), D3D11_SDK_VERSION,

@@ -6,6 +6,7 @@ pub mod assistant;
 pub mod autostart;
 pub mod cpu_temp;
 pub mod elevation;
+pub mod games;
 pub mod http;
 pub mod idle;
 mod os;

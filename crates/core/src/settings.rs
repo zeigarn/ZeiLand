@@ -22,6 +22,39 @@ pub enum Look { #[default] System, Dark, Light }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Hide { #[default] Never, Covered, Always }
 
+/// Several switches turned at once: for work, for a game, for the evening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+pub enum SceneKind { #[default] Work, Game, Evening }
+
+/// What begins a scene and ends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum When { #[default] Hand, Hours, /** From sunset to sunrise. */ Sun, /** While a game runs. */ Game }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Pace { #[default] Same, Save, Fast }
+
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Scene {
+    pub kind: SceneKind, pub when: When,
+    /// Minutes after midnight.
+    pub from: u32, pub to: u32, pub weekdays: bool,
+    pub quiet: bool, pub night: bool, pub dark: bool, pub pace: Pace,
+    /// Dock and menu bar step aside.
+    pub aside: bool,
+}
+
+impl Scene {
+    pub fn usual(kind: SceneKind) -> Scene {
+        let s = Scene { kind, ..Scene::default() };
+        match kind {
+            SceneKind::Work => Scene { from: 9 * 60, to: 17 * 60, weekdays: true, quiet: true, ..s },
+            SceneKind::Game => Scene { from: 20 * 60, to: 23 * 60, quiet: true, pace: Pace::Fast, ..s },
+            SceneKind::Evening => Scene { from: 20 * 60, to: 7 * 60, night: true, dark: true, ..s },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Settings {
@@ -59,12 +92,18 @@ pub struct Settings {
 
     pub take_win_key: bool, pub take_alt_tab: bool, pub take_win_v: bool, pub take_win_a: bool, pub take_win_n: bool, pub take_win_numbers: bool,
     pub take_volume_keys: bool,
+    /// With the Windows key held a window can be taken anywhere.
+    pub win_drag: bool,
     /// Combinations the user changed, by what they do; empty: none.
     pub keys: std::collections::BTreeMap<String, String>,
     /// Pressed twice the Windows key shows all windows; held it shows what the keys do.
     pub double_win: bool, pub hold_win: bool,
     /// What the pointer does in each corner of the screen: upper left, upper right, lower left, lower right.
     pub corners: Vec<String>,
+    /// One of each kind, in the order they are shown.
+    pub scenes: Vec<Scene>,
+    /// What a scene has turned, and how it stood before: "off>on". Kept over a restart so that it is put back.
+    pub scene_memory: std::collections::BTreeMap<String, String>,
     pub search_files: bool, pub search_web: String,
     pub clipboard: bool, pub clipboard_keep: u32, pub clipboard_pictures: bool,
     pub weather_place: Option<Place>, pub calendars: Vec<String>,
@@ -103,7 +142,8 @@ impl Default for Settings {
             bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true,
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
-            take_volume_keys: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
+            take_volume_keys: true, win_drag: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
+            scenes: [SceneKind::Work, SceneKind::Game, SceneKind::Evening].map(Scene::usual).to_vec(), scene_memory: Default::default(),
             search_files: true, search_web: "https://www.google.com/search?q=".into(),
             clipboard: true, clipboard_keep: 200, clipboard_pictures: true, weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),
@@ -126,6 +166,8 @@ impl Settings {
         self.dock_magnify = self.dock_magnify.clamp(0.0, 1.2);
         self.clipboard_keep = self.clipboard_keep.clamp(10, 1000);
         self.corners.resize(4, String::new());
+        self.scenes = [SceneKind::Work, SceneKind::Game, SceneKind::Evening].into_iter().map(|k| self.scenes.iter().find(|s| s.kind == k).cloned().unwrap_or_else(|| Scene::usual(k))).collect();
+        for s in &mut self.scenes { (s.from, s.to) = (s.from % 1440, s.to % 1440); }
         // Since 1.1 these are three among many.
         for (on, name) in [(&mut self.take_win_v, "clipboard"), (&mut self.take_win_a, "control"), (&mut self.take_win_n, "centre")] {
             if !std::mem::replace(on, true) { self.keys.entry(name.to_owned()).or_default(); }
@@ -149,6 +191,8 @@ impl Settings {
 
     pub fn load(path: &Path) -> Settings { crate::read_own(path, |t| crate::json(t).is_some_and(|v| v.is_object())).0.map(|t| Settings::parse(&t)).unwrap_or_default() }
 
+    /// As it stands in the file.
+    pub fn text(&self) -> String { serde_json::to_string_pretty(self).unwrap_or_default() }
     pub fn save_later(&self, path: &Path) { if let Ok(t) = serde_json::to_string_pretty(self) { crate::write_later(path, t); } }
     pub fn save(&self, path: &Path) -> io::Result<()> { crate::write_own(path, &serde_json::to_string_pretty(self).map_err(io::Error::other)?) }
 }
@@ -188,6 +232,7 @@ mod tests {
         assert_eq!((s.show_media, s.dock_size, s.skip_seconds), (false, 52.0, 10));
         assert_eq!(Settings::parse("not json"), Settings::default());
         let s = Settings::parse(r#"{ "TakeWinV": false, "Corners": ["overview"] }"#);
+        assert_eq!(s.scenes.iter().map(|s| s.kind).collect::<Vec<_>>(), [SceneKind::Work, SceneKind::Game, SceneKind::Evening]);
         assert_eq!((s.keys.get("clipboard").map(String::as_str), s.take_win_v, s.corners.len()), (Some(""), true, 4));
     }
 }

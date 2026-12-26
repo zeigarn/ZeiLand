@@ -2,6 +2,7 @@
 //! other programs' tray icons, the clipboard, notifications, files, and the taskbar it stands in for.
 pub mod apps;
 pub mod desktops;
+pub mod drag;
 pub mod keys;
 pub mod preview;
 pub mod screens;

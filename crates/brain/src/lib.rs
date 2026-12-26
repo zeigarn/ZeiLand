@@ -11,6 +11,7 @@ pub mod codes;
 pub mod ics;
 pub mod kinds;
 pub mod pages;
+pub mod sun;
 pub mod tasks;
 pub mod weather;
 pub mod when;

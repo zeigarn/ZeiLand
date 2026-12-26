@@ -10,6 +10,8 @@ use ::windows::Win32::{
 };
 use zei_core::Sink;
 
+use crate::drag::{self, News, Zone};
+
 /// What is held, and the key pressed with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Combo { pub ctrl: bool, pub alt: bool, pub shift: bool, pub win: bool, pub key: u16 }
@@ -81,12 +83,16 @@ pub enum Key {
     Recorded(Combo),
     /// Louder, softer, mute.
     Louder, Softer, Mute,
+    /// A window was taken with the Windows key held; it comes to the front.
+    Taken(isize),
+    /// The place on the screen it would fill if it were let go now.
+    Zone(Option<Zone>),
     /// Windows is about to take a picture of the screen; the key goes on to it.
     Picture,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Wanted { pub start: bool, pub switch: bool, pub numbers: bool, pub volume: bool, pub combos: Vec<Combo> }
+pub struct Wanted { pub start: bool, pub switch: bool, pub numbers: bool, pub volume: bool, /** Windows can be dragged with the Windows key held. */ pub drag: bool, pub combos: Vec<Combo> }
 
 /// Marks what we type ourselves.
 const OURS: usize = 0x5A45_4931;
@@ -97,9 +103,11 @@ static SIGNAL: AtomicU32 = AtomicU32::new(VK_F24.0 as u32);
 pub fn try_out() { SIGNAL.store(VK_F23.0 as u32, Relaxed); }
 fn signal() -> VIRTUAL_KEY { VIRTUAL_KEY(SIGNAL.load(Relaxed) as u16) }
 
-static WANTED: RwLock<Wanted> = RwLock::new(Wanted { start: false, switch: false, numbers: false, volume: false, combos: vec![] });
+static WANTED: RwLock<Wanted> = RwLock::new(Wanted { start: false, switch: false, numbers: false, volume: false, drag: false, combos: vec![] });
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
+/// The hook of the pointer, only there while the Windows key is held.
+static MOUSE: AtomicIsize = AtomicIsize::new(0);
 static WIN: AtomicBool = AtomicBool::new(false);
 static WIN_USED: AtomicBool = AtomicBool::new(false);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
@@ -177,11 +185,12 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if key == VK_LWIN || key == VK_RWIN {
             if !up {
                 // Not down until now: a new press, even if the last release was missed (the lock screen).
-                if !WIN.swap(true, Relaxed) || !down(VK_LWIN) && !down(VK_RWIN) { WIN_USED.store(false, Relaxed); SHOWN.store(false, Relaxed); if !RECORD.load(Relaxed) { mention(Key::Held(true)); } }
+                if !WIN.swap(true, Relaxed) || !down(VK_LWIN) && !down(VK_RWIN) { WIN_USED.store(false, Relaxed); SHOWN.store(false, Relaxed); if !RECORD.load(Relaxed) { mention(Key::Held(true)); } if wanted.drag { follow(true); } }
                 return next();
             }
             let alone = WIN.swap(false, Relaxed) && !WIN_USED.load(Relaxed);
             mention(Key::Held(false));
+            follow(false);
             if alone && wanted.start && !down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU) {
                 // Another key inside the press keeps Windows' own Start closed; the release is typed after it.
                 tell(Key::Start, &[(key, true)]);
@@ -224,7 +233,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
 
         // The release may have been missed (the lock screen takes the keyboard away).
-        if WIN.load(Relaxed) && !down(VK_LWIN) && !down(VK_RWIN) { WIN.store(false, Relaxed); mention(Key::Held(false)); }
+        if WIN.load(Relaxed) && !down(VK_LWIN) && !down(VK_RWIN) { WIN.store(false, Relaxed); mention(Key::Held(false)); follow(false); }
         let win = WIN.load(Relaxed);
         if up { return next(); }
         if win && !WIN_USED.swap(true, Relaxed) { mention(Key::Held(false)); }
@@ -245,7 +254,34 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
 }
 
+/// Asks the hook's own thread to listen to the pointer, or to stop.
+fn follow(on: bool) { if on || MOUSE.load(Relaxed) != 0 { unsafe { let _ = PostThreadMessageW(THREAD.load(Relaxed), FOLLOW, WPARAM(on as usize), LPARAM(0)); } } }
+
+thread_local! { /** Where the pointer was when the key went down. */ static REST: std::cell::Cell<Option<POINT>> = const { std::cell::Cell::new(None) }; }
+
+unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if code != HC_ACTION as i32 { return CallNextHookEx(None, code, wp, lp); }
+        let m = &*(lp.0 as *const MSLLHOOKSTRUCT);
+        // Someone who moves the pointer is about to do something, not waiting for the list of keys.
+        if let Some(r) = REST.get() && (m.pt.x - r.x).abs().max((m.pt.y - r.y).abs()) > 40 { REST.set(None); if !SHOWN.load(Relaxed) { mention(Key::Held(false)); } }
+        let held = WIN.load(Relaxed) && (GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0);
+        let ours = drag::pointer(wp.0 as u32, m.pt, held, &heard);
+        if ours { return LRESULT(1); }
+        CallNextHookEx(None, code, wp, lp)
+    }
+}
+
+fn heard(n: News) {
+    match n {
+        News::Taken(w) => { mention(Key::Held(false)); use_up(); tell(Key::Taken(w), &[]); }
+        News::Zone(z) => mention(Key::Zone(z)),
+        News::Done => { mention(Key::Zone(None)); if !WIN.load(Relaxed) { follow(false); } }
+    }
+}
+
 const SET: u32 = WM_APP + 1;
+const FOLLOW: u32 = WM_APP + 2;
 
 pub struct Keys;
 
@@ -263,24 +299,38 @@ impl Keys {
             let _ = ready.send(());
             let unhook = || { let h = HOOK.swap(0, Relaxed); if h != 0 { let _ = UnhookWindowsHookEx(HHOOK(h as _)); } };
             let hook = || if let Ok(module) = GetModuleHandleW(None) && let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(module.into()), 0) { HOOK.store(h.0 as isize, Relaxed); };
+            let leave = || { drag::give_up(&heard); let h = MOUSE.swap(0, Relaxed); if h != 0 { let _ = UnhookWindowsHookEx(HHOOK(h as _)); } };
             // Windows quietly drops a hook that once answered too late (the PC was busy, or asleep) and tells nobody:
             // it is made anew now and then.
             SetTimer(None, 0, 30_000, None);
             while GetMessageW(&mut m, None, 0, 0).as_bool() {
                 if m.message == WM_TIMER {
                     let busy = WIN.load(Relaxed) || SWITCHING.load(Relaxed) || TAKEN.iter().any(|t| t.load(Relaxed) != 0);
+                    if MOUSE.load(Relaxed) != 0 && GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 && GetAsyncKeyState(VK_RBUTTON.0 as i32) >= 0 && GetAsyncKeyState(VK_LWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_RWIN.0 as i32) >= 0 { leave(); }
                     let stuck = GetAsyncKeyState(VK_LWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_RWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_MENU.0 as i32) >= 0;
                     if HOOK.load(Relaxed) != 0 && (!busy || stuck) { unhook(); hook(); }
                     continue;
                 }
+                if m.message == FOLLOW {
+                    // A window in hand is held on to until the button is let go of.
+                    if m.wParam.0 == 0 { if !drag::going() { leave(); } }
+                    else if MOUSE.load(Relaxed) == 0 && WIN.load(Relaxed) && let Ok(module) = GetModuleHandleW(None) && let Ok(h) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), Some(module.into()), 0) {
+                        MOUSE.store(h.0 as isize, Relaxed);
+                        let mut p = POINT::default();
+                        REST.set(GetCursorPos(&mut p).ok().map(|_| p));
+                    }
+                    continue;
+                }
                 if m.message != SET { continue; }
                 unhook();
+                leave();
                 WIN.store(false, Relaxed);
                 SWITCHING.store(false, Relaxed);
                 for t in &TAKEN { t.store(0, Relaxed); }
                 if m.wParam.0 != 0 { hook(); }
             }
             unhook();
+            leave();
         });
         let _ = wait.recv();
         Keys

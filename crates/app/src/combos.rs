@@ -23,6 +23,9 @@ pub const ALL: &[Entry] = &[
     e("colour", "Shift+Win+C", EYEDROPPER, "Ekrandan renk al", "Pick a colour from the screen", 2),
     e("dark", "", CIRCLE_HALF, "Koyu / açık görünüm", "Dark / light mode", 2),
     e("night", "", SUN_HORIZON, "Gece ışığı", "Night light", 2),
+    e("work", "", BRIEFCASE, "Çalışma modu", "Work scene", 2),
+    e("game", "", GAME_CONTROLLER, "Oyun modu", "Game scene", 2),
+    e("evening", "", MOON_STARS, "Akşam modu", "Evening scene", 2),
 ];
 
 /// What Windows itself does with keys that stay its own, for the list that shows them all.

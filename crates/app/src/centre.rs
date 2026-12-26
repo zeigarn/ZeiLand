@@ -427,7 +427,7 @@ impl View for Centre {
         let k = screen.scale;
         let w = (NOTES + G + DAY + SIDE * 2.0) * k;
         let top = if cx.settings.bar { bar::HEIGHT } else { 0.0 } + 10.0;
-        let bottom = if cx.settings.dock_hide == settings::Hide::Never { cx.settings.dock_size * 1.34 + 14.0 } else { 10.0 };
+        let bottom = if cx.dock_hides() == settings::Hide::Never { cx.settings.dock_size * 1.34 + 14.0 } else { 10.0 };
         let h = (screen.area.h / k - top - bottom).min(980.0) + SIDE * 2.0;
         rect((screen.area.right() - w + (SIDE - 10.0) * k).round(), (screen.area.y + (top - SIDE) * k).round(), w.round(), (h * k).round())
     }

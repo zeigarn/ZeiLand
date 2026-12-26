@@ -4,7 +4,7 @@ use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
 use zei_machine::{cpu_temp, update};
 use zei_shell::{Screen, keys::Combo};
 
-use crate::{combos, cx::{Action, At, Cx, Room, View}, host::KeyPress, services as sv, tr, ui::{Ui, id}, widgets::*};
+use crate::{combos, cx::{Action, At, Cx, Room, View}, host::KeyPress, scenes, services as sv, tr, ui::{Ui, id}, widgets::*};
 
 const SIDE: f32 = 60.0;
 const W: f32 = 860.0;
@@ -12,22 +12,46 @@ const H: f32 = 640.0;
 const LEFT: f32 = 216.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
-pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Day, Search, Shortcuts, Display, About }
+pub enum Page { #[default] General, Dock, Bar, Island, Player, Keys, Scenes, Day, Search, Shortcuts, Display, About }
 
-const PAGES: [(Page, char, u32, &str, &str); 11] = [
+const PAGES: [(Page, char, u32, &str, &str); 12] = [
     (Page::General, icon::GEAR_SIX, 0x8E8E93, "Genel", "General"), (Page::Dock, icon::SQUARES_FOUR, 0x0A84FF, "Dock", "Dock"), (Page::Bar, icon::ROWS, 0x5E5CE6, "Üst çubuk", "Menu bar"),
-    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
+    (Page::Island, icon::NOTIFICATION, 0x1C1C1E, "Ada", "Island"), (Page::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalar", "Player"), (Page::Keys, icon::KEYBOARD, 0x5856D6, "Tuşlar ve köşeler", "Keys and corners"), (Page::Scenes, icon::MOON_STARS, 0xBF5AF2, "Modlar", "Scenes"), (Page::Day, icon::CALENDAR_DOTS, 0xFF453A, "Takvim ve hava", "Calendar and weather"), (Page::Search, icon::MAGNIFYING_GLASS, 0x30D158, "Arama ve pano", "Search and clipboard"),
     (Page::Shortcuts, icon::STAR, 0xFF9F0A, "Kısayollar", "Shortcuts"), (Page::Display, icon::CLOCK, 0x3A3A3C, "Her zaman açık ekran", "Always on display"), (Page::About, icon::INFO, 0x64D2FF, "Hakkında", "About"),
 ];
 
 #[derive(Default)]
-pub struct SettingsView { page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2> }
+pub struct SettingsView { page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2>, /** Looks for a setting. */ find: Field, seeking: bool }
 
 /// Lines of a page: a title, what it means, and something to set it with.
-struct Form<'x, 'a, 'b> { ui: &'x mut Ui<'a, 'b>, cx: &'x mut Cx, r: Rect, card: Option<Rect> }
+/// With words to find in `find` only the lines that have them are there, each page and group with its head.
+struct Form<'x, 'a, 'b> { ui: &'x mut Ui<'a, 'b>, cx: &'x mut Cx, r: Rect, card: Option<Rect>, find: Vec<String>, page: usize, told: Option<usize>, title: String, /** Tells apart lines with the same words. */ nth: usize }
 
 impl Form<'_, '_, '_> {
+    fn finding(&self) -> bool { !self.find.is_empty() }
+
+    /// Whether a line belongs on what is shown; the head of its page comes before the first one.
+    fn shows(&mut self, title: &str, sub: &str) -> bool {
+        if !self.finding() { return true; }
+        let page = &PAGES[self.page];
+        let text = zei_core::text::folded(&format!("{title} {sub} {} {}", self.title, tr(page.3, page.4)));
+        if !self.find.iter().all(|w| text.contains(w.as_str())) { return false; }
+        if self.told.replace(self.page) != Some(self.page) {
+            self.r.cut_top(8.0);
+            let l = self.r.cut_top(32.0);
+            let i = Rect::centered(vec2(l.x + 24.0, l.cy()), 21.0, 21.0);
+            self.ui.squircle(i, 5.5, rgb(page.2));
+            self.ui.icon(page.1, i.center(), 13.5, WHITE, Face::IconFill);
+            let ink = self.ui.ink();
+            self.ui.text(tr(page.3, page.4), rect(l.x + 42.0, l.y, l.w - 60.0, l.h), &TextStyle::new(13.5, 660).color(ink));
+        }
+        true
+    }
+
     fn group(&mut self, title: &str) {
+        self.nth += 1;
+        self.title = title.to_owned();
+        if self.finding() { return; }
         self.end();
         if !title.is_empty() { let l = self.r.cut_top(30.0); heading(self.ui, title, l.inset_xy(14.0, 0.0)); }
         self.card = Some(rect(self.r.x, self.r.y, self.r.w, 0.0));
@@ -36,6 +60,9 @@ impl Form<'_, '_, '_> {
 
     /// One line; gives back the place for its control.
     fn line(&mut self, title: &str, sub: &str) -> Rect {
+        // Among what was found the group is part of the name: three scenes have a night light.
+        let whole = if self.finding() && !self.title.is_empty() && self.title != title { format!("{} · {title}", self.title) } else { String::new() };
+        let title = if whole.is_empty() { title } else { &whole };
         let lines = if sub.is_empty() { 0.0 } else { (self.ui.measure(sub, &TextStyle::new(11.5, 480)).x / (self.r.w - 260.0)).ceil().clamp(1.0, 3.0) };
         let h = 46.0 + (lines * 15.0 - 5.0).max(0.0);
         let l = self.r.cut_top(h);
@@ -52,27 +79,53 @@ impl Form<'_, '_, '_> {
         rect(l.right() - 234.0, l.y, 220.0, l.h)
     }
     fn toggle(&mut self, title: &str, sub: &str, v: &mut bool) -> bool {
+        if !self.shows(title, sub) { return false; }
         let r = self.line(title, sub);
-        let hit = switch(self.ui, id(("set", title)), vec2(r.right() - 22.0, r.cy()), *v);
+        let hit = switch(self.ui, id(("set", title, self.page, self.nth)), vec2(r.right() - 22.0, r.cy()), *v);
         if hit { *v = !*v; }
         hit
     }
     fn slide(&mut self, title: &str, sub: &str, glyph: char, range: (f32, f32), v: &mut f32) {
+        if !self.shows(title, sub) { return; }
         let r = self.line(title, sub);
         let k = (*v - range.0) / (range.1 - range.0);
         if let Some(n) = slider(self.ui, self.cx, id(("slide", title)), rect(r.x, r.cy() - 13.0, r.w, 26.0), k, glyph, false) { *v = range.0 + n * (range.1 - range.0); }
     }
     fn choose(&mut self, title: &str, sub: &str, options: &[&str], now: usize) -> Option<usize> {
+        if !self.shows(title, sub) { return None; }
         let r = self.line(title, sub);
         let w = options.iter().map(|o| self.ui.measure(o, &TextStyle::new(12.5, 600)).x + 22.0).fold(44.0, f32::max) * options.len() as f32;
-        segments(self.ui, id(("choose", title)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), options, now)
+        segments(self.ui, id(("choose", title, self.page, self.nth)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), options, now)
     }
     fn button(&mut self, title: &str, sub: &str, text: &str, color: Option<Color>) -> bool {
+        if !self.shows(title, sub) { return false; }
         let r = self.line(title, sub);
         let w = self.ui.measure(text, &TextStyle::new(13.0, 600)).x + 30.0;
-        text_button(self.ui, id(("button", title)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), text, color).click
+        text_button(self.ui, id(("button", title, self.page, self.nth)), rect(r.right() - w, r.cy() - 14.0, w, 28.0), text, color).click
+    }
+    /// Two times of the day: a quarter of an hour with each press, faster when dragged.
+    fn hours(&mut self, title: &str, sub: &str, from: &mut u32, to: &mut u32) {
+        if !self.shows(title, sub) { return; }
+        let r = self.line(title, sub);
+        for (i, v) in [from, to].into_iter().enumerate() {
+            let p = rect(r.right() - 224.0 + i as f32 * 118.0, r.cy() - 15.0, 106.0, 30.0);
+            let key = id(("hour", title, self.page, self.nth, i));
+            let t = self.ui.touch(key, p);
+            let hot = self.ui.glow_of(key, t.hot || t.held);
+            let c = self.ui.fill_soft();
+            self.ui.round(p, 15.0, c.fade(1.0 + 0.5 * hot));
+            let by = self.ui.steps(key, t.drag, 9.0);
+            let mut n = *v as i32 / 15 + by;
+            for (g, d, x) in [(icon::MINUS, -1, p.x + 16.0), (icon::PLUS, 1, p.right() - 16.0)] { if plain_button(self.ui, id((key, d)), vec2(x, p.cy()), 12.0, g, Face::IconBold).click { n += d; } }
+            *v = n.rem_euclid(96) as u32 * 15;
+            let ink = self.ui.ink();
+            self.ui.text(&scenes::clock(*v), p, &TextStyle::new(13.5, 640).tabular().color(ink).center());
+        }
+        let c = self.ui.soft();
+        self.ui.text("–", rect(r.right() - 118.0, r.y, 12.0, r.h), &TextStyle::new(13.0, 600).color(c).center());
     }
     fn note(&mut self, text: &str) {
+        if self.finding() { return; }
         let h = (self.ui.measure(text, &TextStyle::new(11.5, 480)).x / (self.r.w - 30.0)).ceil().max(1.0) * 15.0;
         let l = self.r.cut_top(h + 10.0);
         let c = self.ui.soft();
@@ -112,7 +165,8 @@ pub fn open_at(cx: &mut Cx, page: Page) { cx.settings_page = Some(page); sv::ope
 fn index<T: PartialEq>(all: &[T], v: &T) -> usize { all.iter().position(|a| a == v).unwrap_or(0) }
 
 impl SettingsView {
-    fn types(&self) -> bool { matches!(self.page, Page::Shortcuts | Page::Day) }
+    /// The page's own field takes what is typed; everywhere else it goes into the search.
+    fn types(&self) -> bool { !self.seeking && self.find.is_empty() && matches!(self.page, Page::Shortcuts | Page::Day) }
 
     fn general(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Masaüstü", "Desktop"));
@@ -132,6 +186,10 @@ impl SettingsView {
         f.group(tr("Dil", "Language"));
         let all = [None, Some("tr".to_owned()), Some("en".to_owned())];
         if let Some(i) = f.choose(tr("Dil", "Language"), "", &["Windows", "Türkçe", "English"], index(&all, &s.language)) { s.language = all[i].clone(); }
+
+        f.group(tr("Ayar dosyası", "Settings file"));
+        if f.button(tr("Ayarları yedekle", "Save the settings"), tr("Bütün ayarlar tek dosyada; takvim adreslerin de içindedir", "All settings in one file, the addresses of your calendars included"), tr("Kaydet…", "Save…"), None) { f.cx.keep_settings(); }
+        if f.button(tr("Yedekten geri yükle", "Bring back a copy"), tr("Şimdiki ayarların yerine geçer", "Takes the place of the settings of now"), tr("Seç…", "Choose…"), None) { f.cx.bring_settings(); }
 
         f.group(tr("Davranış", "Behaviour"));
         f.toggle(tr("Tam ekranda gizlen", "Hide in full screen"), tr("Oyun ve videoda hiçbir şey görünmez, tuşların hepsi oyuna kalır.", "Nothing shows over games and videos, and every key belongs to the game."), &mut s.hide_in_fullscreen);
@@ -293,6 +351,7 @@ impl SettingsView {
         f.toggle(tr("Bir kez: arama ve uygulamalar", "Once: search and apps"), "", &mut s.take_win_key);
         if s.take_win_key { f.toggle(tr("İki kez: bütün pencereler", "Twice: all windows"), "", &mut s.double_win); }
         f.toggle(tr("Basılı tut: tuş listesi", "Held: what the keys do"), "", &mut s.hold_win);
+        f.toggle(tr("Basılıyken pencereyi sürükle", "Held: drag windows"), tr("Pencerenin her yerinden tutulur: sol düğme taşır, sağ düğme boyutlandırır. Ekranın kenarında ya da Shift ile yerine oturur.", "Takes a window anywhere: the left button moves, the right one sizes it. At an edge of the screen, or with Shift, it falls into place."), &mut s.win_drag);
         f.toggle(tr("Win+1…9: dock'taki uygulamalar", "Win+1…9: apps in the dock"), "", &mut s.take_win_numbers);
         f.toggle(tr("Alt+Tab: pencere geçişi", "Alt+Tab: switching windows"), "", &mut s.take_alt_tab);
         f.toggle(tr("Ses tuşları", "Volume keys"), tr("Ses, Windows'un kutusu yerine adada görünür", "The volume shows on the island instead of in Windows' box"), &mut s.take_volume_keys);
@@ -329,6 +388,40 @@ impl SettingsView {
         }
     }
 
+    fn scenes(&mut self, f: &mut Form, s: &mut Settings) {
+        f.note(tr("Bir mod birkaç ayarı birlikte değiştirir, bitince hepsini eski hâline getirir. Bu arada elle değiştirdiğine dokunmaz.", "A scene turns several settings at once and puts them all back when it ends. What you change by hand meanwhile is left alone."));
+        let place = s.weather_place.is_some();
+        for (i, x) in s.scenes.iter_mut().enumerate() {
+            f.group(scenes::name(x.kind));
+            let mut on = f.cx.scenes.on[i];
+            let now = scenes::when(f.cx, i);
+            if f.toggle(tr("Şimdi", "Now"), &now, &mut on) { let k = x.kind; f.cx.act(Action::Do(Box::new(move |cx| scenes::toggle(cx, k)))); }
+            let (all, names): (Vec<When>, Vec<&str>) = match x.kind {
+                SceneKind::Work => (vec![When::Hand, When::Hours], vec![tr("Elle", "By hand"), tr("Saatle", "By the clock")]),
+                SceneKind::Game => (vec![When::Hand, When::Game], vec![tr("Elle", "By hand"), tr("Oyun açılınca", "With a game")]),
+                SceneKind::Evening => (vec![When::Hand, When::Sun, When::Hours], vec![tr("Elle", "By hand"), tr("Güneşle", "By the sun"), tr("Saatle", "By the clock")]),
+            };
+            if let Some(n) = f.choose(tr("Ne zaman", "When"), "", &names, index(&all, &x.when)) { x.when = all[n]; }
+            if x.when == When::Hours || x.when == When::Sun && !place { f.hours(tr("Saatler", "Hours"), if x.when == When::Sun { tr("Güneşin saati için Takvim ve hava sayfasında şehrini seç", "For the sun's hours choose your city under Calendar and weather") } else { "" }, &mut x.from, &mut x.to); }
+            if x.when == When::Hours { f.toggle(tr("Yalnız hafta içi", "Weekdays only"), "", &mut x.weekdays); }
+            f.toggle(tr("Rahatsız etme", "Do not disturb"), "", &mut x.quiet);
+            f.toggle(tr("Gece ışığı", "Night light"), "", &mut x.night);
+            f.toggle(tr("Koyu görünüm", "Dark mode"), "", &mut x.dark);
+            f.toggle(tr("Dock ve üst çubuk çekilsin", "Dock and menu bar step aside"), "", &mut x.aside);
+            if f.cx.services.mode.is_some() {
+                let all = [Pace::Same, Pace::Save, Pace::Fast];
+                if let Some(n) = f.choose(tr("Güç modu", "Power mode"), "", &[tr("Aynı", "As it is"), tr("Verimli", "Efficient"), tr("Performans", "Performance")], index(&all, &x.pace)) { x.pace = all[n]; }
+            }
+        }
+    }
+
+    fn page_of(&mut self, page: Page, f: &mut Form, s: &mut Settings) {
+        match page {
+            Page::General => self.general(f, s), Page::Dock => self.dock(f, s), Page::Bar => self.bar(f, s), Page::Island => self.island(f, s), Page::Player => self.player(f, s),
+            Page::Keys => self.keys(f, s), Page::Scenes => self.scenes(f, s), Page::Day => self.day(f, s), Page::Search => self.search(f, s), Page::Shortcuts => self.shortcuts(f, s), Page::Display => self.display(f, s), Page::About => self.about(f, s),
+        }
+    }
+
     /// A line to type in, with a button at its end. True when it is to be taken.
     fn asked(&mut self, f: &mut Form, hint: &str, button: &str) -> bool {
         let l = f.r.cut_top(44.0);
@@ -340,8 +433,7 @@ impl SettingsView {
         go || std::mem::take(&mut self.enter) && !self.add.is_empty()
     }
 
-    fn day(&mut self, f: &mut Form, s: &mut Settings) {
-        // One field for both: an address is a calendar, everything else a town.
+    fn add_day(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Ekle", "Add"));
         let text = self.add.text().trim().to_owned();
         let link = ["http://", "https://", "webcal://"].iter().any(|p| text.to_lowercase().starts_with(p));
@@ -362,6 +454,11 @@ impl SettingsView {
                 if k.click { s.weather_place = Some(Place { name: t.name.clone(), latitude: t.latitude, longitude: t.longitude }); self.add = Field::default(); }
             }
         }
+    }
+
+    fn day(&mut self, f: &mut Form, s: &mut Settings) {
+        // One field for both: an address is a calendar, everything else a town.
+        if !f.finding() { self.add_day(f, s); }
         f.group(tr("Hava durumu", "Weather"));
         match s.weather_place.clone() {
             Some(p) => if f.button(&p.name, tr("open-meteo.com; yalnızca şehrin yaklaşık yeri sorulur", "open-meteo.com; only the city's rough place is asked for"), tr("Kaldır", "Remove"), None) { s.weather_place = None; },
@@ -380,6 +477,7 @@ impl SettingsView {
     }
 
     fn shortcuts(&mut self, f: &mut Form, s: &mut Settings) {
+        if f.finding() { return; }
         f.group(tr("Adadaki kısayollar", "Shortcuts on the island"));
         let n = s.shortcuts.len();
         let mut change: Option<(usize, i32)> = None;
@@ -459,7 +557,7 @@ impl SettingsView {
         for (name, v) in [(tr("Saat", "Clock"), &mut s.aod_clock), (tr("Tarih", "Date"), &mut s.aod_date), (tr("Çalan müzik", "Music playing"), &mut s.aod_media), (tr("Zamanlayıcı", "Timer"), &mut s.aod_timer), (tr("Pil", "Battery"), &mut s.aod_battery), (tr("Mikrofon ve kamera ışığı", "Microphone and camera lights"), &mut s.aod_privacy)] { f.toggle(name, "", v); }
     }
 
-    fn about(&mut self, f: &mut Form, s: &mut Settings) {
+    fn sign(f: &mut Form) {
         f.r.cut_top(8.0);
         let l = f.r.cut_top(120.0);
         let at = Rect::centered(vec2(l.cx(), l.y + 40.0), 72.0, 72.0);
@@ -468,6 +566,10 @@ impl SettingsView {
         let (ink, soft) = (f.ui.ink(), f.ui.soft());
         f.ui.text(&format!("ZeiLand {}", env!("CARGO_PKG_VERSION")), rect(l.x, l.y + 82.0, l.w, 22.0), &TextStyle::new(17.0, 680).color(ink).center());
         f.ui.text("ZEIGARN", rect(l.x, l.y + 104.0, l.w, 16.0), &TextStyle::new(11.5, 560).color(soft).center());
+    }
+
+    fn about(&mut self, f: &mut Form, s: &mut Settings) {
+        if !f.finding() { Self::sign(f); }
         f.group(tr("Güncelleme", "Updates"));
         let status = f.cx.services.updater.as_ref().map(|u| u.status());
         let text = match status.as_ref().map(|s| (s.state, s.latest.clone().unwrap_or_default(), s.error)) {
@@ -501,10 +603,15 @@ impl View for SettingsView {
         let at = vec2(screen.area.cx() - w / 2.0 + self.moved.x, screen.area.cy() - h / 2.0 + self.moved.y);
         rect(at.x.round(), at.y.round(), w, h)
     }
-    fn opened(&mut self, _: &mut Cx) { self.add = Field::default(); (self.keys, self.taken, self.sure, self.asked) = (None, None, false, false); }
+    fn opened(&mut self, _: &mut Cx) { self.add = Field::default(); self.find = Field::default(); self.seeking = false; (self.keys, self.taken, self.sure, self.asked) = (None, None, false, false); }
     fn stays(&self) -> bool { true }
 
-    fn typed(&mut self, c: char, _: &mut Cx) { if self.types() { self.add.typed(c); } }
+    fn typed(&mut self, c: char, _: &mut Cx) {
+        if self.types() { self.add.typed(c); return; }
+        // The first letter alone would hide the page for nothing.
+        self.seeking = true;
+        self.find.typed(c);
+    }
     fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
         // Without the hook (ZeiLand stands beside the taskbar) the keys arrive here.
         if self.keys.is_some() {
@@ -513,6 +620,9 @@ impl View for SettingsView {
             }
             return true;
         }
+        if k.code == 0x1B && (self.seeking || !self.find.is_empty()) { (self.find, self.seeking) = (Field::default(), false); return true; }
+        if k.ctrl && k.code == 0x46 { self.seeking = true; return true; }
+        if self.seeking { return self.find.key(k); }
         if self.page == Page::Day && k.code == 0x0D { self.enter = true; return true; }
         self.types() && self.add.key(k)
     }
@@ -532,40 +642,49 @@ impl View for SettingsView {
         let dark = ui.dark;
         ui.glass(&Glass { shadow: 0.10, ..Glass::tile(Shape::new(side, 20.0), dark) });
         if round_button(ui, id("close"), vec2(side.x + 24.0, side.y + 24.0), 8.0, ' ', Face::IconBold, Some(RED)).click { cx.act(Action::Hide(crate::cx::Panel::Settings)); }
-        let mut y = side.y + 50.0;
+        // What is typed anywhere looks for a setting.
+        let look = rect(side.x + 10.0, side.y + 44.0, side.w - 20.0, 32.0);
+        if ui.touch(id("find"), look).click { self.seeking = true; }
+        let (c, soft, ink) = (ui.fill_soft(), ui.soft(), ui.ink());
+        ui.round(look, 16.0, c);
+        ui.icon(icon::MAGNIFYING_GLASS, vec2(look.x + 17.0, look.cy()), 14.0, soft, Face::IconBold);
+        self.find.draw(ui, cx, id("find field"), rect(look.x + 32.0, look.y, look.w - 62.0, look.h), &TextStyle::new(13.0, 500).color(ink), tr("Ayar ara", "Find a setting"), self.seeking);
+        if !self.find.is_empty() && plain_button(ui, id("find end"), vec2(look.right() - 16.0, look.cy()), 12.0, icon::X, Face::IconBold).click { (self.find, self.seeking) = (Field::default(), false); }
+        let words: Vec<String> = zei_core::text::folded(self.find.text().trim()).split_whitespace().map(Into::into).collect();
+        let finding = !words.is_empty();
+        let mut y = side.y + 84.0;
         for (page, glyph, color, turkish, english) in PAGES {
             let r = rect(side.x + 8.0, y, side.w - 16.0, 38.0);
-            let t = row(ui, id(("page", page)), r, page == self.page);
+            let t = row(ui, id(("page", page)), r, page == self.page && !finding);
             let i = Rect::centered(vec2(r.x + 22.0, r.cy()), 25.0, 25.0);
             ui.squircle(i, 6.5, rgb(color));
             ui.icon(glyph, i.center(), 16.0, WHITE, Face::IconFill);
             let ink = ui.ink();
             ui.text(tr(turkish, english), rect(r.x + 44.0, r.y, r.w - 50.0, r.h), &TextStyle::new(13.5, 560).color(ink));
-            if t.click { self.page = page; self.content = 0.0; self.keys = None; self.taken = None; zei_shell::keys::record(false); self.sure = false; self.add = Field::default(); ui.s.scrolls.remove(&id(("settings", page))); }
+            if t.click { (self.find, self.seeking) = (Field::default(), false); self.page = page; self.content = 0.0; self.keys = None; self.taken = None; zei_shell::keys::record(false); self.sure = false; self.add = Field::default(); ui.s.scrolls.remove(&id(("settings", page))); }
             y += 41.0;
         }
 
         // ---- The page ----
         let body = rect(side.right() + 18.0, all.y + 4.0, all.right() - side.right() - 30.0, all.h - 8.0);
-        let title = PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| tr(p.3, p.4));
+        let title = if finding { tr("Bulunan ayarlar", "Settings found") } else { PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| tr(p.3, p.4)) };
         let ink = ui.ink();
         let head = rect(body.x, body.y, body.w, 50.0);
         ui.text(title, rect(head.x + 14.0, head.y + 4.0, head.w, head.h), &TextStyle::new(20.0, 700).color(ink));
         let view = rect(body.x, body.y + 52.0, body.w, body.h - 56.0);
-        let key = id(("settings", self.page));
+        let key = if finding { id("settings found") } else { id(("settings", self.page)) };
         let scroll = scroll_begin(ui, key, view, self.content);
-        let arrive = ui.spring_from(id(("arrive", self.page)), 0.0, 1.0, Feel::new(0.3, 1.0));
+        let arrive = ui.spring_from(id(("arrive", self.page, finding)), 0.0, 1.0, Feel::new(0.3, 1.0));
         ui.save();
         ui.fade(arrive);
         let top = view.y - scroll + 14.0 * (1.0 - arrive);
         let before = cx.settings.clone();
         let mut s = before.clone();
-        let mut f = Form { ui, cx, r: rect(view.x, top, view.w - 10.0, 9000.0), card: None };
+        let mut f = Form { ui, cx, r: rect(view.x, top, view.w - 10.0, 20000.0), card: None, find: words, page: 0, told: None, title: String::new(), nth: 0 };
         self.adding = false;
-        match self.page {
-            Page::General => self.general(&mut f, &mut s), Page::Dock => self.dock(&mut f, &mut s), Page::Bar => self.bar(&mut f, &mut s), Page::Island => self.island(&mut f, &mut s), Page::Player => self.player(&mut f, &mut s),
-            Page::Keys => self.keys(&mut f, &mut s), Page::Day => self.day(&mut f, &mut s), Page::Search => self.search(&mut f, &mut s), Page::Shortcuts => self.shortcuts(&mut f, &mut s), Page::Display => self.display(&mut f, &mut s), Page::About => self.about(&mut f, &mut s),
-        }
+        let page = self.page;
+        for (i, p) in PAGES.iter().enumerate().filter(|p| finding || p.1.0 == page) { (f.page, f.nth) = (i, 0); self.page_of(p.0, &mut f, &mut s); }
+        if finding && f.told.is_none() { f.find.clear(); f.note(tr("Böyle bir ayar yok.", "There is no such setting.")); }
         f.end();
         let content = f.r.y - top + 10.0;
         ui.restore();
