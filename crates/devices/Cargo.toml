@@ -6,5 +6,9 @@ license.workspace = true
 
 [dependencies]
 zei-core.workspace = true
-windows.workspace = true
+serde_json.workspace = true
 windows-core.workspace = true
+windows-collections.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Networking_NetworkListManager", "Win32_Networking_WinSock", "Win32_System_Diagnostics_Debug", "Win32_System_Rpc", "Win32_System_Wmi",
+] }
