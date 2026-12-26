@@ -1,0 +1,233 @@
+//! The bar along the top: the program in front on the left, the state of the machine on the right, the island between.
+use zei_core::{motion::Feel, *};
+use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
+use zei_shell::{tray::Press, windows as wins};
+
+use crate::{cx::{Action, Cx, Panel, Room, View}, menu::Menu, time, tr, ui::{Touch, Ui, id}};
+
+pub const HEIGHT: f32 = 30.0;
+
+#[derive(Default)]
+pub struct Bar { app: String, all_tray: bool }
+
+struct Ink { main: Color, shade: Color }
+
+/// A place on the bar that lights up under the pointer, like Apple's menu bar.
+fn spot(ui: &mut Ui, key: &str, r: Rect, open: bool) -> Touch {
+    let k = id(("bar", key));
+    let t = ui.touch(k, rect(r.x, 0.0, r.w, HEIGHT));
+    let on = ui.spring(k, if open { 1.0 } else if t.held { 0.8 } else if t.hot { 0.55 } else { 0.0 }, Feel::new(0.18, 1.0));
+    if on > 0.01 { ui.round(rect(r.x, 3.0, r.w, HEIGHT - 6.0), (HEIGHT - 6.0) / 2.0, WHITE.alpha(0.22 * on)); }
+    t
+}
+
+impl Ink {
+    /// Text that stays readable on any picture: a soft shade under light letters.
+    fn text(&self, ui: &mut Ui, s: &str, r: Rect, style: TextStyle) {
+        ui.text(s, r.offset(0.0, 0.7), &style.color(self.shade));
+        ui.text(s, r, &style.color(self.main));
+    }
+    fn icon(&self, ui: &mut Ui, g: char, at: Vec2, size: f32, face: Face) {
+        ui.icon(g, vec2(at.x, at.y + 0.7), size, self.shade, face);
+        ui.icon(g, at, size, self.main, face);
+    }
+}
+
+impl View for Bar {
+    fn live(&self, _: &Cx) -> bool { false }
+
+    fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
+        let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !cx.settings.bar_glass;
+        let ink = if bright { Ink { main: rgb(0x17171B), shade: WHITE.alpha(0.25) } } else { Ink { main: WHITE, shade: BLACK.alpha(0.38) } };
+        if cx.settings.bar_glass {
+            let dark = ui.dark;
+            ui.glass(&Glass { rim: 0.0, thickness: 0.0, shadow: 0.16, shadow_soft: 10.0, shadow_down: 2.0, blur: 4.0, ..Glass::panel(Shape { rect: rect(-60.0, -60.0, room.w + 120.0, HEIGHT + 60.0), radius: 1.0, exponent: 2.0 }, dark) });
+        }
+        let y = HEIGHT / 2.0;
+        let line = |x: f32, w: f32| rect(x, 0.0, w, HEIGHT);
+
+        // ---- Left: our menu, the program in front ----
+        let mut x = 10.0;
+        let open = cx.open.contains(&Panel::Menu);
+        let r = line(x, 38.0);
+        let t = spot(ui, "zei", r, false);
+        ink.text(ui, "Z", r, TextStyle::new(17.0, 850).center());
+        if t.click || t.right { system_menu(cx, room.desktop(vec2(r.x + 110.0, HEIGHT + 4.0))); }
+        x += r.w + 2.0;
+
+        let front = cx.windows.get(cx.windows.active).filter(|w| w.screen == cx.screens.get(room.screen).map_or(0, |s| s.info.handle)).cloned();
+        let name = front.as_ref().map(|w| cx.app_name(&w.app)).unwrap_or_else(|| tr("Masaüstü", "Desktop").into());
+        if self.app != name { self.app = name.clone(); }
+        if cx.settings.bar_app_name {
+            let style = TextStyle::new(13.5, 700);
+            let w = ui.measure(&name, &style).x.min(240.0) + 20.0;
+            let r = line(x, w);
+            let t = spot(ui, "app", r, false);
+            ink.text(ui, &name, rect(r.x + 10.0, 0.0, w - 18.0, HEIGHT), style);
+            if (t.click || t.right) && !open && let Some(w) = &front { app_menu(cx, &w.app, Some(w.hwnd), room.desktop(vec2(r.x + 110.0, HEIGHT + 4.0)), false); }
+            x += w + 2.0;
+            if let Some(w) = &front && w.title != name {
+                let style = TextStyle::new(13.0, 480);
+                let room_left = (room.w / 2.0 - 260.0 - x).max(0.0);
+                let wide = (ui.measure(&w.title, &style).x + 4.0).min(room_left);
+                if wide > 60.0 { ui.save(); ui.fade(0.82); ink.text(ui, &w.title, line(x + 4.0, wide), style); ui.restore(); }
+            }
+        }
+
+        // ---- Right, from the edge inwards ----
+        let now = time::now();
+        cx.redraw_in(now.ms_to_next(cx.settings.bar_seconds));
+        let mut x = room.w - 10.0;
+        let clock = if cx.settings.bar_date { format!("{}  {}", now.date_short(), now.clock(cx.settings.bar_seconds)) } else { now.clock(cx.settings.bar_seconds) };
+        let style = TextStyle::new(13.5, 600).tabular();
+        let w = ui.measure(&clock, &style).x + 20.0;
+        let r = line(x - w, w);
+        let t = spot(ui, "clock", r, cx.open.contains(&Panel::Centre));
+        ink.text(ui, &clock, r, style.center());
+        if t.click { cx.act(Action::Toggle(Panel::Centre, room.desktop(vec2(r.right(), HEIGHT)))); }
+        x -= w + 2.0;
+
+        let r = line(x - 34.0, 34.0);
+        let t = spot(ui, "control", r, cx.open.contains(&Panel::Control));
+        ink.icon(ui, icon::SLIDERS_HORIZONTAL, vec2(r.cx(), y), 16.5, Face::IconFill);
+        if t.click { cx.act(Action::Toggle(Panel::Control, room.desktop(vec2(r.right(), HEIGHT)))); }
+        x -= r.w + 2.0;
+
+        for s in crate::services::status(cx) {
+            let style = TextStyle::new(12.5, 600).tabular();
+            let w = if s.text.is_empty() { 30.0 } else { ui.measure(&s.text, &style).x + if s.glyph.is_some() { 36.0 } else { 16.0 } };
+            let r = line(x - w, w);
+            let t = spot(ui, s.key, r, false);
+            if let Some(g) = s.glyph { ink.icon(ui, g, vec2(r.x + 15.0, y), 16.0, Face::IconFill); }
+            if !s.text.is_empty() { ink.text(ui, &s.text, rect(r.x + if s.glyph.is_some() { 26.0 } else { 8.0 }, 0.0, w, HEIGHT), style); }
+            if t.click || t.right || t.wheel != 0.0 { crate::services::pressed(cx, s.key, t, room.desktop(vec2(r.right(), HEIGHT))); }
+            x -= w + 1.0;
+        }
+
+        // Other programs' icons: the chosen ones, all of them behind the arrow.
+        if !cx.tray.is_empty() {
+            let icons = cx.tray.clone();
+            let pinned = cx.settings.tray_pinned.clone();
+            let r = line(x - 24.0, 24.0);
+            let t = spot(ui, "more", r, self.all_tray);
+            let turn = ui.spring(id("tray open"), self.all_tray as u8 as f32, Feel::SMOOTH);
+            ink.icon(ui, if self.all_tray { icon::CARET_RIGHT } else { icon::CARET_LEFT }, vec2(r.cx(), y), 11.0, Face::IconBold);
+            if t.click { self.all_tray = !self.all_tray; }
+            x -= 26.0;
+            for i in icons.iter().rev() {
+                let kept = pinned.contains(&i.key);
+                let on = if kept { 1.0 } else { turn };
+                if on < 0.02 { continue; }
+                let w = 28.0 * on;
+                let r = line(x - w, w);
+                let key = format!("tray {}", i.key);
+                let t = spot(ui, &key, r, false);
+                let picture = i.picture.clone();
+                if let Some(img) = cx.picture(&format!("tray:{}:{}", i.key, i.changed), move || picture) {
+                    ui.save();
+                    ui.fade(on);
+                    ui.image(&img, Rect::centered(vec2(r.cx(), y), 16.0, 16.0), 1.0, 0.0);
+                    ui.restore();
+                }
+                let at = room.desktop(vec2(r.cx(), HEIGHT));
+                let (px, py) = (at.x as i32, at.y as i32);
+                if t.click { i.press(Press::Left, px, py); }
+                if t.middle { i.press(Press::Middle, px, py); }
+                if t.right {
+                    let i = i.clone();
+                    if self.all_tray && !i.tip.is_empty() || kept {
+                        // The program's own menu first; ours only with nothing else to show it.
+                        i.press(Press::Right, px, py);
+                    } else { i.press(Press::Right, px, py); }
+                }
+                if t.hot && !i.tip.is_empty() { cx.tip(&i.tip, at); }
+                x -= w;
+            }
+        }
+        Some(rect(0.0, 0.0, room.w, HEIGHT + if cx.settings.bar_glass { 10.0 } else { 0.0 }))
+    }
+}
+
+/// The menu of a program: its windows, and what can be done with it.
+pub fn app_menu(cx: &mut Cx, app: &str, front: Option<isize>, at: crate::cx::At, up: bool) {
+    let app = app.to_owned();
+    let name = cx.app_name(&app);
+    let windows: Vec<(isize, String)> = cx.windows.of(&app).map(|w| (w.hwnd, w.title.clone())).collect();
+    let program = cx.windows.of(&app).find_map(|w| w.program.clone()).or_else(|| cx.apps.by_id(&app).and_then(|a| a.target.clone()));
+    let pinned = cx.settings.dock_pins.as_ref().is_some_and(|p| p.iter().any(|p| p.eq_ignore_ascii_case(&app)));
+    let mut m = Menu::new(up).head(name);
+    for (h, title) in windows.iter().take(12).cloned() {
+        m = m.check(h == cx.windows.active, title, move |cx| cx.act(Action::Activate(h)));
+    }
+    m = m.rule();
+    let a = app.clone();
+    m = m.item(icon::PLUS, if windows.is_empty() { tr("Aç", "Open") } else { tr("Yeni pencere", "New window") }, move |cx| cx.launch(&a));
+    if let Some(h) = front {
+        m = m.item(icon::MINUS, tr("Simge durumuna küçült", "Minimise"), move |cx| cx.act(Action::Minimize(h)))
+            .item(icon::CORNERS_OUT, tr("Büyüt / eski boyut", "Maximise / restore"), move |cx| cx.act(Action::Maximize(h)));
+    }
+    if let Some(p) = program {
+        let q = p.clone();
+        m = m.item(icon::SHIELD, tr("Yönetici olarak aç", "Open as administrator"), move |cx| cx.act(Action::OpenAsAdmin(p)))
+            .item(icon::FOLDER, tr("Dosya konumunu göster", "Show in folder"), move |cx| cx.act(Action::Reveal(q)));
+    }
+    let a = app.clone();
+    m = m.item(if pinned { icon::PUSH_PIN_SLASH } else { icon::PUSH_PIN }, if pinned { tr("Dock'tan kaldır", "Remove from dock") } else { tr("Dock'ta tut", "Keep in dock") }, move |cx| {
+        let pins = cx.settings.dock_pins.get_or_insert_default();
+        if pinned { pins.retain(|p| !p.eq_ignore_ascii_case(&a)); } else { pins.push(a); }
+        cx.save();
+    });
+    if !windows.is_empty() {
+        let all: Vec<isize> = windows.iter().map(|w| w.0).collect();
+        let pid = cx.windows.get(all[0]).map_or(0, |w| w.pid);
+        m = m.rule().item(icon::X, if all.len() > 1 { tr("Tüm pencereleri kapat", "Close all windows") } else { tr("Kapat", "Close") }, move |_| for h in all { wins::close(h) })
+            .danger(icon::STOP, tr("Zorla kapat", "Force quit"), move |_| wins::end_process(pid));
+    }
+    m.open(cx, at);
+}
+
+/// The menu under our sign.
+fn system_menu(cx: &mut Cx, at: crate::cx::At) {
+    let open = |s: &'static str| move |cx: &mut Cx| cx.act(Action::Open(s.into()));
+    Menu::new(false)
+        .item(icon::INFO, tr("Bu bilgisayar hakkında", "About this PC"), open("ms-settings:about"))
+        .item(icon::GEAR_SIX, tr("Windows ayarları", "Windows settings"), open("ms-settings:"))
+        .item(icon::SLIDERS, tr("ZeiLand ayarları", "ZeiLand settings"), crate::services::open_settings)
+        .rule()
+        .item(icon::GAUGE, tr("Görev yöneticisi", "Task manager"), open("taskmgr.exe"))
+        .item(icon::FOLDER, tr("Dosyalar", "Files"), open("shell:MyComputerFolder"))
+        .rule()
+        .item(icon::LOCK, tr("Kilitle", "Lock"), |_| crate::services::power("lock"))
+        .item(icon::MOON, tr("Uyut", "Sleep"), |_| crate::services::power("sleep"))
+        .item(icon::ARROW_CLOCKWISE, tr("Yeniden başlat", "Restart"), |cx| confirm_power(cx, "restart"))
+        .item(icon::POWER, tr("Bilgisayarı kapat", "Shut down"), |cx| confirm_power(cx, "off"))
+        .item(icon::SIGN_OUT, tr("Oturumu kapat", "Sign out"), |cx| confirm_power(cx, "sign-out"))
+        .rule()
+        .item(icon::X, tr("ZeiLand'ı kapat", "Quit ZeiLand"), |cx| cx.act(Action::Quit))
+        .open(cx, at);
+}
+
+/// Work may be open: once more before the machine goes down.
+pub fn confirm_power(cx: &mut Cx, what: &'static str) {
+    let (question, yes) = match what {
+        "restart" => (tr("Yeniden başlatılsın mı?", "Restart now?"), tr("Yeniden başlat", "Restart")),
+        "sign-out" => (tr("Oturum kapatılsın mı?", "Sign out now?"), tr("Oturumu kapat", "Sign out")),
+        _ => (tr("Bilgisayar kapatılsın mı?", "Shut down now?"), tr("Kapat", "Shut down")),
+    };
+    let mut at = cx.middle_of(cx.screen_in_use());
+    at.y *= 0.8;
+    Menu::new(false).head(question).danger(icon::POWER, yes, move |_| crate::services::power(what)).item(icon::ARROW_LEFT, tr("Vazgeç", "Cancel"), |_| {}).open(cx, at);
+}
+
+/// The menu of something in the dock.
+pub fn item_menu(cx: &mut Cx, app: Option<&str>, key: &str, at: crate::cx::At) {
+    cx.act(Action::Hide(Panel::Preview));
+    if let Some(a) = app { return app_menu(cx, a, None, at, true); }
+    let m = Menu::new(true);
+    match key {
+        "own:bin" => m.item(icon::TRASH, tr("Aç", "Open"), |cx| cx.act(Action::Open("shell:RecycleBinFolder".into())))
+            .danger(icon::BROOM, tr("Boşalt", "Empty"), |cx| crate::services::command(cx, "bin")),
+        "own:downloads" => m.item(icon::FOLDER_OPEN, tr("Aç", "Open"), |cx| cx.act(Action::Open("shell:Downloads".into()))),
+        _ => m.item(icon::SLIDERS, tr("ZeiLand ayarları", "ZeiLand settings"), crate::services::open_settings),
+    }.open(cx, at);
+}

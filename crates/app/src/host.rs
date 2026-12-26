@@ -16,10 +16,14 @@ use zei_gfx::{Gpu, Surface};
 
 use crate::ui::{Button, Pointer, UiState};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyPress { pub code: u16, pub ctrl: bool, pub shift: bool, pub alt: bool }
+
 #[derive(Clone, Copy, Debug)]
 pub enum Raw {
     Pointer(isize, Pointer),
-    Key(isize, u16, bool),
+    /// A key going down, with what is held.
+    Key(isize, KeyPress),
     Char(isize, char),
     Focus(isize, bool),
     /// Everything else a window gets that someone may want: message, wparam, lparam.
@@ -33,12 +37,13 @@ thread_local! {
     pub static ANSWER: RefCell<Option<Box<dyn Fn(u32, usize, isize) -> Option<isize>>>> = const { RefCell::new(None) };
 }
 
-/// Set while a script plays: then only its pretended pointer counts, marked with `PRETENDED`, not the real one.
-pub static PRETEND: AtomicBool = AtomicBool::new(false);
-pub const PRETENDED: usize = 0x5A5A_0000;
+/// Set while the program plays on a stage of its own (for tests and pictures): nothing appears on the real screen,
+/// nothing takes the keyboard, and the pointer is a pretended one.
+pub static STAGE: AtomicBool = AtomicBool::new(false);
+pub fn on_stage() -> bool { STAGE.load(Ordering::Relaxed) }
 
 pub fn next() -> Option<Raw> { QUEUE.with_borrow_mut(|q| q.pop_front()) }
-fn push(r: Raw) {
+pub fn push(r: Raw) {
     QUEUE.with_borrow_mut(|q| {
         // Only the last of several moves in a row matters.
         if let (Raw::Pointer(h, Pointer::Move(_)), Some(Raw::Pointer(g, Pointer::Move(_)))) = (&r, q.back()) && h == g { q.pop_back(); }
@@ -50,11 +55,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
     let id = h.0 as isize;
     let at = || vec2((lp.0 & 0xFFFF) as i16 as f32, (lp.0 >> 16 & 0xFFFF) as i16 as f32);
     let pointer = |p: Pointer| push(Raw::Pointer(id, p));
-    let pretend = PRETEND.load(Ordering::Relaxed);
-    if pretend && (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&m) | (m == WM_MOUSELEAVE) && wp.0 & PRETENDED != PRETENDED { return LRESULT(0); }
     unsafe {
         match m {
-            WM_MOUSEMOVE if pretend => pointer(Pointer::Move(at())),
             WM_MOUSEMOVE => {
                 let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                 let _ = TrackMouseEvent(&mut t);
@@ -78,8 +80,11 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
                 return LRESULT(if ex & WS_EX_NOACTIVATE.0 != 0 { MA_NOACTIVATE } else { MA_ACTIVATE } as isize);
             }
-            WM_KEYDOWN | WM_SYSKEYDOWN => { push(Raw::Key(id, wp.0 as u16, true)); if m == WM_KEYDOWN { return LRESULT(0); } }
-            WM_KEYUP | WM_SYSKEYUP => push(Raw::Key(id, wp.0 as u16, false)),
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let held = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+                push(Raw::Key(id, KeyPress { code: wp.0 as u16, ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) }));
+                if m == WM_KEYDOWN { return LRESULT(0); }
+            }
             WM_CHAR => {
                 let unit = wp.0 as u16;
                 if (0xD800..0xDC00).contains(&unit) { HIGH.set(unit); return LRESULT(0); }
@@ -93,7 +98,7 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_CLOSE => { push(Raw::Other(id, m, wp.0, lp.0)); return LRESULT(0); }
             _ => {
                 if let Some(answer) = ANSWER.try_with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().and_then(|f| f(m, wp.0, lp.0)))).ok().flatten() { return LRESULT(answer); }
-                if m >= WM_APP || matches!(m, WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DEVICECHANGE | WM_POWERBROADCAST | WM_INPUT | WM_HOTKEY | WM_CLIPBOARDUPDATE
+                if m >= WM_APP || m == taskbar_created() || matches!(m, WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DEVICECHANGE | WM_POWERBROADCAST | WM_INPUT | WM_HOTKEY | WM_CLIPBOARDUPDATE
                     | WM_THEMECHANGED | WM_DPICHANGED | WM_DWMCOLORIZATIONCOLORCHANGED | WM_WTSSESSION_CHANGE | WM_ENDSESSION | WM_INPUTLANGCHANGE | WM_TIMER) {
                     push(Raw::Other(id, m, wp.0, lp.0));
                 }
@@ -163,6 +168,7 @@ impl Window {
         self.visible = true;
         self.dirty = true;
         self.last = None;
+        if on_stage() { return; }
         unsafe { let _ = SetWindowPos(self.h(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
     }
     pub fn hide(&mut self) {
@@ -174,6 +180,7 @@ impl Window {
     }
     pub fn to_top(&self) { unsafe { let _ = SetWindowPos(self.h(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
     pub fn take_focus(&self) {
+        if on_stage() { return; }
         unsafe {
             let _ = SetForegroundWindow(self.h());
             let _ = SetFocus(Some(self.h()));
@@ -271,3 +278,18 @@ pub fn frame_time(last: &mut Option<Instant>, hz: u32) -> f32 {
 }
 
 pub fn soon(d: u64) -> Instant { Instant::now() + Duration::from_millis(d) }
+
+/// A window nobody sees, for what Windows tells every program.
+pub fn listener() -> Result<isize> {
+    unsafe {
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("ZeiLand Host"), WS_POPUP, 0, 0, 0, 0, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
+        let _ = ChangeWindowMessageFilterEx(h, taskbar_created(), MSGFLT_ALLOW, None);
+        Ok(h.0 as isize)
+    }
+}
+
+/// The message Explorer sends when its taskbar has started (again).
+pub fn taskbar_created() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}

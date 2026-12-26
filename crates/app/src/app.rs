@@ -1,20 +1,38 @@
-use std::{path::PathBuf, rc::Rc, time::{Duration, Instant}};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, time::{Duration, Instant}};
 
 use windows::{
     Win32::{System::Com::*, UI::{HiDpi::*, WindowsAndMessaging::*}},
     core::Result,
 };
-use zei_core::{Settings, *};
-use zei_gfx::{Backdrop, Gpu, decode};
-use zei_shell::{Apps, apps, screens, wallpaper, windows as wins};
+use zei_core::{motion::{Feel, Spring}, *};
+use zei_gfx::{Backdrop, Gpu, ScreenCapture, Surface, decode};
+use zei_shell::{Apps, apps, keys::{Key, Keys, Wanted}, screens, taskbar, tray::Tray, wallpaper, windows as wins};
 
-use crate::{cx::{Action, Cx, Event, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, ui::Ui};
+use crate::{
+    bar::{self, Bar}, cx::{Action, At, Cx, Event, Panel, Room, ScreenState, View}, dock::Dock, host::{self, Kind, Mail, Raw, Window}, launcher::Launcher,
+    menu::MenuView, preview::PreviewView, switcher::{Switch, Switcher}, tip::Tip, ui::{Pointer, Ui},
+};
 
-struct Slot { window: Window, view: Box<dyn View>, screen: usize }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role { Dock, Bar, Tip, Panel(Panel) }
+
+struct Slot {
+    role: Role,
+    window: Window,
+    view: Box<dyn View>,
+    screen: usize,
+    /// How far it is open; bars always are.
+    open: Spring,
+    strip: Option<taskbar::Strip>,
+}
+
+/// The live picture of a screen, while some glass shows it.
+struct Seeing { capture: ScreenCapture, picture: Rc<Backdrop>, ready: bool, since: Instant, last_used: Instant }
 
 pub struct Program {
     cx: Cx,
     slots: Vec<Slot>,
+    seeing: HashMap<usize, Seeing>,
     mail: Mail<Event>,
     settings_file: PathBuf,
     refresh_at: Option<Instant>,
@@ -22,6 +40,17 @@ pub struct Program {
     quit: bool,
     end_at: Option<Instant>,
     script: Option<crate::script::Script>,
+    /// The window that had the keyboard before a panel took it.
+    before: isize,
+    /// The screen a game or film fills.
+    full: Option<isize>,
+    keys: Option<Keys>,
+    tray: Option<Tray>,
+    taken: Option<taskbar::Taken>,
+    moves: Option<(u32, wins::Watch)>,
+    /// A hidden window for what Windows tells everyone.
+    ear: isize,
+    data: PathBuf,
 }
 
 pub fn run(args: &[String]) -> Result<()> {
@@ -30,142 +59,473 @@ pub fn run(args: &[String]) -> Result<()> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     }
     host::register()?;
-    let trying = args.iter().any(|a| a == "--try");
-    let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ZeiLand");
-    let real = data.join("settings.json");
+    let stage = args.iter().any(|a| a.starts_with("--do="));
+    host::STAGE.store(stage, std::sync::atomic::Ordering::Relaxed);
+    let trying = stage || args.iter().any(|a| a == "--try");
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ZeiLand");
+    let real = base.join("settings.json");
     // Trying it out reads the real choices but never writes them.
-    let (settings, settings_file) = if trying {
-        let own = data.join("try").join("settings.json");
-        (Settings::load(if own.exists() { &own } else { &real }), own)
-    } else { (Settings::load(&real), real) };
+    let data = if trying { base.join("try") } else { base.clone() };
+    let settings_file = data.join("settings.json");
+    let settings = Settings::load(if settings_file.exists() { &settings_file } else { &real });
+    crate::set_english(match settings.language.as_deref() { Some(l) => l == "en", None => !windows_speaks_turkish() });
 
     let gpu = Gpu::new(true)?;
     let mail = Mail::new()?;
     let cx = Cx::new(gpu, settings, trying, mail.wake(), mail.post());
-    let mut p = Program { cx, slots: vec![], mail, settings_file, refresh_at: None, save_at: None, quit: false, end_at: None, script: None };
+    let mut p = Program {
+        cx, slots: vec![], seeing: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, quit: false, end_at: None, script: None, before: 0,
+        full: None, keys: None, tray: None, taken: None, moves: None, ear: 0, data,
+    };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
+    if args.iter().any(|a| a == "--light") { p.cx.dark = false; }
+    if args.iter().any(|a| a == "--en") { crate::set_english(true); }
 
+    let ear = host::listener()?;
+    p.ear = ear;
     let _watch = wins::watch();
+    if !trying && p.cx.settings.shell { p.take_over(); }
     p.make_screens()?;
     let post = p.mail.post();
     zei_shell::util::worker("programs", move || post(Event::Apps(apps::load())));
-    p.cx.windows.refresh(&p.cx.apps);
+    if !stage { p.cx.windows.refresh(&p.cx.apps); }
     p.run_loop();
     let _ = p.cx.settings.save(&p.settings_file);
     Ok(())
 }
 
+fn windows_speaks_turkish() -> bool { unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3FF == 0x1F } }
+
 impl Program {
-    /// One set of windows for each screen. Called again when screens come, go or change.
+    // ---- Taking the taskbar's place ----
+
+    fn take_over(&mut self) {
+        let program = std::env::current_exe().unwrap_or_default();
+        match taskbar::take(&self.data.join("taskbar.txt"), &program) {
+            Ok(t) => self.taken = Some(t),
+            Err(e) => { eprintln!("the taskbar stays: {e}"); return; }
+        }
+        self.tray = Tray::start().ok();
+        let post = self.mail.post();
+        let keys = Keys::start(std::sync::Arc::new(move |_| post(Event::Keys)));
+        keys.attach(self.ear);
+        self.keys = Some(keys);
+        self.set_keys();
+    }
+
+    /// In a game every key belongs to the game.
+    fn set_keys(&self) {
+        let Some(k) = &self.keys else { return };
+        let s = &self.cx.settings;
+        k.set(if self.full.is_some() { Wanted::default() } else {
+            Wanted { start: s.take_win_key, switch: s.take_alt_tab, clipboard: s.take_win_v && s.clipboard, control: s.take_win_a, centre: s.take_win_n, numbers: s.take_win_numbers }
+        });
+    }
+
+    // ---- Windows of ours ----
+
+    /// One set of bars for each screen. Called again when screens come, go or change.
     fn make_screens(&mut self) -> Result<()> {
         self.slots.clear();
+        self.seeing.clear();
         self.cx.screens.clear();
+        self.cx.open.clear();
         for (i, info) in screens::all().into_iter().enumerate() {
             let wall = Rc::new(Backdrop::new(&self.cx.gpu, info.area.w as u32, info.area.h as u32)?);
             wall.paint(|p| p.fill(rect(0.0, 0.0, 1e5, 1e5), rgb(0x1C1C22)))?;
-            let post = self.mail.post();
-            let screen = info.clone();
+            let (k, standing) = (info.scale, self.taken.is_some());
+            let mut add = |slots: &mut Vec<Slot>, role: Role, name: &str, area: Rect, view: Box<dyn View>, strip: Option<(bool, f32)>| -> Result<()> {
+                let window = Window::new(&self.cx.gpu, name, area, k, Kind::Passive, true)?;
+                let strip = strip.filter(|_| standing).map(|(top, h)| {
+                    let mut s = taskbar::Strip::new(window.hwnd, top);
+                    s.reserve(info.area, (h * k).round());
+                    s
+                });
+                slots.push(Slot { role, window, view, screen: i, open: Spring::at(1.0), strip });
+                Ok(())
+            };
+            let s = &self.cx.settings;
+            if s.bar && (i == 0 || s.bar_all_screens) {
+                let area = rect(info.area.x, info.area.y, info.area.w, ((bar::HEIGHT + 14.0) * k).round());
+                let strip = (s.bar_hide == settings::Hide::Never).then_some((true, bar::HEIGHT));
+                add(&mut self.slots, Role::Bar, "ZeiLand Bar", area, Box::new(Bar::default()), strip)?;
+            }
+            if i == 0 || s.dock_all_screens {
+                let h = ((s.dock_size * 2.6 + 90.0) * k).round();
+                let bottom = if self.cx.trying && !host::on_stage() { info.work.bottom() } else { info.area.bottom() };
+                let strip = (s.dock_hide == settings::Hide::Never).then_some((false, s.dock_size * 1.34 + 12.0));
+                add(&mut self.slots, Role::Dock, "ZeiLand Dock", rect(info.area.x, bottom - h, info.area.w, h), Box::new(Dock::default()), strip)?;
+            }
+            self.cx.screens.push(ScreenState { info, wall, bright_top: false, covered: false });
+        }
+        self.read_wallpapers();
+        for s in &mut self.slots { s.window.show(); }
+        Ok(())
+    }
+
+    fn read_wallpapers(&self) {
+        for s in &self.cx.screens {
+            let (post, screen) = (self.mail.post(), s.info.clone());
             zei_shell::util::worker("wallpaper", move || {
                 let Ok(w) = wallpaper::read(&screen) else { return };
                 // Nothing behind glass needs more points than the screen has.
                 let picture = w.picture.as_ref().and_then(|f| decode(f, (screen.area.w.max(screen.area.h) * 1.5) as u32).ok());
                 post(Event::Wallpaper(screen.device, w, picture));
             });
-            if i == 0 || self.cx.settings.dock_all_screens {
-                let h = ((self.cx.settings.dock_size * 2.6 + 90.0) * info.scale).round();
-                let bottom = if self.cx.trying { info.work.bottom() } else { info.area.bottom() };
-                let area = rect(info.area.x, bottom - h, info.area.w, h);
-                let window = Window::new(&self.cx.gpu, "ZeiLand Dock", area, info.scale, Kind::Passive, true)?;
-                self.slots.push(Slot { window, view: Box::new(Dock::default()), screen: i });
-            }
-            self.cx.screens.push(ScreenState { info, wall, bright_top: false });
         }
-        for s in &mut self.slots { s.window.show(); }
+    }
+
+    fn view_of(panel: Panel) -> (Box<dyn View>, Kind) {
+        match panel {
+            Panel::Menu => (Box::new(MenuView::default()), Kind::Active),
+            Panel::Preview => (Box::new(PreviewView::default()), Kind::Passive),
+            Panel::Switcher => (Box::new(Switcher::default()), Kind::Passive),
+            Panel::Launcher => (Box::new(Launcher::default()), Kind::Active),
+            Panel::Control | Panel::Centre | Panel::Clipboard => (Box::new(Launcher::default()), Kind::Active),
+        }
+    }
+
+    fn panel(&self, panel: Panel) -> Option<usize> { self.slots.iter().position(|s| s.role == Role::Panel(panel)) }
+
+    fn show(&mut self, panel: Panel, at: At) -> Result<()> {
+        let Some(screen) = self.cx.screens.get(at.screen).map(|s| s.info.clone()) else { return Ok(()) };
+        // One large panel at a time; menus and previews come on top of what is there.
+        if !matches!(panel, Panel::Menu | Panel::Preview) {
+            for p in self.cx.open.clone() { if p != panel { self.hide(p); } }
+        }
+        let new = self.panel(panel).is_none();
+        if new {
+            let (view, kind) = Self::view_of(panel);
+            let window = Window::new(&self.cx.gpu, "ZeiLand", rect(screen.area.x, screen.area.y, 16.0, 16.0), screen.scale, kind, true)?;
+            window.hide_from_capture(true);
+            let open = Spring { feel: Feel::new(0.24, 0.9), ..Spring::at(0.0) };
+            self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, strip: None });
+        }
+        let i = self.panel(panel).unwrap();
+        let slot = &mut self.slots[i];
+        slot.screen = at.screen;
+        slot.window.scale = screen.scale;
+        let area = slot.view.area(&mut self.cx, &screen, at);
+        if area.is_empty() { return Ok(()); }
+        slot.window.place(area);
+        slot.open.target = 1.0;
+        slot.window.dirty = true;
+        if !self.cx.open.insert(panel) { return Ok(()); }
+        slot.view.opened(&mut self.cx);
+        if slot.open.value < 0.02 { slot.window.ui.reset_motion(); }
+        slot.window.show();
+        if matches!(Self::kind(panel), Kind::Active) {
+            let front = unsafe { GetForegroundWindow().0 as isize };
+            if !self.slots.iter().any(|s| s.window.hwnd == front) { self.before = front; }
+            self.slots[i].window.take_focus();
+        }
+        self.redraw();
         Ok(())
+    }
+
+    fn kind(panel: Panel) -> Kind { if matches!(panel, Panel::Preview | Panel::Switcher) { Kind::Passive } else { Kind::Active } }
+
+    fn hide(&mut self, panel: Panel) {
+        if !self.cx.open.remove(&panel) { return; }
+        if panel == Panel::Preview { self.cx.preview = None; self.cx.preview_held = false; }
+        let Some(i) = self.panel(panel) else { return };
+        self.slots[i].open.target = 0.0;
+        self.slots[i].window.dirty = true;
+        // The keyboard goes back to where it was, unless the user already went somewhere else.
+        if Self::kind(panel) == Kind::Active {
+            let front = unsafe { GetForegroundWindow().0 as isize };
+            if self.slots[i].window.hwnd == front {
+                let next = self.slots.iter().find(|s| matches!(s.role, Role::Panel(p) if self.cx.open.contains(&p) && Self::kind(p) == Kind::Active)).map_or(self.before, |s| s.window.hwnd);
+                unsafe { let _ = SetForegroundWindow(windows::Win32::Foundation::HWND(next as _)); }
+            }
+        }
+        self.redraw();
     }
 
     fn redraw(&mut self) { for s in &mut self.slots { s.window.dirty = true; } }
 
+    // ---- The loop ----
+
     fn run_loop(&mut self) {
         while host::pump() && !self.quit {
-            while let Some(raw) = host::next() { self.raw(raw); }
-            while let Some(e) = self.mail.take() { self.event(e); }
-            for (event, h) in wins::events() { self.window_event(event, h); }
-            let now = Instant::now();
             if let Some(s) = &mut self.script {
                 let windows: Vec<_> = self.slots.iter().filter(|s| s.window.visible).map(|s| (s.window.hwnd, s.window.area)).collect();
                 if s.step(&windows) { break; }
             }
-            if self.refresh_at.is_some_and(|t| t <= now) {
-                self.refresh_at = None;
-                if self.cx.windows.refresh(&self.cx.apps) { self.redraw(); }
-            }
-            if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; let _ = self.cx.settings.save(&self.settings_file); }
-            if self.end_at.is_some_and(|t| t <= now) { break; }
+            while let Some(raw) = host::next() { self.raw(raw); }
+            while let Some(e) = self.mail.take() { self.event(e); }
+            for (event, h) in wins::events() { self.window_event(event, h); }
+            self.tick();
+            if self.end_at.is_some_and(|t| t <= Instant::now()) { break; }
 
             let moving = self.draw();
+            for (area, file) in self.script.as_mut().map(|s| std::mem::take(&mut s.shots)).unwrap_or_default() { self.shoot(area, &file); }
             for a in std::mem::take(&mut self.cx.actions) { self.act(a); }
-            if moving { host::wait_for_picture(); } else {
-                let next = [self.refresh_at, self.save_at, self.end_at, self.script.as_ref().map(|s| s.next)].into_iter().flatten().min();
-                if !self.slots.iter().any(|s| s.window.visible && s.window.dirty) { self.mail.sleep(next); }
+            self.tip();
+            if moving { host::wait_for_picture(); continue; }
+            if self.slots.iter().any(|s| s.window.visible && s.window.dirty) || !self.cx.actions.is_empty() { continue; }
+            let next = [self.refresh_at, self.save_at, self.end_at, self.cx.again, self.script.as_ref().map(|s| s.next),
+                self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
+            self.mail.sleep(next);
+        }
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        if self.refresh_at.is_some_and(|t| t <= now) {
+            self.refresh_at = None;
+            if !host::on_stage() {
+                let changed = self.cx.windows.refresh(&self.cx.apps);
+                self.look_around();
+                if changed { self.redraw(); }
             }
         }
+        if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
+        if self.save_at.is_some_and(|t| t <= now) { self.save_at = None; let _ = self.cx.settings.save(&self.settings_file); }
+        self.seeing.retain(|_, s| s.last_used.elapsed().as_millis() < 1500);
+        if let Some(icons) = self.tray.as_ref().and_then(|t| t.take()) { self.cx.tray = icons; self.redraw(); }
+    }
+
+    /// What the windows on screen mean for us: is something full-screen, does something lie over the dock.
+    fn look_around(&mut self) {
+        let full = wins::full_screen();
+        if full != self.full {
+            self.full = full;
+            self.set_keys();
+            if full.is_some() { for p in self.cx.open.clone() { self.hide(p); } }
+            for s in &mut self.slots {
+                if !matches!(s.role, Role::Dock | Role::Bar) { continue; }
+                let covered = self.cx.settings.hide_in_fullscreen && self.cx.screens.get(s.screen).is_some_and(|c| Some(c.info.handle) == full);
+                if covered { s.window.hide(); } else { s.window.show(); }
+            }
+            if full.is_some() { self.seeing.clear(); self.cx.gpu.trim(); }
+        }
+        let size = self.cx.settings.dock_size;
+        for (i, s) in self.cx.screens.iter_mut().enumerate() {
+            let Some(dock) = self.slots.iter().find(|x| x.role == Role::Dock && x.screen == i) else { continue };
+            let a = dock.window.area;
+            let bed = rect(a.x + a.w * 0.2, a.bottom() - size * 1.34 * s.info.scale, a.w * 0.6, size * 1.2 * s.info.scale);
+            let covered = self.full.is_none() && self.cx.windows.list.iter().any(|w| !w.minimized && w.screen == s.info.handle && wins::seen_rect(w.hwnd).intersects(&bed));
+            if covered != s.covered { s.covered = covered; }
+        }
+        let pid = self.cx.windows.get(self.cx.windows.active).map_or(0, |w| w.pid);
+        if pid != 0 && self.moves.as_ref().is_none_or(|m| m.0 != pid) { self.moves = Some((pid, wins::watch_moves(pid))); }
     }
 
     /// Draws every window that needs it. True while something moves.
     fn draw(&mut self) -> bool {
         let mut moving = false;
-        for s in &mut self.slots {
-            if !s.window.visible || !s.window.dirty { continue; }
+        for i in 0..self.slots.len() {
+            let live = {
+                let s = &self.slots[i];
+                if !s.window.visible || !s.window.dirty { continue; }
+                s.role != Role::Bar && s.view.live(&self.cx)
+            };
+            let screen = self.slots[i].screen;
+            let Some(info) = self.cx.screens.get(screen).map(|s| (s.wall.clone(), s.info.clone())) else { continue };
+            let (mut behind, info) = info;
+            if live {
+                if self.slots[i].role == Role::Dock { self.slots[i].window.hide_from_capture(true); }
+                match self.see(screen) {
+                    Some(Some(picture)) => behind = picture,
+                    // The first picture is on its way; opening a moment later beats a jump in the glass.
+                    Some(None) => { moving = true; continue; }
+                    None => {}
+                }
+            } else if self.slots[i].role == Role::Dock { self.slots[i].window.hide_from_capture(false); }
+
+            let s = &mut self.slots[i];
             s.window.dirty = false;
-            let screen = &self.cx.screens[s.screen];
-            let (wall, at, hz) = (screen.wall.clone(), screen.info.area, screen.info.hz);
+            let dt = host::frame_time(&mut s.window.last, info.hz) * self.cx.settings.speed;
+            if !self.cx.settings.animations { s.open.snap(); }
+            let opening = s.open.step(dt);
+            if s.open.target == 0.0 && s.open.value < 0.015 { s.open.jump(0.0); s.window.hide(); continue; }
+            let (region, again) = Self::paint(&mut self.cx, s, None, &behind, info.area, dt);
+            let scale = s.window.scale;
             let w = &mut s.window;
-            let dt = host::frame_time(&mut w.last, hz) * self.cx.settings.speed;
-            let (scale, area) = (w.scale, w.area);
-            let room = Room { w: area.w / scale, h: area.h / scale, screen: s.screen };
-            let (dark, still) = (self.cx.dark, !self.cx.settings.animations);
-            let (mut again, mut region) = (false, None);
-            let (cx, view, state) = (&mut self.cx, &mut s.view, &mut w.ui);
-            let drawn = w.surface.frame(scale, Some(&wall), (area.x - at.x, area.y - at.y), |p| {
-                let mut ui = Ui::new(p, state, dt, dark, still);
-                region = view.draw(&mut ui, cx, room);
-                again = ui.finish();
-            });
-            if let Err(e) = drawn { eprintln!("frame: {e:?}"); }
             w.set_region(region.map(|r| r.times(scale)));
-            if again { w.dirty = true; moving = true; } else { w.last = None; }
+            if again || opening { w.dirty = true; moving = true; } else { w.last = None; }
         }
         moving
     }
 
+    /// One frame of one view, into its window or into another surface (for a picture of it).
+    fn paint(cx: &mut Cx, s: &mut Slot, other: Option<&mut Surface>, behind: &Backdrop, screen: Rect, dt: f32) -> (Option<Rect>, bool) {
+        let (scale, area, hwnd, dark, still) = (s.window.scale, s.window.area, s.window.hwnd, cx.dark, !cx.settings.animations);
+        let room = Room { w: area.w / scale, h: area.h / scale, screen: s.screen, area, scale, open: s.open.value, hwnd };
+        let (mut again, mut region) = (false, None);
+        let (view, state) = (&mut s.view, &mut s.window.ui);
+        let surface = other.unwrap_or(&mut s.window.surface);
+        let drawn = surface.frame(scale, Some(behind), (area.x - screen.x, area.y - screen.y), |p| {
+            let mut ui = Ui::new(p, state, dt, dark, still);
+            ui.fade(room.open);
+            region = view.draw(&mut ui, cx, room);
+            again = ui.finish();
+        });
+        if let Err(e) = drawn { eprintln!("frame: {e:?}"); }
+        (region, again)
+    }
+
+    /// A picture of our windows over the wallpaper, with nothing of what is really open.
+    fn shoot(&mut self, area: Rect, file: &str) {
+        let Some((wall, screen)) = self.cx.screens.first().map(|x| (x.wall.clone(), x.info.area)) else { return };
+        let Ok(mut picture) = wall.pixels() else { return };
+        for s in &mut self.slots {
+            if !s.window.visible { continue; }
+            let Ok(mut surface) = Surface::offscreen(&self.cx.gpu, s.window.area.w as u32, s.window.area.h as u32) else { continue };
+            Self::paint(&mut self.cx, s, Some(&mut surface), &wall, screen, 0.001);
+            if let Ok(px) = surface.pixels() { crate::script::lay(&mut picture, &px, s.window.area); }
+        }
+        crate::script::save(&picture, area, file);
+    }
+
+    /// The live picture of a screen: Some(None) while the first one is awaited, None when there is none to be had.
+    fn see(&mut self, screen: usize) -> Option<Option<Rc<Backdrop>>> {
+        if host::on_stage() { return None; }
+        if !self.seeing.contains_key(&screen) {
+            let info = &self.cx.screens.get(screen)?.info;
+            let picture = Rc::new(Backdrop::new(&self.cx.gpu, info.area.w as u32, info.area.h as u32).ok()?);
+            let post = self.mail.post();
+            let capture = ScreenCapture::start(&self.cx.gpu, info.handle, move || post(Event::Seen)).ok()?;
+            self.seeing.insert(screen, Seeing { capture, picture, ready: false, since: Instant::now(), last_used: Instant::now() });
+        }
+        let s = self.seeing.get_mut(&screen)?;
+        s.last_used = Instant::now();
+        if s.capture.update(&s.picture) { s.ready = true; }
+        if s.ready { Some(Some(s.picture.clone())) } else if s.since.elapsed().as_millis() < 120 { Some(None) } else { None }
+    }
+
+    /// Shows or hides the words under the pointer.
+    fn tip(&mut self) {
+        let due = self.cx.tip.as_ref().is_some_and(|t| t.2.elapsed().as_millis() >= 500) && self.cx.open.iter().all(|p| *p != Panel::Menu);
+        let at = self.slots.iter().position(|s| s.role == Role::Tip);
+        if !due { if let Some(i) = at { self.slots[i].window.hide(); } return; }
+        let screen = self.cx.tip.as_ref().map_or(0, |t| t.1.screen);
+        let Some(area) = Tip::area(&self.cx, screen) else { return };
+        let i = match at {
+            Some(i) => i,
+            None => {
+                let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Tip", area, self.cx.screens[screen].info.scale, Kind::Passive, true) else { return };
+                window.hide_from_capture(true);
+                self.slots.push(Slot { role: Role::Tip, window, view: Box::new(Tip), screen, open: Spring::at(1.0), strip: None });
+                self.slots.len() - 1
+            }
+        };
+        let w = &mut self.slots[i].window;
+        if w.area != area { w.place(area); w.dirty = true; }
+        w.show();
+    }
+
+    // ---- What comes in ----
+
     fn raw(&mut self, raw: Raw) {
-        let find = |slots: &mut Vec<Slot>, h: isize| slots.iter().position(|s| s.window.hwnd == h);
+        let find = |slots: &Vec<Slot>, h: isize| slots.iter().position(|s| s.window.hwnd == h);
         match raw {
-            Raw::Pointer(h, p) => if let Some(i) = find(&mut self.slots, h) { let w = &mut self.slots[i].window; if w.ui.pointer(p) { w.dirty = true; } },
-            Raw::Other(_, WM_DISPLAYCHANGE | WM_DPICHANGED, ..) => { let _ = self.make_screens(); }
+            Raw::Pointer(h, p) => if let Some(i) = find(&self.slots, h) {
+                if self.slots[i].window.ui.pointer(p) { self.slots[i].window.dirty = true; }
+                if matches!(p, Pointer::Leave) { self.cx.tip = None; self.cx.preview_held &= self.slots[i].role != Role::Panel(Panel::Preview); self.redraw(); }
+                if matches!(p, Pointer::Down(..)) { self.cx.tip = None; }
+            },
+            Raw::Key(h, k) => if let Some(i) = find(&self.slots, h) {
+                let used = self.slots[i].view.key(k, &mut self.cx);
+                if !used && k.code == 0x1B && let Role::Panel(p) = self.slots[i].role { self.hide(p); }
+                if let Some(s) = self.slots.get_mut(i) { s.window.dirty = true; }
+            },
+            Raw::Char(h, c) => if let Some(i) = find(&self.slots, h) { self.slots[i].view.typed(c, &mut self.cx); self.slots[i].window.dirty = true; },
+            Raw::Focus(h, false) => if let Some(i) = find(&self.slots, h) && let Role::Panel(p) = self.slots[i].role && Self::kind(p) == Kind::Active {
+                // Gone to another window of ours (a menu over a panel) is not gone away.
+                let front = unsafe { GetForegroundWindow().0 as isize };
+                if find(&self.slots, front).is_none() { for p in self.cx.open.clone() { if Self::kind(p) == Kind::Active { self.hide(p); } } }
+                else if p == Panel::Menu && front != h { self.hide(p); }
+            },
+            Raw::Other(_, WM_HOTKEY, id, _) if Keys::is_ours(id) => self.keys_pressed(),
+            Raw::Other(h, m, w, l) if h == self.ear => self.heard(m, w, l),
             _ => {}
         }
     }
 
+    fn heard(&mut self, m: u32, w: usize, _: isize) {
+        match m {
+            WM_DISPLAYCHANGE | WM_DPICHANGED => { let _ = self.make_screens(); }
+            WM_SETTINGCHANGE if w == SPI_SETDESKWALLPAPER.0 as usize => self.read_wallpapers(),
+            m if m == host::taskbar_created() => {
+                // Explorer started anew: its taskbar is back, and it has forgotten the strips we reserved.
+                if let Some(t) = &self.taken { t.keep_hidden(); let _ = self.make_screens(); }
+            }
+            _ => {}
+        }
+    }
+
+    fn keys_pressed(&mut self) {
+        for k in zei_shell::keys::pending() {
+            let screen = self.cx.screen_in_use();
+            let at = self.cx.middle_of(screen);
+            let corner = self.cx.screens.get(screen).map_or(at, |s| At { screen, x: s.info.area.right() - 10.0, y: s.info.area.y + bar::HEIGHT * s.info.scale });
+            match k {
+                Key::Start | Key::Search => self.act(Action::Toggle(Panel::Launcher, at)),
+                Key::Control => self.act(Action::Toggle(Panel::Control, corner)),
+                Key::Centre => self.act(Action::Toggle(Panel::Centre, corner)),
+                Key::Clipboard => self.act(Action::Toggle(Panel::Clipboard, at)),
+                Key::Number { n, shift } => {
+                    let app = self.cx.settings.dock_pins.as_ref().and_then(|p| p.get(n as usize - 1)).cloned();
+                    if let Some(app) = app {
+                        let open: Vec<isize> = self.cx.windows.of(&app).map(|w| w.hwnd).collect();
+                        match open.as_slice() {
+                            [one, ..] if !shift => self.act(if open.len() == 1 && *one == self.cx.windows.active { Action::Minimize(*one) } else {
+                                let recent = self.cx.windows.recent.iter().rfind(|h| open.contains(h)).copied().unwrap_or(*one);
+                                Action::Activate(recent)
+                            }),
+                            _ => self.cx.launch(&app),
+                        }
+                    }
+                }
+                Key::Switch { back } => {
+                    if !self.cx.open.contains(&Panel::Switcher) {
+                        if !host::on_stage() { self.cx.windows.refresh(&self.cx.apps); }
+                        self.cx.switch = Switch::begin(&self.cx);
+                        if self.cx.switch.list.is_empty() { continue; }
+                        // Nothing in front (the desktop): the first window is the one to go to.
+                        if self.cx.switch.list.first() == Some(&self.cx.windows.active) || back { self.cx.switch.step(back); }
+                        let _ = self.show(Panel::Switcher, at);
+                    } else { self.cx.switch.step(back); }
+                    if let Some(i) = self.panel(Panel::Switcher) { self.slots[i].window.dirty = true; }
+                }
+                Key::SwitchEnd => if self.cx.open.contains(&Panel::Switcher) {
+                    let to = self.cx.switch.list.get(self.cx.switch.chosen).copied();
+                    self.hide(Panel::Switcher);
+                    if let Some(h) = to { wins::activate(h); }
+                },
+                Key::SwitchCancel => self.hide(Panel::Switcher),
+            }
+        }
+    }
+
     fn window_event(&mut self, event: u32, h: isize) {
+        if host::on_stage() { return; }
         if event == EVENT_SYSTEM_FOREGROUND { self.cx.windows.focus(h); self.redraw(); }
+        if event == EVENT_OBJECT_SHOW && let Some(t) = &self.taken && taskbar::bars().contains(&h) { t.keep_hidden(); }
         // Programs open and close windows in bursts; one look after it is enough.
         self.refresh_at.get_or_insert(Instant::now() + Duration::from_millis(40));
     }
 
     fn event(&mut self, e: Event) {
         match e {
+            Event::Seen => {
+                for s in &mut self.slots { if s.window.visible && s.role != Role::Bar && s.view.live(&self.cx) { s.window.dirty = true; } }
+                return;
+            }
+            Event::Keys => self.keys_pressed(),
+            Event::Services(_) => {}
             Event::Apps(list) => {
                 self.cx.apps = Apps::new(list);
                 self.cx.apps_ready = true;
                 self.cx.windows.forget_names();
                 if self.cx.settings.dock_pins.is_none() {
                     self.cx.settings.dock_pins = Some(apps::windows_pins(&self.cx.apps));
-                    self.cx.act(Action::Save);
+                    self.cx.save();
                 }
-                self.cx.windows.refresh(&self.cx.apps);
+                if host::on_stage() { crate::script::pretend_windows(&mut self.cx); } else { self.cx.windows.refresh(&self.cx.apps); self.look_around(); }
             }
             Event::Icon(key, px) => self.cx.got_icon(key, px),
             Event::Wallpaper(device, w, picture) => {
@@ -182,15 +542,26 @@ impl Program {
     }
 
     fn act(&mut self, a: Action) {
+        if std::env::var_os("ZL_SAY").is_some() && let Action::Toggle(p, at) | Action::Show(p, at) = &a { eprintln!("{p:?} at {} {} {}", at.screen, at.x, at.y); }
         match a {
+            // On the stage nothing of the real desktop is touched.
+            Action::Open(_) | Action::OpenAsAdmin(_) | Action::Reveal(_) | Action::Activate(_) | Action::Minimize(_) | Action::Maximize(_) | Action::Close(_) if host::on_stage() => {}
             Action::Open(target) => apps::open(&target, self.cx.elevated),
             Action::OpenAsAdmin(p) => apps::open_as_admin(&p),
             Action::Reveal(p) => apps::reveal(&p),
             Action::Activate(h) => wins::activate(h),
             Action::Minimize(h) => wins::minimize(h),
+            Action::Maximize(h) => wins::toggle_maximized(h),
             Action::Close(h) => wins::close(h),
+            Action::Show(p, at) => { let _ = self.show(p, at); }
+            Action::Toggle(p, at) => if self.cx.open.contains(&p) { self.hide(p); } else { let _ = self.show(p, at); },
+            Action::Hide(p) => self.hide(p),
+            Action::HideAll => for p in self.cx.open.clone() { self.hide(p); },
             Action::Save => self.save_at = Some(Instant::now() + Duration::from_millis(500)),
+            Action::Rebuild => { let _ = self.make_screens(); }
             Action::Quit => self.quit = true,
+            Action::Do(f) => { f(&mut self.cx); self.redraw(); }
         }
     }
 }
+

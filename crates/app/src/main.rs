@@ -2,12 +2,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod bar;
+mod clip_text;
 mod cx;
 mod dock;
+mod find;
 mod host;
 mod icons;
+mod launcher;
+mod menu;
+mod preview;
 mod script;
+mod services;
+mod switcher;
+mod time;
+mod tip;
 mod ui;
+mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,6 +26,9 @@ static ENGLISH: AtomicBool = AtomicBool::new(false);
 
 /// The text in the language in use.
 pub fn tr(turkish: &'static str, english: &'static str) -> &'static str { if ENGLISH.load(Ordering::Relaxed) { english } else { turkish } }
+
+pub fn english() -> bool { ENGLISH.load(Ordering::Relaxed) }
+pub fn set_english(on: bool) { ENGLISH.store(on, Ordering::Relaxed); }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

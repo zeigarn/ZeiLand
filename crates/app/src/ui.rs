@@ -137,6 +137,7 @@ impl<'a, 'b> Ui<'a, 'b> {
 
     pub fn mouse(&self) -> Vec2 { self.p.from_px(self.s.mouse) }
     pub fn inside(&self) -> bool { self.s.inside }
+    pub fn wheel(&self) -> f32 { self.s.wheel }
 
     /// A place that answers the pointer. Later ones lie on top of earlier ones.
     pub fn touch(&mut self, id: Id, r: Rect) -> Touch {

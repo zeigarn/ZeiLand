@@ -1,7 +1,9 @@
+use std::time::Instant;
+
 use zei_core::{motion::Feel, *};
 use zei_gfx::{Glass, Shape, TextStyle};
 
-use crate::{cx::{Action, Cx, Room, View}, ui::{Ui, id}};
+use crate::{cx::{Action, At, Cx, Panel, Room, View}, ui::{Ui, id}};
 
 #[derive(Clone, PartialEq, Debug)]
 enum Item { Own(&'static str), App(String), Line(u8) }
@@ -20,6 +22,9 @@ pub struct Dock {
     /// The item being carried and where its middle is.
     carried: Option<(String, Vec2)>,
     started: bool,
+    /// The program under the pointer since when, and since when there is none.
+    over: Option<(String, Instant)>,
+    left: Option<Instant>,
 }
 
 impl Dock {
@@ -54,6 +59,8 @@ impl Dock {
 }
 
 impl View for Dock {
+    fn live(&self, cx: &Cx) -> bool { cx.screens.iter().any(|s| s.covered) }
+
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let size = cx.settings.dock_size;
         let (gap, pad, margin) = ((size * 0.13).round(), (size * 0.17).round(), 8.0);
@@ -101,6 +108,7 @@ impl View for Dock {
 
         let mut x = x0;
         let mut label: Option<(String, f32, f32)> = None;
+        let mut over: Option<(String, At)> = None;
         let (ink, line) = (ui.ink(), ui.line_soft());
         let count = self.shown.len();
         for i in 0..count {
@@ -150,8 +158,10 @@ impl View for Dock {
             if t.hot && self.carried.is_none() {
                 let name = match &item { Item::App(a) => cx.app_name(a), Item::Own("own:apps") => crate::tr("Uygulamalar", "Apps").into(), Item::Own("own:downloads") => crate::tr("İndirilenler", "Downloads").into(), _ => crate::tr("Geri Dönüşüm Kutusu", "Recycle Bin").into() };
                 label = Some((name, x + cell / 2.0, r.y.min(floor - big)));
+                if let Some(a) = &app && !open.is_empty() && cx.settings.dock_previews && !cx.open.contains(&Panel::Menu) { over = Some((a.clone(), room.desktop(vec2(x + cell / 2.0, body.y - 6.0)))); }
             }
-            if t.click { self.click(&item, &open, cx); }
+            if t.right { crate::bar::item_menu(cx, app.as_deref(), &key, room.desktop(vec2(x + cell / 2.0, body.y - 8.0))); }
+            if t.click { self.over = None; cx.act(Action::Hide(Panel::Preview)); self.click(&item, &open, cx, room); }
             if t.middle && let Some(a) = &app { cx.launch(a); }
             if t.wheel != 0.0 && open.len() > 1 {
                 let now = open.iter().position(|h| *h == cx.windows.active).unwrap_or(0) as i32;
@@ -174,6 +184,26 @@ impl View for Dock {
             }
             if !ui.s.is_held() { self.carried = None; }
             ui.moving = true;
+        }
+
+        // Resting on a running program shows its windows; moving to the next one shows those at once.
+        let shown = cx.open.contains(&Panel::Preview);
+        match over {
+            Some((app, at)) => {
+                self.left = None;
+                if self.over.as_ref().is_none_or(|o| o.0 != app) { self.over = Some((app.clone(), Instant::now())); }
+                let waited = self.over.as_ref().map_or(0, |o| o.1.elapsed().as_millis() as u64);
+                if cx.preview.as_ref().is_some_and(|p| p.0 == app) && shown { label = None; }
+                else if shown && waited > 90 || waited > 420 { cx.preview = Some((app, at)); cx.act(Action::Show(Panel::Preview, at)); label = None; }
+                else { cx.redraw_in(if shown { 95 } else { 430 } - waited.min(90)); }
+            }
+            None => {
+                self.over = None;
+                if shown && !cx.preview_held {
+                    let since = *self.left.get_or_insert_with(Instant::now);
+                    if since.elapsed().as_millis() > 220 { cx.act(Action::Hide(Panel::Preview)); self.left = None; } else { cx.redraw_in(230); }
+                } else { self.left = None; }
+            }
         }
 
         // The name over the icon, on its own drop of glass.
@@ -212,7 +242,7 @@ fn draw_item(ui: &mut Ui, cx: &mut Cx, item: &Item, r: Rect, light: f32) {
 }
 
 impl Dock {
-    fn click(&mut self, item: &Item, open: &[isize], cx: &mut Cx) {
+    fn click(&mut self, item: &Item, open: &[isize], cx: &mut Cx, room: Room) {
         match item {
             Item::App(app) => match open {
                 [] => cx.launch(app),
@@ -226,6 +256,7 @@ impl Dock {
             },
             Item::Own("own:downloads") => cx.act(Action::Open("shell:Downloads".into())),
             Item::Own("own:bin") => cx.act(Action::Open("shell:RecycleBinFolder".into())),
+            Item::Own("own:apps") => { let at = cx.middle_of(room.screen); cx.act(Action::Toggle(Panel::Launcher, at)); }
             _ => {}
         }
     }

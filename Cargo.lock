@@ -236,6 +236,8 @@ dependencies = [
 name = "zei-content"
 version = "1.0.0-dev"
 dependencies = [
+ "serde",
+ "serde_json",
  "windows",
  "windows-core",
  "zei-core",

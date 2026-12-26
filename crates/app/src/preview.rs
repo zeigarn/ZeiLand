@@ -1,0 +1,76 @@
+//! The windows of a program, live, over its icon in the dock.
+use std::collections::HashMap;
+
+use zei_core::*;
+use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
+use zei_shell::{Screen, preview::Preview};
+
+use crate::{cx::{Action, At, Cx, Panel, Room, View}, ui::{Ui, id}, widgets::*};
+
+#[derive(Default)]
+pub struct PreviewView { app: String, live: HashMap<isize, Preview>, cells: Vec<(isize, Rect)>, size: Vec2 }
+
+const SIDE: f32 = 44.0;
+const HEAD: f32 = 32.0;
+
+impl View for PreviewView {
+    fn area(&mut self, cx: &mut Cx, screen: &Screen, at: At) -> Rect {
+        let Some((app, _)) = cx.preview.clone() else { return Rect::ZERO };
+        self.live.retain(|h, _| cx.windows.get(*h).is_some_and(|w| w.app == app));
+        let k = screen.scale;
+        let most = screen.area.w / k * 0.8;
+        let windows: Vec<isize> = cx.windows.of(&app).map(|w| w.hwnd).collect();
+        let n = windows.len().max(1) as f32;
+        let height = (150.0f32).min((most / n - 10.0) / 1.6).max(50.0);
+        let (pad, gap) = (12.0, 10.0);
+        let mut x = pad;
+        self.cells.clear();
+        for h in windows {
+            let r = zei_shell::windows::seen_rect(h);
+            let shape = if r.h > 40.0 && !cx.windows.get(h).is_some_and(|w| w.minimized) { (r.w / r.h).clamp(0.8, 1.9) } else { 1.6 };
+            let w = (height * shape).max(150.0);
+            self.cells.push((h, rect(x, pad, w, HEAD + height)));
+            x += w + gap;
+        }
+        self.app = app;
+        self.size = vec2(x - gap + pad, height + HEAD + pad * 2.0);
+        let (w, h) = ((self.size.x + SIDE * 2.0) * k, (self.size.y + SIDE * 2.0) * k);
+        let left = (at.x - w / 2.0).clamp(screen.area.x - (SIDE - 8.0) * k, screen.area.right() - w + (SIDE - 8.0) * k);
+        rect(left.round(), (at.y - h + SIDE * k).round(), w.round(), h.round())
+    }
+
+    fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
+        let body = room.all().inset(SIDE);
+        cx.preview_held = ui.inside();
+        ui.zoom(vec2(body.cx(), body.bottom()), 0.94 + 0.06 * room.open);
+        let g = panel_glass(ui, cx, body, 22.0);
+        ui.glass(&g);
+        for (h, cell) in self.cells.clone() {
+            let Some(w) = cx.windows.get(h).cloned() else { continue };
+            let mut place = cell.offset(body.x, body.y);
+            let whole = place.inset(-5.0);
+            let head = place.cut_top(HEAD);
+            let t = row(ui, id(("pv", h)), whole, h == cx.windows.active);
+            let ink = ui.ink();
+            ui.text(&w.title, rect(head.x + 4.0, head.y, head.w - 34.0, head.h - 4.0), &TextStyle::new(12.5, 550).color(ink));
+            if plain_button(ui, id(("pv x", h)), vec2(head.right() - 11.0, head.cy() - 2.0), 14.0, icon::X, Face::IconBold).click { cx.act(Action::Close(h)); }
+            if !self.live.contains_key(&h) && let Some(p) = Preview::new(room.hwnd, h) { self.live.insert(h, p); }
+            // A shape inside the card that is the window's own, so nothing is stretched.
+            let fit = self.live.get(&h).and_then(|p| p.size()).map_or(place, |s| {
+                let k = (place.w / s.x).min(place.h / s.y);
+                Rect::centered(place.center(), s.x * k, s.y * k)
+            });
+            if w.minimized {
+                let c = ui.fill_soft();
+                ui.round(place, 10.0, c);
+                if let Some(img) = cx.icon(&w.app) { ui.image(&img, Rect::centered(place.center(), 52.0, 52.0), 0.9, 0.0); }
+            } else if let Some(p) = self.live.get_mut(&h) {
+                ui.glass(&Glass::hole(Shape::new(fit, 9.0)));
+                p.place(ui.to_px(fit), room.open);
+            }
+            if t.click { cx.act(Action::Hide(Panel::Preview)); cx.act(Action::Activate(h)); }
+            if t.middle { cx.act(Action::Close(h)); }
+        }
+        Some(rect(body.x - 20.0, body.y - 20.0, body.w + 40.0, body.h + 20.0 + SIDE))
+    }
+}

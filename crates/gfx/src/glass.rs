@@ -2,7 +2,7 @@ use windows::{
     Win32::Graphics::{Direct3D::*, Direct3D11::*},
     core::Result,
 };
-use zei_core::{Color, Rect, Vec2, WHITE};
+use zei_core::{BLACK, Color, Rect, Vec2, WHITE};
 
 use crate::{Backdrop, Gpu};
 
@@ -44,6 +44,8 @@ pub struct Glass {
     pub shadow_down: f32,
     pub inner: f32,
     pub glow: Option<(Vec2, f32, f32)>,
+    /// Not glass at all: takes away what was drawn before, so that what lies under our window shows (live previews).
+    pub cut: bool,
 }
 
 impl Glass {
@@ -54,7 +56,7 @@ impl Glass {
             tint: if dark { zei_core::rgb(0x16161A).alpha(0.30) } else { WHITE.alpha(0.30) },
             saturation: 1.45, brightness: if dark { 0.94 } else { 1.08 }, blur: 1.6, opacity: 1.0,
             bezel: 18.0, thickness: 26.0, dispersion: 0.10, rim: if dark { 0.62 } else { 0.85 }, rim_width: 1.5,
-            shadow: 0.30, shadow_soft: 26.0, shadow_down: 7.0, inner: 0.05, glow: None,
+            shadow: 0.30, shadow_soft: 26.0, shadow_down: 7.0, inner: 0.05, glow: None, cut: false,
         }
     }
     /// Panels with text on them: softer behind, so everything stays easy to read.
@@ -72,6 +74,9 @@ impl Glass {
             blur: 3.4, bezel: 10.0, thickness: 12.0, dispersion: 0.06, shadow: 0.14, shadow_soft: 12.0, shadow_down: 3.0,
             rim: if dark { 0.40 } else { 0.7 }, rim_width: 1.2, inner: 0.03, ..Glass::bar(shape, dark)
         }
+    }
+    pub fn hole(shape: Shape) -> Glass {
+        Glass { cut: true, tint: BLACK, blur: 0.0, thickness: 0.0, dispersion: 0.0, rim: 0.0, shadow: 0.0, inner: 0.0, ..Glass::bar(shape, true) }
     }
     pub fn with(mut self, shape: Shape) -> Glass { self.shapes.push(shape); self }
     pub fn blend(self, blend: f32) -> Glass { Glass { blend, ..self } }
@@ -105,6 +110,7 @@ pub(crate) struct GlassPipeline {
     blur_buffer: ID3D11Buffer,
     sampler: ID3D11SamplerState,
     over: ID3D11BlendState,
+    cut: ID3D11BlendState,
 }
 
 macro_rules! shader { ($name:literal) => { include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".cso")) }; }
@@ -135,11 +141,15 @@ impl GlassPipeline {
             };
             let mut over = None;
             d.CreateBlendState(&blend, Some(&mut over))?;
+            let mut cut = None;
+            blend.RenderTarget[0].SrcBlend = D3D11_BLEND_ZERO;
+            blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+            d.CreateBlendState(&blend, Some(&mut cut))?;
             Ok(GlassPipeline {
                 vs: vertex(shader!("glass_vs"))?, ps: pixel(shader!("glass_ps"))?,
                 blur_vs: vertex(shader!("blur_vs"))?, down: pixel(shader!("blur_down"))?, gauss: pixel(shader!("blur_gauss"))?,
                 buffer: buffer(size_of::<GlassBuffer>())?, blur_buffer: buffer(size_of::<BlurBuffer>())?,
-                sampler: sampler.unwrap(), over: over.unwrap(),
+                sampler: sampler.unwrap(), over: over.unwrap(), cut: cut.unwrap(),
             })
         }
     }
@@ -211,7 +221,7 @@ impl GlassPipeline {
         let ctx = &gpu.0.ctx;
         unsafe {
             self.bind(ctx, target, size.0, size.1);
-            ctx.OMSetBlendState(&self.over, None, u32::MAX);
+            ctx.OMSetBlendState(if g.cut { &self.cut } else { &self.over }, None, u32::MAX);
             ctx.UpdateSubresource(&self.buffer, 0, None, (&raw const b).cast(), 0, 0);
             ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             ctx.VSSetShader(&self.vs, None);

@@ -1,0 +1,34 @@
+//! Plain text on the clipboard, for our own text fields.
+use windows::Win32::{Foundation::*, System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT}};
+
+struct Open;
+impl Open { fn new() -> Option<Open> { (0..5).find_map(|_| unsafe { OpenClipboard(None).ok().map(|_| Open).or_else(|| { std::thread::sleep(std::time::Duration::from_millis(4)); None }) }) } }
+impl Drop for Open { fn drop(&mut self) { unsafe { let _ = CloseClipboard(); } } }
+
+pub fn get() -> Option<String> {
+    let _open = Open::new()?;
+    unsafe {
+        let h = HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0);
+        let p = GlobalLock(h) as *const u16;
+        if p.is_null() { return None; }
+        let max = GlobalSize(h) / 2;
+        let text = std::slice::from_raw_parts(p, max);
+        let s = String::from_utf16_lossy(&text[..text.iter().position(|c| *c == 0).unwrap_or(max)]);
+        let _ = GlobalUnlock(h);
+        Some(s)
+    }
+}
+
+pub fn set(s: &str) {
+    let Some(_open) = Open::new() else { return };
+    unsafe {
+        let wide: Vec<u16> = s.encode_utf16().chain([0]).collect();
+        let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) else { return };
+        let p = GlobalLock(h) as *mut u16;
+        if p.is_null() { return; }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+        let _ = GlobalUnlock(h);
+        let _ = EmptyClipboard();
+        let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(h.0)));
+    }
+}

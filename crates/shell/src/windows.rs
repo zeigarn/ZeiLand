@@ -235,3 +235,11 @@ pub fn full_screen() -> Option<isize> {
         (r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom && !is_cloaked(h)).then_some(m.0 as isize)
     }
 }
+
+/// Ends a program without asking it; unsaved work is lost.
+pub fn end_process(pid: u32) {
+    if pid == 0 || pid == std::process::id() { return; }
+    unsafe {
+        if let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) { let _ = TerminateProcess(p, 1); let _ = CloseHandle(p); }
+    }
+}

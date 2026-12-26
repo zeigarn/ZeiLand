@@ -1,22 +1,33 @@
 //! What every part of the program shares: the card, the settings, what is known about windows and programs, and the
 //! list of things to do that the parts write down for the program to carry out.
-use std::{collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, time::Instant};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, time::{Duration, Instant}};
 
-use zei_core::{Pixels, Rect, Settings, settings::Look};
+use zei_core::{Pixels, Rect, Settings, Vec2, settings::Look};
 use zei_gfx::{Backdrop, Gpu, Image};
-use zei_shell::{App, Apps, Screen, Windows, wallpaper::Wallpaper};
+use zei_shell::{App, Apps, Screen, Windows, tray::TrayIcon, wallpaper::Wallpaper};
 
-use crate::host::Wake;
+use crate::{host::{KeyPress, Wake}, menu::Menu};
 
 /// What other threads tell us.
 pub enum Event {
     Apps(Vec<App>),
     Icon(String, Option<Pixels>),
     Wallpaper(String, Wallpaper, Option<Pixels>),
+    /// The live picture of a screen has news.
+    Seen,
+    Keys,
+    Services(crate::services::News),
 }
 
+/// Windows that open over everything and close again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Panel { Launcher, Control, Centre, Clipboard, Switcher, Menu, Preview }
+
+/// Where a panel opens from, in pixels of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct At { pub screen: usize, pub x: f32, pub y: f32 }
+
 /// What the parts ask the program to do. Carried out after the frame, when nothing is borrowed.
-#[derive(Clone, Debug)]
 pub enum Action {
     /// Starts a program by its id, or opens a file, folder or address.
     Open(String),
@@ -24,16 +35,26 @@ pub enum Action {
     Reveal(PathBuf),
     Activate(isize),
     Minimize(isize),
+    Maximize(isize),
     Close(isize),
+    Show(Panel, At),
+    Toggle(Panel, At),
+    Hide(Panel),
+    HideAll,
     Save,
+    /// Settings changed that the windows themselves depend on.
+    Rebuild,
     Quit,
+    Do(Box<dyn FnOnce(&mut Cx)>),
 }
 
 pub struct ScreenState {
     pub info: Screen,
     pub wall: Rc<Backdrop>,
-    /// The wallpaper is bright here: dark letters read better on it.
+    /// The wallpaper is bright at the top: dark letters read better on the bar.
     pub bright_top: bool,
+    /// A program's window lies over the dock's place.
+    pub covered: bool,
 }
 
 pub struct Cx {
@@ -49,21 +70,37 @@ pub struct Cx {
     pub windows: Windows,
     pub launching: HashMap<String, Instant>,
     pub actions: Vec<Action>,
+    pub open: HashSet<Panel>,
+    pub menu: Option<Menu>,
+    /// The program whose windows the preview shows, and the middle of its icon.
+    pub preview: Option<(String, At)>,
+    /// The preview has the pointer: it must not close.
+    pub preview_held: bool,
+    pub tray: Vec<TrayIcon>,
+    pub switch: crate::switcher::Switch,
+    /// The words under the pointer, and since when it rests there.
+    pub tip: Option<(String, At, Instant)>,
+    pub services: crate::services::Services,
     icons: HashMap<String, Option<Image>>,
     asked: HashSet<String>,
     icon_thread: std::sync::mpsc::Sender<(String, String, bool)>,
     pub wake: Wake,
+    /// When the next frame is due even if nothing happens (a clock, a blinking cursor).
+    pub again: Option<Instant>,
 }
 
 impl Cx {
-    pub fn new(gpu: Gpu, settings: Settings, trying: bool, wake: Wake, post: impl Fn(Event) + Send + Clone + 'static) -> Cx {
+    pub fn new(gpu: Gpu, settings: Settings, trying: bool, wake: Wake, post: impl Fn(Event) + Send + Sync + Clone + 'static) -> Cx {
         let (icon_thread, wanted) = std::sync::mpsc::channel::<(String, String, bool)>();
+        let send = post.clone();
         zei_shell::util::worker("icons", move || {
-            while let Ok((key, source, tile)) = wanted.recv() { post(Event::Icon(key, crate::icons::load(&source, tile))); }
+            while let Ok((key, source, tile)) = wanted.recv() { send(Event::Icon(key, crate::icons::load(&source, tile))); }
         });
+        let services = crate::services::Services::start(&settings, trying, move |n| post(Event::Services(n)));
         let mut cx = Cx {
             gpu, settings, dark: true, elevated: false, trying, screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
-            launching: HashMap::new(), actions: vec![], icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake,
+            launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, preview: None, preview_held: false, tray: vec![], switch: Default::default(), tip: None, services,
+            icons: HashMap::new(), asked: HashSet::new(), icon_thread, wake, again: None,
         };
         cx.pick_theme(false);
         cx
@@ -73,49 +110,100 @@ impl Cx {
         self.dark = match self.settings.look { Look::Dark => true, Look::Light => false, Look::System => !windows_is_light };
     }
 
+    /// Asks for another frame in `ms`.
+    pub fn redraw_in(&mut self, ms: u64) {
+        let t = Instant::now() + Duration::from_millis(ms);
+        self.again = Some(self.again.map_or(t, |a| a.min(t)));
+    }
+
     /// A program's icon by its id or "path:…"; None until it has been read, which then draws the frame again.
     pub fn icon(&mut self, app: &str) -> Option<Image> {
-        let tile = self.settings.dock_tiles;
-        let key = format!("{}{app}", if tile { "t:" } else { "p:" });
+        let source = match self.apps.by_id(app) {
+            Some(a) => a.icon_of(),
+            None => app.strip_prefix("path:").map(str::to_owned).unwrap_or_else(|| format!(r"shell:AppsFolder\{app}")),
+        };
+        self.icon_from(app, source, self.settings.dock_tiles)
+    }
+    /// A file's or folder's icon, as it is.
+    pub fn file_icon(&mut self, path: &str) -> Option<Image> {
+        // One icon for all files of a kind, except those that have their own.
+        let kind = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let key = if matches!(kind.as_str(), "" | "exe" | "lnk" | "ico" | "url" | "scr") { path.to_owned() } else { format!("*.{kind}") };
+        self.icon_from(&key, path.to_owned(), false)
+    }
+    fn icon_from(&mut self, name: &str, source: String, tile: bool) -> Option<Image> {
+        let key = format!("{}{name}", if tile { "t:" } else { "p:" });
         if let Some(i) = self.icons.get(&key) { return i.clone(); }
-        if self.asked.insert(key.clone()) {
-            let source = match self.apps.by_id(app) {
-                Some(a) => a.icon_of(),
-                None => app.strip_prefix("path:").map(str::to_owned).unwrap_or_else(|| format!(r"shell:AppsFolder\{app}")),
-            };
-            let _ = self.icon_thread.send((key, source, tile));
-        }
+        if self.asked.insert(key.clone()) { let _ = self.icon_thread.send((key, source, tile)); }
         None
     }
     pub fn got_icon(&mut self, key: String, px: Option<Pixels>) {
         let image = px.and_then(|p| self.gpu.image(&p).ok());
         self.icons.insert(key, image);
     }
+    pub fn forget_icons(&mut self) { self.icons.clear(); self.asked.clear(); }
+
+    /// A picture kept by a name of the caller's; `make` is only called for a new name.
+    pub fn picture(&mut self, name: &str, make: impl FnOnce() -> Option<Pixels>) -> Option<Image> {
+        if let Some(i) = self.icons.get(name) { return i.clone(); }
+        let image = make().and_then(|p| self.gpu.image(&p).ok());
+        self.icons.insert(name.to_owned(), image.clone());
+        image
+    }
+    pub fn forget_pictures(&mut self, starting: &str) { self.icons.retain(|k, _| !k.starts_with(starting)); }
 
     pub fn app_name(&self, app: &str) -> String {
         self.apps.by_id(app).map(|a| a.name.clone()).or_else(|| self.windows.names.get(app).cloned())
             .or_else(|| self.windows.of(app).next().map(|w| w.title.clone())).unwrap_or_default()
     }
 
+    /// Says what the thing under the pointer is, if it stays there.
+    pub fn tip(&mut self, text: &str, at: At) {
+        let since = self.tip.take().filter(|t| t.0 == text).map_or_else(Instant::now, |t| t.2);
+        self.tip = Some((text.to_owned(), at, since));
+        self.redraw_in(520);
+    }
+
     pub fn act(&mut self, a: Action) { self.actions.push(a); }
+    pub fn save(&mut self) { self.act(Action::Save); }
 
     pub fn launch(&mut self, app: &str) {
         self.launching.insert(app.to_owned(), Instant::now());
         *self.settings.launches.entry(app.to_owned()).or_default() += 1;
         let target = self.apps.by_id(app).map(|a| a.open_with()).unwrap_or_else(|| app.strip_prefix("path:").unwrap_or(app).to_owned());
         self.act(Action::Open(target));
-        self.act(Action::Save);
+        self.save();
     }
 
     pub fn screen_of(&self, handle: isize) -> usize { self.screens.iter().position(|s| s.info.handle == handle).unwrap_or(0) }
+    /// The screen the user is working on: where the window in front is.
+    pub fn screen_in_use(&self) -> usize { self.windows.get(self.windows.active).map_or(0, |w| self.screen_of(w.screen)) }
+    pub fn middle_of(&self, screen: usize) -> At {
+        let a = self.screens.get(screen).map(|s| s.info.area).unwrap_or_default();
+        At { screen, x: a.cx(), y: a.cy() }
+    }
 }
 
-/// The size of a window in design units, for a view that is about to draw.
+/// The window a view is about to draw in: its size in design units, where it stands in pixels, how far it is open.
 #[derive(Clone, Copy, Debug)]
-pub struct Room { pub w: f32, pub h: f32, pub screen: usize }
+pub struct Room { pub w: f32, pub h: f32, pub screen: usize, pub area: Rect, pub scale: f32, pub open: f32, pub hwnd: isize }
+
+impl Room {
+    /// A point of the view in pixels of the desktop.
+    pub fn desktop(&self, p: Vec2) -> At { At { screen: self.screen, x: self.area.x + p.x * self.scale, y: self.area.y + p.y * self.scale } }
+    pub fn all(&self) -> Rect { zei_core::rect(0.0, 0.0, self.w, self.h) }
+}
 
 /// A part of the program that has a window of its own.
 pub trait View {
     /// Draws one frame. Returns the part (design units) that takes the pointer and is seen; None for all of it.
     fn draw(&mut self, ui: &mut crate::ui::Ui, cx: &mut Cx, room: Room) -> Option<Rect>;
+    /// For panels: where the window stands, in pixels of the desktop, when opened from `at`.
+    fn area(&mut self, _cx: &mut Cx, screen: &Screen, _at: At) -> Rect { screen.area }
+    fn opened(&mut self, _cx: &mut Cx) {}
+    /// Not handled (false): Escape closes the panel.
+    fn key(&mut self, _k: KeyPress, _cx: &mut Cx) -> bool { false }
+    fn typed(&mut self, _c: char, _cx: &mut Cx) {}
+    /// Its glass shows what is really behind it, not only the wallpaper.
+    fn live(&self, _cx: &Cx) -> bool { true }
 }

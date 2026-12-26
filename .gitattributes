@@ -1,0 +1,9 @@
+*.rs text eol=lf
+*.hlsl text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.py text eol=lf
+*.ttf binary
+*.png binary
+*.gif binary
+*.ico binary

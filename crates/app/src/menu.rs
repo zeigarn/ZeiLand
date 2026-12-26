@@ -1,0 +1,112 @@
+//! Menus: a small sheet of glass with lines to choose from.
+use zei_core::{motion::Feel, *};
+use zei_gfx::{Face, TextStyle};
+use zei_shell::Screen;
+
+use crate::{cx::{Action, At, Cx, Panel, Room, View}, host::KeyPress, ui::{Ui, id}, widgets::*};
+
+type Run = Box<dyn FnOnce(&mut Cx)>;
+
+pub enum Line {
+    Item { text: String, icon: Option<char>, checked: bool, red: bool, run: Option<Run> },
+    Head(String),
+    Rule,
+}
+
+#[derive(Default)]
+pub struct Menu { pub lines: Vec<Line>, /** Opens upwards from its point. */ pub up: bool }
+
+impl Menu {
+    pub fn new(up: bool) -> Menu { Menu { lines: vec![], up } }
+    pub fn item(mut self, icon: impl Into<Option<char>>, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
+        self.lines.push(Line::Item { text: text.into(), icon: icon.into(), checked: false, red: false, run: Some(Box::new(run)) });
+        self
+    }
+    pub fn check(mut self, on: bool, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
+        self.lines.push(Line::Item { text: text.into(), icon: None, checked: on, red: false, run: Some(Box::new(run)) });
+        self
+    }
+    pub fn danger(mut self, icon: impl Into<Option<char>>, text: impl Into<String>, run: impl FnOnce(&mut Cx) + 'static) -> Menu {
+        self.lines.push(Line::Item { text: text.into(), icon: icon.into(), checked: false, red: true, run: Some(Box::new(run)) });
+        self
+    }
+    pub fn head(mut self, text: impl Into<String>) -> Menu { self.lines.push(Line::Head(text.into())); self }
+    pub fn rule(mut self) -> Menu { if !matches!(self.lines.last(), None | Some(Line::Rule)) { self.lines.push(Line::Rule); } self }
+    pub fn when(self, yes: bool, add: impl FnOnce(Menu) -> Menu) -> Menu { if yes { add(self) } else { self } }
+    pub fn open(self, cx: &mut Cx, at: At) { cx.menu = Some(self); cx.act(Action::Show(Panel::Menu, at)); }
+}
+
+fn height(l: &Line) -> f32 { match l { Line::Item { .. } => 30.0, Line::Head(_) => 26.0, Line::Rule => 11.0 } }
+
+const SIDE: f32 = 44.0; // room for the shadow
+
+#[derive(Default)]
+pub struct MenuView { chosen: Option<usize>, w: f32 }
+
+impl View for MenuView {
+    fn area(&mut self, cx: &mut Cx, screen: &Screen, at: At) -> Rect {
+        self.chosen = None;
+        let Some(m) = &cx.menu else { return Rect::ZERO };
+        let style = TextStyle::new(13.5, 480);
+        let wide = m.lines.iter().map(|l| match l { Line::Item { text, .. } | Line::Head(text) => cx.gpu.measure(text, &style, 420.0).x, _ => 0.0 }).fold(150.0, f32::max);
+        self.w = (wide + 66.0).min(420.0);
+        let h = m.lines.iter().map(height).sum::<f32>() + 12.0;
+        let k = screen.scale;
+        let x = (at.x - self.w * k / 2.0).clamp(screen.area.x + 8.0 * k, screen.area.right() - (self.w + 8.0) * k);
+        let y = if m.up { at.y - h * k } else { at.y };
+        let y = y.clamp(screen.area.y + 8.0 * k, (screen.area.bottom() - (h + 8.0) * k).max(screen.area.y));
+        rect(x - SIDE * k, y - SIDE * k, (self.w + SIDE * 2.0) * k, (h + SIDE * 2.0) * k)
+    }
+
+    fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
+        let body = room.all().inset(SIDE);
+        let mut menu = cx.menu.take()?;
+        let k = 0.9 + 0.1 * room.open;
+        ui.zoom(vec2(body.cx(), if menu.up { body.bottom() } else { body.y }), k);
+        let g = panel_glass(ui, cx, body, 16.0);
+        ui.glass(&g);
+        let mut y = body.y + 6.0;
+        let mut run = None;
+        for (i, l) in menu.lines.iter_mut().enumerate() {
+            let r = rect(body.x + 6.0, y, body.w - 12.0, height(l));
+            y += r.h;
+            match l {
+                Line::Rule => { let c = ui.line_soft(); ui.fill(rect(r.x + 10.0, r.cy() - 0.5, r.w - 20.0, 1.0), c); }
+                Line::Head(t) => heading(ui, t, r.inset_xy(12.0, 0.0)),
+                Line::Item { text, icon, checked, red, run: job } => {
+                    let key = id(("menu", i));
+                    let t = ui.touch(key, r);
+                    if t.hot && ui.s.inside { self.chosen = Some(i); }
+                    let on = ui.spring(key, (self.chosen == Some(i)) as u8 as f32, Feel::new(0.10, 1.0));
+                    if on > 0.01 { ui.round(r, 10.0, if *red { RED } else { BLUE }.alpha(0.92 * on)); }
+                    let base = if *red { RED } else { ui.ink() };
+                    let ink = base.mix(WHITE, on);
+                    let glyph = if *checked { Some(zei_gfx::icon::CHECK) } else { *icon };
+                    if let Some(g) = glyph { ui.icon(g, vec2(r.x + 18.0, r.cy()), 15.0, ink, if *checked { Face::IconBold } else { Face::Icon }); }
+                    ui.text(text, rect(r.x + 34.0, r.y, r.w - 44.0, r.h), &TextStyle::new(13.5, 480).color(ink));
+                    if t.click { run = job.take(); }
+                }
+            }
+        }
+        if let Some(run) = run { cx.act(Action::Hide(Panel::Menu)); cx.act(Action::Do(run)); }
+        cx.menu = Some(menu);
+        Some(room.all())
+    }
+
+    fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
+        let Some(m) = &mut cx.menu else { return false };
+        let items: Vec<usize> = m.lines.iter().enumerate().filter(|(_, l)| matches!(l, Line::Item { .. })).map(|(i, _)| i).collect();
+        if items.is_empty() { return false; }
+        let now = self.chosen.and_then(|c| items.iter().position(|i| *i == c));
+        match k.code {
+            0x28 => self.chosen = Some(items[now.map_or(0, |n| (n + 1) % items.len())]),
+            0x26 => self.chosen = Some(items[now.map_or(items.len() - 1, |n| (n + items.len() - 1) % items.len())]),
+            0x0D | 0x20 => if let Some(Line::Item { run, .. }) = self.chosen.and_then(|c| m.lines.get_mut(c)) && let Some(run) = run.take() {
+                cx.act(Action::Hide(Panel::Menu));
+                cx.act(Action::Do(run));
+            },
+            _ => return false,
+        }
+        true
+    }
+}
