@@ -1,5 +1,5 @@
 // Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use zei_core::{motion::Feel, settings::Hide, *};
 use zei_gfx::{Glass, Shape, TextStyle};
@@ -16,6 +16,9 @@ impl Item {
 }
 
 struct Shown { item: Item, gone: bool }
+
+/// Two clicks on the same icon within this time are one.
+const TWICE: Duration = Duration::from_millis(450);
 
 /// What is a program, or leads to one.
 fn program(f: &std::path::Path) -> bool { f.extension().is_some_and(|e| ["exe", "lnk", "url"].iter().any(|x| e.eq_ignore_ascii_case(x))) }
@@ -38,6 +41,8 @@ pub struct Dock {
     left: Option<Instant>,
     /// The program clicked last: its windows are not shown while the pointer still rests on it.
     quiet: Option<String>,
+    /// The icon clicked last and when.
+    clicked: Option<(String, Instant)>,
     /// Where everything stood in the last frame.
     places: Vec<(Item, f32, f32)>,
 }
@@ -231,7 +236,11 @@ impl View for Dock {
             if t.right { crate::bar::item_menu(cx, app.as_deref(), &key, room.desktop(vec2(x + cell / 2.0, body.y - 8.0))); }
             // A press that slipped a little is a click, not an icon carried nowhere.
             let slipped = t.dropped && (mouse - ui.pressed_at()).length() < (size * 0.4).max(12.0);
-            if t.click || slipped { rests = app.clone(); (self.over, self.carried, self.quiet) = (None, None, app.clone()); cx.act(Action::Hide(Panel::Preview)); self.click(&item, &open, cx, room); }
+            if t.click || slipped {
+                rests = app.clone(); (self.over, self.carried, self.quiet) = (None, None, app.clone()); cx.act(Action::Hide(Panel::Preview));
+                // Many click twice out of habit: the second click would put the window away again, or open another.
+                if self.clicked.as_ref().is_none_or(|c| c.0 != key || c.1.elapsed() > TWICE) { self.clicked = Some((key.clone(), Instant::now())); self.click(&item, &open, cx, room); }
+            }
             if t.middle && let Some(a) = &app { if cx.settings.middle_closes && !open.is_empty() { for h in &open { cx.act(Action::Close(*h)); } } else { cx.launch(a); } }
             if t.wheel != 0.0 && open.len() > 1 {
                 let now = open.iter().position(|h| *h == cx.windows.active).unwrap_or(0) as i32;
