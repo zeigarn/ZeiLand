@@ -181,10 +181,10 @@ fn understood(cx: &mut Cx, q: &str, hits: &mut Vec<Hit>) {
     if q.contains(' ') {
         let now = crate::agenda::now();
         let e = when::quick_add(q, now, turkish);
-        if let Some(s) = e.start && !e.title.is_empty() {
+        if let Some(s) = e.start && !e.name().is_empty() {
             let day = s.date.near(now.date, turkish);
             let time = if e.all_day { String::new() } else { format!(" {}", s.clock(true)) };
-            hits.push(Hit { title: e.title, sub: format!("{} · {day}{time}", if e.all_day { tr("Görev ekle", "Add task") } else { tr("Takvime ekle", "Add to calendar") }), face: Face::Glyph(icon::CALENDAR_DOTS, rgb(0xFF453A)), group: Group::Actions, score: 60.0, run: Run::Task(q.into()) });
+            hits.push(Hit { title: e.name().to_owned(), sub: format!("{} · {day}{time}", if e.is_task() { tr("Görev ekle", "Add task") } else { tr("Takvime ekle", "Add to calendar") }), face: Face::Glyph(icon::CALENDAR_DOTS, rgb(0xFF453A)), group: Group::Actions, score: 60.0, run: Run::Task(q.into()) });
         }
     }
     for (s, p) in pages::find(q, turkish, 4) {

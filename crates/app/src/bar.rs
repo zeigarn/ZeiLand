@@ -41,10 +41,12 @@ impl View for Bar {
     fn files(&mut self, _: Vec2, files: Vec<std::path::PathBuf>, cx: &mut Cx) { crate::shelf::add(cx, files); }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
-        let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !cx.settings.bar_glass && !cx.screens[room.screen].full;
+        // Over a page, a film or a window that reaches up here there is no telling what is behind the letters.
+        let ground = cx.settings.bar_glass || cx.screens.get(room.screen).is_some_and(|s| s.full) || cx.topped == Some(room.screen);
+        let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !ground;
         let ink = if bright { Ink { main: INK, shade: CREAM.alpha(0.25) } } else { Ink { main: CREAM, shade: BLACK.alpha(0.38) } };
         // Out of the way when the user wants it so; the highest line of the screen brings it back.
-        let (full, out) = cx.screens.get(room.screen).map_or((false, false), |s| (s.full, s.bar_out));
+        let out = cx.screens.get(room.screen).is_some_and(|s| s.bar_out);
         let busy = out || ui.inside() || [Panel::Menu, Panel::Control, Panel::Centre].iter().any(|p| cx.open.contains(p));
         if busy || cx.bar_hides() == settings::Hide::Never { self.rest = None; }
         let hidden = cx.bar_hides() != settings::Hide::Never && !busy && { let ms = self.rest.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() as u64; if ms < 600 { cx.redraw_in(610 - ms); } ms >= 600 };
@@ -52,13 +54,15 @@ impl View for Bar {
         if away > 0.995 && hidden { return Some(rect(0.0, 0.0, room.w, 2.0)); }
         let away = away.max(1.0 - room.open);
         if away > 0.001 { ui.translate(0.0, -away * (HEIGHT + 6.0)); }
-        // Over a page or a film there is no telling what is behind the letters.
-        if cx.settings.bar_glass || full {
+        if ground {
             let dark = ui.dark;
             ui.glass(&Glass { rim: 0.0, thickness: 0.0, shadow: 0.16, shadow_soft: 10.0, shadow_down: 2.0, blur: 4.0, ..Glass::panel(Shape { rect: rect(-60.0, -60.0, room.w + 120.0, HEIGHT + 60.0), radius: 1.0, exponent: 2.0 }, dark) });
         }
         let y = HEIGHT / 2.0;
         let line = |x: f32, w: f32| rect(x, 0.0, w, HEIGHT);
+
+        // What the island covers is no place for anything.
+        let island = cx.island_span(room.screen).map(|s| ((s.0 - room.area.x) / room.scale - 6.0, (s.1 - room.area.x) / room.scale + 6.0));
 
         // ---- Left: our menu, the program in front ----
         let mut x = 10.0;
@@ -77,7 +81,8 @@ impl View for Bar {
         if self.app != name { self.app = name.clone(); }
         if cx.settings.bar_app_name {
             let style = TextStyle::new(13.5, 700);
-            let w = ui.measure(&name, &style).x.min(240.0) + 20.0;
+            let most = island.map_or(240.0, |i| (i.0 - x - 20.0).clamp(40.0, 240.0));
+            let w = ui.measure(&name, &style).x.min(most) + 20.0;
             let r = line(x, w);
             let t = spot(ui, "app", r, false);
             ink.text(ui, &name, rect(r.x + 10.0, 0.0, w - 18.0, HEIGHT), style);
@@ -85,13 +90,14 @@ impl View for Bar {
             x += w + 2.0;
             if let Some(w) = &front && w.title != name {
                 let style = TextStyle::new(13.0, 480);
-                let room_left = (room.w / 2.0 - 260.0 - x).max(0.0);
+                let room_left = (room.w / 2.0 - 260.0 - x).min(island.map_or(f32::MAX, |i| i.0 - x - 8.0)).max(0.0);
                 let wide = (ui.measure(&w.title, &style).x + 4.0).min(room_left);
                 if wide > 60.0 { ui.save(); ui.fade(0.82); ink.text(ui, &w.title, line(x + 4.0, wide), style); ui.restore(); }
             }
         }
 
-        // ---- Right, from the edge inwards ----
+        // ---- Right, from the edge inwards, as far as the island or what stands on the left ----
+        let limit = island.filter(|i| i.1 < room.w - 260.0).map_or(x + 12.0, |i| i.1.max(x + 12.0));
         let now = time::now();
         cx.redraw_in(now.ms_to_next(cx.settings.bar_seconds));
         let mut x = room.w - 10.0;
@@ -146,7 +152,10 @@ impl View for Bar {
             crate::services::reorder(&mut all, &signs.iter().map(|s| s.0.key).collect::<Vec<_>>());
             cx.settings.bar_order = all.iter().map(|s| s.to_string()).collect();
         }
+        let arrow = if cx.tray.is_empty() { 0.0 } else { 27.0 };
         for (s, w) in signs {
+            // On a small screen those farthest from the clock have no room; the user puts them in order.
+            if x - w < limit + arrow && self.moved.is_none() { continue; }
             let (slide, home) = (id(("bar slide", s.key)), x - w);
             let mine = self.moved.filter(|m| m.0 == s.key);
             // They glide only while one is moved and when it is let go; a wider text moves its neighbours at once.
@@ -175,13 +184,16 @@ impl View for Bar {
         if !cx.tray.is_empty() {
             let icons = cx.tray.clone();
             let pinned = cx.settings.tray_pinned.clone();
+            // With no room for all of them they come as a list.
+            let fits = x - 26.0 - icons.len() as f32 * 28.0 >= limit;
+            self.all_tray &= fits;
             let r = line(x - 24.0, 24.0);
             let t = spot(ui, "more", r, self.all_tray);
             ui.call(id(("bar", "more")), tr("Gizli simgeler", "Hidden icons"));
             ui.is_on(id(("bar", "more")), self.all_tray);
             let turn = ui.spring(id("tray open"), self.all_tray as u8 as f32, Feel::SMOOTH);
-            ink.icon(ui, if self.all_tray { icon::CARET_RIGHT } else { icon::CARET_LEFT }, vec2(r.cx(), y), 11.0, Face::IconBold);
-            if t.click { self.all_tray = !self.all_tray; }
+            ink.icon(ui, if self.all_tray { icon::CARET_RIGHT } else if fits { icon::CARET_LEFT } else { icon::CARET_DOWN }, vec2(r.cx(), y), 11.0, Face::IconBold);
+            if t.click { if fits { self.all_tray = !self.all_tray; } else { tray_menu(cx); } }
             x -= 26.0;
             let right = x;
             for i in icons.iter().rev() {
@@ -189,6 +201,7 @@ impl View for Bar {
                 let on = if kept { 1.0 } else { turn };
                 if on < 0.02 { continue; }
                 let w = 28.0 * on;
+                if x - w < limit { break; }
                 let r = line(x - w, w);
                 let key = format!("tray {}", i.key);
                 let t = spot(ui, &key, r, false);
@@ -215,7 +228,7 @@ impl View for Bar {
             let (a, b) = (room.desktop(vec2(x.min(right - 28.0), 0.0)), room.desktop(vec2(right, HEIGHT)));
             cx.tray_place = rect(a.x, a.y, b.x - a.x, b.y - a.y);
         }
-        Some(rect(0.0, 0.0, room.w, HEIGHT + if cx.settings.bar_glass || full { 10.0 } else { 0.0 }))
+        Some(rect(0.0, 0.0, room.w, HEIGHT + if ground { 10.0 } else { 0.0 }))
     }
 }
 

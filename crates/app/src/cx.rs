@@ -73,6 +73,8 @@ pub enum Action {
     Carry(isize),
     /// The island goes where the pointer is, along the top.
     MoveIsland,
+    /** The card does not draw: a copy that does without it. */
+    Soften,
     /// Starts again as administrator.
     Elevate,
     /// Starts again: the graphics card did.
@@ -257,6 +259,11 @@ impl Cx {
         if self.asked.insert(key.clone()) { let _ = self.icon_thread.send((key, source, dress)); }
         None
     }
+    /// Those that could not be read, once the list of programs is there or has changed: it may say where they are.
+    pub fn ask_icons_again(&mut self) {
+        let failed: Vec<String> = self.icons.iter().filter(|(k, v)| v.is_none() && (k.starts_with("t:") || k.starts_with("p:"))).map(|(k, _)| k.clone()).collect();
+        for k in failed { self.icons.remove(&k); self.asked.remove(&k); }
+    }
     pub fn got_icon(&mut self, key: String, px: Option<Pixels>) {
         let image = px.and_then(|p| self.gpu.image(&p).ok());
         self.icons.insert(key, image);
@@ -354,7 +361,8 @@ impl Cx {
 
     pub fn app_name(&self, app: &str) -> String {
         self.apps.by_id(app).map(|a| a.name.clone()).or_else(|| self.windows.names.get(app).cloned())
-            .or_else(|| self.windows.of(app).next().map(|w| w.title.clone())).unwrap_or_default()
+            
+            .or_else(|| self.windows.of(app).next().map(|w| w.title.clone())).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| name_in(app))
     }
 
     /// Says what the thing under the pointer is, if it stays there.
@@ -375,7 +383,7 @@ impl Cx {
         if self.settings.language != old.language { crate::set_english(match self.settings.language.as_deref() { Some(l) => l == "en", None => !crate::app::windows_speaks_turkish() }); }
         if self.settings.look != old.look || self.settings.accent != old.accent || self.settings.icon_dress != old.icon_dress || self.settings.letters != old.letters { self.pick_theme_again(); }
         if self.settings.scenes != old.scenes || self.settings.weather_place != old.weather_place { crate::scenes::changed(self); }
-        if rebuild { self.act(Action::Rebuild); }
+        if rebuild { self.act(Action::Rebuild); } else if (&self.settings.cards, self.settings.show_cards) != (&old.cards, old.show_cards) { self.act(Action::Cards); }
         self.save();
     }
 
@@ -383,6 +391,24 @@ impl Cx {
     /// Without them ZeiLand is the island alone.
     pub fn has_bars(&self) -> bool { self.standing || self.trying }
     pub fn has_bar(&self) -> bool { self.settings.bar && self.has_bars() }
+
+    /// The screen the island is on, and where its middle stands there in pixels of the desktop.
+    pub fn island_home(&self) -> Option<(usize, f32)> {
+        let s = &self.settings;
+        let i = s.island_monitor.as_ref().and_then(|m| self.screens.iter().position(|x| &x.info.device == m)).unwrap_or(0);
+        let info = &self.screens.get(i)?.info;
+        Some((i, info.area.x + zei_core::within(info.area.w * s.island_position, 120.0 * info.scale, info.area.w - 120.0 * info.scale)))
+    }
+
+    /// From where to where the island at rest covers the bar of a screen, in pixels of the desktop. As wide as it may
+    /// become with what is there now, so that the signs beside it do not come and go with every song.
+    pub fn island_span(&self, screen: usize) -> Option<(f32, f32)> {
+        let (s, v) = (&self.settings, &self.services);
+        let (_, x) = self.island_home().filter(|h| h.0 == screen)?;
+        let busy = v.player.is_some() && s.show_media || v.timer.is_some() || v.privacy.call.is_some() && s.show_calls || !s.shelf.is_empty();
+        let half = if busy { 152.0 } else { 50.0 } * s.island_scale * self.screens.get(screen)?.info.scale;
+        Some((x - half, x + half))
+    }
 
     /// How dock and bar keep out of the way, scenes included.
     pub fn dock_hides(&self) -> zei_core::settings::Hide { if crate::scenes::aside(self) { zei_core::settings::Hide::Always } else { self.settings.dock_hide } }
@@ -435,4 +461,24 @@ pub trait View {
     fn live(&self, _cx: &Cx) -> bool { true }
     /// Stays open when the user clicks somewhere else.
     fn stays(&self) -> bool { false }
+}
+
+/// A name for a program that is not there any more, out of what it was known by: "path:C:\…\Spotify.exe" or
+/// "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".
+fn name_in(app: &str) -> String {
+    let file = app.strip_prefix("path:").unwrap_or(app);
+    let file = file.rsplit(['\\', '/']).next().unwrap_or(file);
+    let short = file.len().checked_sub(4).filter(|n| file.is_char_boundary(*n) && file[*n..].eq_ignore_ascii_case(".exe")).map_or(file, |n| &file[..n]);
+    // Of a package the part between the maker and the number.
+    let package = short.split('_').next().filter(|_| short.contains('!')).map(|p| p.split_once('.').map_or(p, |x| x.1)).unwrap_or(short);
+    let mut c = package.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_of_the_gone() {
+        for (id, name) in [(r"path:C:\Program Files\X\some game.exe", "Some game"), ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "SpotifyMusic"), ("Chrome", "Chrome"), ("", ""), ("ı.exe", "I"), ("exe", "Exe")] { assert_eq!(super::name_in(id), name); }
+    }
 }

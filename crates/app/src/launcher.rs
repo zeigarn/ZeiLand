@@ -32,8 +32,11 @@ impl Launcher {
             self.chosen = self.chosen.min(self.signs.len().saturating_sub(1));
             return;
         }
+        // Files are found a moment later and come in between: the line that was chosen stays chosen.
+        let kept = (q == self.asked && self.chosen > 0).then(|| self.hits.get(self.chosen).map(|h| (h.group, h.title.clone(), h.sub.clone()))).flatten();
         self.hits = find::search(cx, &q, self.mode);
         if q != self.asked { self.chosen = 0; self.asked = q; }
+        else if let Some(k) = kept && let Some(i) = self.hits.iter().position(|h| h.group == k.0 && h.title == k.1 && h.sub == k.2) { self.chosen = i; }
         self.chosen = self.chosen.min(self.hits.len().saturating_sub(1));
     }
     fn take(&self, cx: &mut Cx, s: &'static zei_brain::symbols::Symbol, copy: bool) {
@@ -148,7 +151,7 @@ impl View for Launcher {
         let mut inner = rect(field.x + 54.0, field.y, field.w - 74.0, field.h);
         if self.mode != Mode::All {
             let name = modes.iter().find(|m| m.0 == self.mode).map_or("", |m| m.2);
-            let st = TextStyle::new(13.0, 600).color(CREAM).center();
+            let st = TextStyle::new(13.0, 600).color(ink_on(accent())).center();
             let w = ui.measure(name, &st).x + 20.0;
             let chip = rect(inner.x, field.cy() - 13.0, w, 26.0);
             ui.round(chip, 13.0, accent());

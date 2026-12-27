@@ -146,8 +146,8 @@ impl View for LookView {
         let want = match &look.what {
             What::Picture(p) => fit(p.w / room.scale, p.h / room.scale),
             What::Film(f) => match f.size() { Some((w, h)) => fit((w as f32).max(960.0), h as f32 * (w as f32).max(960.0) / w as f32), None => vec2(560.0, 300.0) },
-            What::Words(lines) => vec2((ui.measure(&"0".repeat(COLUMNS), &mono).x + 60.0).min(most.x), (lines.len() as f32 * 19.0 + 36.0).clamp(200.0, most.y)),
-            What::Names(list, _) => vec2(600.0, (list.len() as f32 * 30.0 + 24.0).clamp(140.0, most.y * 0.86)),
+            What::Words(lines) => vec2((ui.measure(&"0".repeat(COLUMNS), &mono).x + 60.0).min(most.x), within(lines.len() as f32 * 19.0 + 36.0, 200.0, most.y)),
+            What::Names(list, _) => vec2(600.0, within(list.len() as f32 * 30.0 + 24.0, 140.0, most.y * 0.86)),
             What::Pages { .. } => vec2(900.0f32.min(most.x), most.y),
             What::Reading | What::Thing => vec2(560.0, 230.0),
         };

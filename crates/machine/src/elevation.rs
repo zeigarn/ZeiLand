@@ -31,6 +31,18 @@ pub fn is_elevated() -> bool {
     })
 }
 
+/// Whether the user is an administrator working without the rights at the moment. On an account without them Windows
+/// would ask for somebody else's password, and the program would run as that person.
+pub fn can_elevate() -> bool {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() { return false; }
+        let token = Owned::new(token);
+        let (mut kind, mut size) = (TOKEN_ELEVATION_TYPE::default(), 0);
+        GetTokenInformation(*token, TokenElevationType, Some((&raw mut kind).cast()), size_of::<TOKEN_ELEVATION_TYPE>() as u32, &mut size).is_ok() && kind == TokenElevationTypeLimited
+    }
+}
+
 /// Starts a second, elevated copy of this program with `RESTART`; Windows asks the user first. `done` hears whether
 /// it started: then this copy should save and leave.
 pub fn restart_elevated(done: impl FnOnce(bool) + Send + 'static) {

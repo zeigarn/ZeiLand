@@ -27,6 +27,8 @@ pub struct Centre {
     undo: Option<(Undo, Instant)>,
     open: Vec<String>,
     notes_h: f32, day_h: f32, beside_h: f32,
+    /// How much height there is.
+    tall: f32,
     /// The widget being dragged, where it was taken, and whether that changed their order.
     dragged: Option<(u32, Vec2)>, sorted: bool,
     first: Option<u32>,
@@ -114,11 +116,14 @@ impl Centre {
     fn calendar(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect) -> f32 {
         let today = agenda::now().date;
         let day = self.day.unwrap_or(today);
-        let month = self.month.unwrap_or(today.first_of_month());
+        // On a low screen there is room for one week only, that of the chosen day.
+        let (week, low) = (self.tall < 560.0, self.tall < 660.0);
+        let month = if week { day.first_of_month() } else { self.month.unwrap_or(today.first_of_month()) };
         let first = *self.first.get_or_insert_with(first_day);
         let start = month.plus(-(((month.weekday() + 7 - first) % 7) as i64));
         let rows = ((month.days() - start.days()) as u32 + when::month_len(month.year(), month.month())).div_ceil(7);
-        let cell = vec2((r.w - 24.0) / 7.0, 35.0);
+        let (start, rows) = if week { (start.plus((day.days() - start.days()) as i64 / 7 * 7), 1) } else { (start, rows) };
+        let cell = vec2((r.w - 24.0) / 7.0, if low && !week { 30.0 } else { 35.0 });
         let h = ui.spring(id("month height"), 74.0 + rows as f32 * cell.y + 8.0, Feel::new(0.3, 0.95));
         let r = rect(r.x, r.y, r.w, h);
         Self::tile(ui, cx, r);
@@ -132,7 +137,7 @@ impl Centre {
         if plain_button(ui, id("month back"), vec2(r.right() - 54.0, r.y + 24.0), 14.0, icon::CARET_LEFT, Face::IconBold).click { go = -1; }
         if (away || day != today) && text_button(ui, id("today"), rect(r.right() - 136.0, r.y + 12.0, 64.0, 24.0), tr("Bugün", "Today"), None).click { self.day = None; self.month = None; }
         if back.wheel != 0.0 || ui.inside() && r.contains(ui.mouse()) && ui.wheel() != 0.0 { go = if ui.wheel() < 0.0 { 1 } else { -1 }; }
-        if go != 0 { self.month = Some(month.plus_months(go)); let k = id("month slide"); ui.spring(k, 0.0, Feel::new(0.32, 0.9)); ui.kick(k, go as f32 * 900.0); }
+        if go != 0 { if week { let d = day.plus(7 * go as i64); (self.day, self.month) = (Some(d), Some(d.first_of_month())); } else { self.month = Some(month.plus_months(go)); } let k = id("month slide"); ui.spring(k, 0.0, Feel::new(0.32, 0.9)); ui.kick(k, go as f32 * 900.0); }
         let slide = ui.spring(id("month slide"), 0.0, Feel::new(0.32, 0.9)).clamp(-60.0, 60.0);
         for i in 0..7 { ui.text(when::day_short((first + i) % 7, turkish()), rect(r.x + 12.0 + i as f32 * cell.x, r.y + 44.0, cell.x, 20.0), &TextStyle::new(11.0, 600).color(faint).center()); }
         let all = cx.agenda.between(start, start.plus(41));
@@ -169,7 +174,8 @@ impl Centre {
         let mut e = when::quick_add(&text, now, turkish());
         // Without a day it is meant for the one that is chosen.
         if let Some(d) = self.day.filter(|d| *d != now.date) && e.start.is_none_or(|s| !s.date.eq(&d) && s.date == now.date) { e.start = Some(match e.start { Some(s) if !e.all_day => when::LocalTime::new(d, s.hour(), s.minute()), _ => { e.all_day = true; when::LocalTime::new(d, 0, 0) } }); }
-        let task = self.task.unwrap_or(e.start.is_none() || e.minutes.is_none() && e.all_day);
+        let task = self.task.unwrap_or(e.is_task());
+        if task { e.title = std::mem::take(&mut e.whole); }
         if !task && e.start.is_none() { e.start = Some(now.midnight()); e.all_day = true; }
         if !task && !e.all_day && e.minutes.is_none() { e.minutes = Some(60); }
         Some((e, task))
@@ -523,7 +529,12 @@ impl View for Centre {
         if ui.back(id("nothing"), room.all()).click { cx.act(Action::Hide(Panel::Centre)); }
         cx.redraw_in(crate::time::now().ms_to_next(false));
         let shift = |i: f32| (1.0 - room.open) * (20.0 + 14.0 * i);
-        let all = room.all().inset(SIDE);
+        let mut all = room.all().inset(SIDE);
+        ui.save();
+        // On a narrow screen the third column would lie beyond the edge: then everything is a little smaller.
+        let beyond = cx.screens.get(room.screen).map_or(0.0, |s| (s.info.area.x - room.area.x) / room.scale - SIDE + 8.0);
+        if beyond > 0.0 { let k = 1.0 - beyond / all.w; ui.zoom(vec2(all.right(), all.y), k); all.h /= k; }
+        self.tall = all.h;
         ui.save();
         ui.translate(shift(0.0), 0.0);
         let mut r = rect(all.right() - DAY, all.y, DAY, all.h);
@@ -549,6 +560,7 @@ impl View for Centre {
             self.beside(ui, cx, rect(all.right() - DAY * 2.0 - G * 2.0 - NOTES, all.y, DAY, all.h), room.screen, room.open);
             ui.restore();
         }
+        ui.restore();
         Some(room.all())
     }
 }

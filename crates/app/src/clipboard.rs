@@ -79,9 +79,10 @@ impl View for Shelf {
             0x0D if k.ctrl => if let Some(i) = self.list.get(self.chosen) { cx.services.copy_clip(i.id); cx.act(Action::Hide(Panel::Clipboard)); },
             0x09 if k.ctrl => { let at = KINDS.iter().position(|o| *o == self.only).unwrap_or(0); self.show_only(KINDS[(at + if k.shift { 4 } else { 1 }) % 5], cx); }
             0x0D => self.paste(cx, self.chosen, k.shift),
-            0x31..=0x39 if k.ctrl => self.paste(cx, (k.code - 0x31) as usize, k.shift),
+            // With Alt it is AltGr: a sign of the keyboard, # or [, on its way into the field.
+            0x31..=0x39 if k.ctrl && !k.alt => self.paste(cx, (k.code - 0x31) as usize, k.shift),
             0x2E => if let Some(i) = self.list.get(self.chosen) { cx.services.forget_clip(i.id); },
-            0x50 if k.ctrl => if let Some(i) = self.list.get(self.chosen) { cx.services.pin_clip(i.id, !i.pinned); },
+            0x50 if k.ctrl && !k.alt => if let Some(i) = self.list.get(self.chosen) { cx.services.pin_clip(i.id, !i.pinned); },
             0x1B if !self.field.is_empty() => { self.field.set(""); self.look(cx); }
             _ => { let used = self.field.key(k); if used { self.look(cx); } return used; }
         }

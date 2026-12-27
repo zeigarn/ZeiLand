@@ -239,6 +239,7 @@ pub fn start(target: &str, arguments: &str, elevated: bool) {
 
 /// Opens files with one program, as when they are dropped on its icon.
 pub fn open_with(app: &App, files: &[PathBuf], elevated: bool) {
+    if only_said(&app.id) { return; }
     let (id, target, files) = (app.id.clone(), app.target.clone(), files.to_vec());
     crate::util::worker("open with", move || unsafe {
         let program = target.filter(|t| t.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));

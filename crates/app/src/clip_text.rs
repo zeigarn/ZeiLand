@@ -8,6 +8,7 @@ impl Open { fn new() -> Option<Open> { (0..5).find_map(|_| unsafe { OpenClipboar
 impl Drop for Open { fn drop(&mut self) { unsafe { let _ = CloseClipboard(); } } }
 
 pub fn get() -> Option<String> {
+    if crate::host::on_stage() { return Some(OURS.with_borrow(Clone::clone)).filter(|s| !s.is_empty()); }
     let _open = Open::new()?;
     unsafe {
         let h = HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0);
@@ -31,6 +32,8 @@ pub fn is_ours(s: &str) -> bool { OURS.with_borrow(|o| !o.is_empty() && o == s) 
 
 fn put(s: &str, private: bool) {
     OURS.set(s.to_owned());
+    // A play on the stage leaves what the user has copied alone.
+    if crate::host::on_stage() { return; }
     let Some(_open) = Open::new() else { return };
     unsafe {
         let wide: Vec<u16> = s.encode_utf16().chain([0]).collect();

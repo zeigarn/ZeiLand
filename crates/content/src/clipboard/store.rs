@@ -29,7 +29,7 @@ pub enum Content {
 }
 
 /// The newest first. What is in `items` is on disk too, unless the disk refused.
-pub struct Store { folder: PathBuf, pub items: Vec<Arc<Item>>, pub limits: Limits, last: u64 }
+pub struct Store { folder: PathBuf, pub items: Vec<Arc<Item>>, pub limits: Limits, last: u64, /** There is an index that could not be read: it is laid aside before a new one is written. */ unread: std::cell::Cell<bool> }
 
 /// An item as the index has it.
 #[derive(Serialize, Deserialize)]
@@ -56,18 +56,28 @@ enum What { Text { text: String, #[serde(default)] styled: bool }, Long { styled
 impl Store {
     pub fn load(folder: PathBuf, limits: Limits) -> Store {
         let _ = fs::create_dir_all(&folder);
-        let mut store = Store { folder, items: vec![], limits, last: 0 };
-        let index = fs::read_to_string(store.folder.join("index.json"));
+        let mut store = Store { folder, items: vec![], limits, last: 0, unread: Default::default() };
+        // Right after signing in a virus scanner or a backup may hold it for a moment.
+        let index = patiently(|| fs::read_to_string(store.folder.join("index.json")));
         let lines = index.as_ref().ok().and_then(|t| zei_core::json(t)).and_then(|v| v["items"].as_array().cloned());
         match lines {
             // One that cannot be read costs only itself.
             Some(lines) => {
-                store.items = lines.into_iter().filter_map(|l| store.item(serde_json::from_value(l).ok()?)).collect();
+                let mut lost = false;
+                store.items = lines.into_iter().filter_map(|l| {
+                    let line: Line = serde_json::from_value(l).ok()?;
+                    let id = line.id;
+                    let item = store.item(line);
+                    lost |= item.is_none() && ["txt", "png"].iter().any(|e| store.path(id, e).exists());
+                    item
+                }).collect();
                 store.last = store.items.iter().map(|i| i.id).max().unwrap_or(0);
-                store.sweep();
+                // One whose file is there but could not be read may only have been out of reach: nothing is cleared away then.
+                if lost { store.unread.set(true); } else { store.sweep(); }
             }
             None => {
                 store.rescue();
+                store.unread.set(index.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound));
                 if index.is_ok() { store.save(); }
             }
         }
@@ -189,6 +199,7 @@ impl Store {
                 Kind::Files(files) => What::Files(files.iter().map(|f| f.to_string_lossy().into_owned()).collect()),
             },
         }).collect();
+        if self.unread.take() { let _ = fs::copy(self.folder.join("index.json"), self.folder.join("index.json.bad")); }
         if let Ok(text) = serde_json::to_vec(&serde_json::json!({ "version": 1, "items": lines })) { let _ = write(&self.folder.join("index.json"), &text); }
     }
 
@@ -196,7 +207,7 @@ impl Store {
         let id = line.id;
         let kind = match line.what {
             What::Text { text, styled } => Kind::Text { text: text.into(), styled },
-            What::Long { styled } => Kind::Text { text: fs::read_to_string(self.path(id, "txt")).ok()?.into(), styled },
+            What::Long { styled } => Kind::Text { text: patiently(|| fs::read_to_string(self.path(id, "txt"))).ok()?.into(), styled },
             What::Picture { w, h } => self.picture(id, w, h)?,
             What::Files(files) => Kind::Files(files.into_iter().map(PathBuf::from).collect()),
         };
@@ -247,6 +258,14 @@ impl Store {
         let known: HashSet<u64> = self.items.iter().map(|i| i.id).collect();
         for (id, ending) in self.files() { if !known.contains(&id) || ending.ends_with(".new") { let _ = fs::remove_file(self.path(id, &ending)); } }
     }
+}
+
+/// A file that is there but cannot be read at the moment is tried a few times.
+fn patiently<T>(read: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..11 {
+        match read() { Err(e) if e.kind() != std::io::ErrorKind::NotFound && e.kind() != std::io::ErrorKind::InvalidData => std::thread::sleep(std::time::Duration::from_millis(80)), r => return r }
+    }
+    read()
 }
 
 const ENDINGS: [&str; 5] = ["png", "small.png", "txt", "html", "rtf"];

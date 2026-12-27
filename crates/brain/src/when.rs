@@ -16,6 +16,16 @@ pub struct Entry {
     pub all_day: bool,
     pub minutes: Option<u32>,
     pub place: Option<String>,
+    /// The line without its date and time only. A task has neither a place nor a length: in its name both stay as they were typed.
+    pub whole: String,
+    /// "in 5 minutes": a time counted from now.
+    pub soon: bool,
+}
+
+impl Entry {
+    /// Something to do rather than something that takes its time. "Turn off the oven in 5 minutes" is to be said then, not before.
+    pub fn is_task(&self) -> bool { self.start.is_none() || self.minutes.is_none() && (self.all_day || self.soon && self.place.is_none()) }
+    pub fn name(&self) -> &str { if self.is_task() { &self.whole } else { &self.title } }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -708,10 +718,12 @@ pub fn quick_add(text: &str, now: LocalTime, turkish: bool) -> Entry {
     let time = clock.map(|(c, _)| settle(c, part, is_today)).or(part.map(|p| match p {
         Part::Morning => (9, 0, false), Part::Noon => (12, 0, false), Part::Afternoon => (14, 0, false), Part::Evening => (19, 0, false), Part::Night => (21, 0, false), Part::Midnight => (0, 0, true),
     }));
+    // "At 2 in the night", said at half past midnight, is in an hour and a half.
+    let time = time.map(|(h, m, next)| (h, m, next && !(is_today && LocalTime::new(today, h, m) > now)));
     let at = |date: Date, (h, m, next): (u32, u32, bool)| LocalTime::new(date.plus(next as i64), h, m);
     let coming = |w: u32| (w + 7 - today.weekday()) % 7;
     match (day, time) {
-        (Some(Day::Moment(m)), _) => out.start = Some(m),
+        (Some(Day::Moment(m)), _) => (out.start, out.soon) = (Some(m), true),
         (Some(Day::On(d)), Some(t)) => {
             let mut start = at(d, t);
             // "bugün 8'de" said at ten in the morning is eight in the evening.
@@ -733,6 +745,7 @@ pub fn quick_add(text: &str, now: LocalTime, turkish: bool) -> Entry {
         (None, None) => {}
     }
 
+    out.whole = r.title();
     // Several whole days have their length already.
     if out.minutes.is_some() {
     } else if let (Some((first, Some(second))), Some(start)) = (clock, out.start) {
@@ -959,6 +972,16 @@ mod tests {
             let e = quick_add(text, now(), true);
             assert_eq!((e.title.as_str(), e.start, e.minutes, &e.place), (text, None, None, &None));
         }
+        // Now is a Saturday morning in these tests; just after midnight the night is this one.
+        let late = LocalTime::new(now().date, 0, 30);
+        for (text, hours) in [("gece 2'de ilaç", 2), ("bu gece 2'de ilaç", 2), ("gece 11'de ilaç", 23)] { assert_eq!(quick_add(text, late, true).start, Some(LocalTime::new(now().date, hours, 0)), "{text}"); }
+        // What only an entry has a place for is not taken out of a task.
+        for (text, name) in [("Ankara'da otel bak", "Ankara'da otel bak"), ("5m kablo al", "5m kablo al"), ("2 saat ders çalış", "2 saat ders çalış"), ("5 dk sonra fırını kapat", "fırını kapat"), ("yarın Kadıköy'de kira öde", "Kadıköy'de kira öde")] {
+            let e = quick_add(text, now(), true);
+            assert!(e.is_task() && e.name() == name, "{text}: {e:?}");
+        }
+        let e = quick_add("yarın 15'te Kadıköy'de dişçi 45 dk", now(), true);
+        assert!(!e.is_task() && e.name() == "dişçi", "{e:?}");
         let e = quick_add("  çok   boşluklu  iş ", now(), true);
         assert_eq!((e.title.as_str(), e.start), ("çok boşluklu iş", None));
     }

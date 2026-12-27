@@ -13,6 +13,7 @@ pub fn folder(title: &str, done: impl FnOnce(Option<PathBuf>) + Send + 'static) 
 pub fn save(title: &str, kind: &'static str, name: String, done: impl FnOnce(Option<PathBuf>) + Send + 'static) { ask(title, kind, Some(name), done); }
 
 fn ask(title: &str, kind: &'static str, save: Option<String>, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+    if crate::host::on_stage() { return done(None); }
     let title = HSTRING::from(title);
     zei_shell::util::worker("choose a file", move || {
         let ask = || -> windows::core::Result<PathBuf> { unsafe {

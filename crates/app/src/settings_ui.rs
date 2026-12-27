@@ -192,7 +192,7 @@ fn index<T: PartialEq>(all: &[T], v: &T) -> usize { all.iter().position(|a| a ==
 
 impl SettingsView {
     /// The page's own field takes what is typed; everywhere else it goes into the search.
-    fn types(&self) -> bool { !self.seeking && self.find.is_empty() && matches!(self.page, Page::Shortcuts | Page::Day | Page::Usage) }
+    fn types(&self) -> bool { !self.seeking && self.find.is_empty() && matches!(self.page, Page::Shortcuts | Page::Day | Page::Usage | Page::Windows) }
 
     fn general(&mut self, f: &mut Form, s: &mut Settings) {
         f.group(tr("Masaüstü", "Desktop"));
@@ -930,7 +930,7 @@ impl View for SettingsView {
         if k.code == 0x1B && (self.seeking || !self.find.is_empty()) { (self.find, self.seeking) = (Field::default(), false); return true; }
         if k.ctrl && k.code == 0x46 { self.seeking = true; return true; }
         if self.seeking { return self.find.key(k); }
-        if matches!(self.page, Page::Day | Page::Usage) && k.code == 0x0D { self.enter = true; return true; }
+        if matches!(self.page, Page::Day | Page::Usage | Page::Windows) && k.code == 0x0D { self.enter = true; return true; }
         self.types() && self.add.key(k)
     }
 

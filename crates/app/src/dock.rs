@@ -90,7 +90,10 @@ impl View for Dock {
     }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
-        let size = cx.settings.dock_size;
+        // With more in it than the screen is wide everything is a little smaller.
+        let (lines, icons) = self.shown.iter().filter(|s| !s.gone).fold((0.0, 0.0), |n, s| if matches!(s.item, Item::Line(_)) { (n.0 + 1.0, n.1) } else { (n.0, n.1 + 1.0) });
+        let fits = (room.w - 36.0) / (icons * 1.13 + lines * 0.28 + 0.34);
+        let size = ui.spring(id("dock size"), cx.settings.dock_size.min(fits.floor()).max(20.0), Feel::SMOOTH);
         let (gap, pad, margin) = ((size * 0.13).round(), (size * 0.17).round(), 8.0);
         let height = size + pad * 2.0;
         let floor = room.h - margin - pad; // where the icons stand

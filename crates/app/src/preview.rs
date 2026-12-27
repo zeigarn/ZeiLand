@@ -53,6 +53,9 @@ impl View for PreviewView {
         ui.zoom(vec2(body.cx(), body.bottom()), 0.94 + 0.06 * room.open);
         let g = panel_glass(ui, cx, body, 22.0);
         ui.glass(&g);
+        // One was closed: the others move together, and after the last there is nothing to show.
+        let left = self.cells.iter().filter(|c| cx.windows.get(c.0).is_some()).count();
+        if left < self.cells.len() { match cx.preview.clone().filter(|_| left > 0) { Some((_, at)) => cx.act(Action::Show(Panel::Preview, at)), None => cx.act(Action::Hide(Panel::Preview)) } }
         for (h, cell) in self.cells.clone() {
             let Some(w) = cx.windows.get(h).cloned() else { continue };
             let mut place = cell.offset(body.x, body.y);

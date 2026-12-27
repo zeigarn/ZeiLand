@@ -27,7 +27,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-MinVersion=10.0.17763
+; Windows 10 of 2020: older ones lack functions the program is linked with.
+MinVersion=10.0.19041
 WizardStyle=modern
 ShowLanguageDialog=no
 
@@ -82,17 +83,19 @@ Name: "{autoprograms}\ZeiLand"; Filename: "{app}\ZeiLand.exe"
 
 [Run]
 ; The app writes the logon task itself (same definition as its own "start with Windows" switch).
-Filename: "{app}\ZeiLand.exe"; Parameters: "--enable-autostart"; Flags: runhidden waituntilterminated; Tasks: autostart
+Filename: "{app}\ZeiLand.exe"; Parameters: "--enable-autostart"; Flags: runhidden waituntilterminated; Tasks: autostart; Check: not WizardSilent
 ; Unticked: remove a task left by an earlier install, so the choice here is what happens at sign-in.
-Filename: "{app}\ZeiLand.exe"; Parameters: "--disable-autostart"; Flags: runhidden waituntilterminated; Tasks: not autostart
+Filename: "{app}\ZeiLand.exe"; Parameters: "--disable-autostart"; Flags: runhidden waituntilterminated; Tasks: not autostart; Check: not WizardSilent
+; (An update runs silently and leaves the sign-in as the switch in the program has it since.)
 ; With the logon task, starting it runs the island elevated straight away; otherwise the app asks itself.
-Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""ZeiLand"""; Description: "{cm:LaunchApp}"; Flags: postinstall runhidden nowait; Tasks: autostart
-Filename: "{app}\ZeiLand.exe"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait runasoriginaluser; Tasks: not autostart
+Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""ZeiLand"""; Description: "{cm:LaunchApp}"; Flags: postinstall runhidden nowait; Check: StartsAtSignIn
+Filename: "{app}\ZeiLand.exe"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait runasoriginaluser; Check: not StartsAtSignIn
 
 ; The version before, and one that did not run here.
 [UninstallDelete]
 Type: files; Name: "{app}\ZeiLand.before.exe"
 Type: files; Name: "{app}\ZeiLand.failed.exe"
+Type: files; Name: "{app}\ZeiLand.failed.txt"
 
 ; Asked to end, it gives Windows' taskbar back itself. What still runs after that is stopped, and the taskbar is put back
 ; once more by hand: nobody may be left without one.
@@ -109,6 +112,14 @@ var
 function IsPawnIOInstalled: Boolean;
 begin
   Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PawnIO');
+end;
+
+{ The task is there: made just now, or by the switch in the program. }
+function StartsAtSignIn: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "ZeiLand"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
 { A running copy (possibly elevated) locks its files; stop it before copying the new ones. Asked first, so that it gives
@@ -148,16 +159,20 @@ begin
     begin
       DeleteFile(New);
       if RenameFile(Old, New) then
+      begin
+        { The one before reads this and does not fetch the same version again and again. }
+        SaveStringToFile(ExpandConstant('{app}\ZeiLand.failed.txt'), '{#AppVersion}', False);
         SuppressibleMsgBox(FmtMessage(CustomMessage('DoesNotRun'), [IntToStr(Code)]), mbError, MB_OK, IDOK);
+      end;
     end;
   end;
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('pawnio') then
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('pawnio') and not WizardSilent then
   begin
     WizardForm.StatusLabel.Caption := CustomMessage('InstallingPawnIO');
     { 3010: installed, Windows wants a restart before the driver can load. }
     if not Exec(ExpandConstant('{tmp}\PawnIO_setup.exe'), '-install -silent', '', SW_HIDE, ewWaitUntilTerminated, Code)
        or ((Code <> 0) and (Code <> 3010)) then
-      MsgBox(FmtMessage(CustomMessage('PawnIOFailed'), [IntToStr(Code)]), mbInformation, MB_OK)
+      SuppressibleMsgBox(FmtMessage(CustomMessage('PawnIOFailed'), [IntToStr(Code)]), mbInformation, MB_OK, IDOK)
     else if Code = 3010 then
       RestartNeeded := True;
   end;

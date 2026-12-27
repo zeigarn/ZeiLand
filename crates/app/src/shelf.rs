@@ -118,7 +118,7 @@ fn understood(text: &str, now: when::LocalTime, turkish: bool) -> Option<Hint> {
     if !(2..=14).contains(&words) { return None; }
     let e = when::quick_add(t, now, turkish);
     let s = e.start?;
-    let left = e.title.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count();
+    let left = e.name().split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count();
     (left > 0 && s >= now.midnight() && s.date <= now.date.plus(400) && (e.all_day || s > now)).then_some(Hint::Day(e))
 }
 
@@ -139,7 +139,7 @@ pub fn copied(cx: &mut Cx, item: &Item) {
             let Some(s) = e.start else { return };
             let when = format!("{}{}", s.date.near(agenda::now().date, turkish), if e.all_day { String::new() } else { format!(" {}", s.clock(true)) });
             let line = text.trim().to_owned();
-            Notice::long("hint", island::Face::Glyph(icon::CALENDAR_DOTS, RED), e.title).sub(when).seconds(6.0).button(tr("Takvime ekle", "Add to calendar"), move |cx| agenda::add_line(cx, &line))
+            Notice::long("hint", island::Face::Glyph(icon::CALENDAR_DOTS, RED), e.name()).sub(when).seconds(6.0).button(tr("Takvime ekle", "Add to calendar"), move |cx| agenda::add_line(cx, &line))
         }
         None => return,
     };

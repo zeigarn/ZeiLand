@@ -68,7 +68,6 @@ fn main() {
     if start::errands(&args) { return; }
     start::note_crashes();
     if let Err(e) = app::run(&args) {
-        eprintln!("ZeiLand: {e:?}");
-        std::process::exit(1);
+        start::cannot(&args, &format!("{e:?}"));
     }
 }

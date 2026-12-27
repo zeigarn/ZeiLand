@@ -136,6 +136,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_PAINT => { let mut p = PAINTSTRUCT::default(); BeginPaint(h, &mut p); let _ = EndPaint(h, &p); return LRESULT(0); }
             // What it points at is gone once we have answered.
             WM_COPYDATA => { if let Some(s) = crate::said::read(lp.0) { push(Raw::Said(s)); return LRESULT(1); } }
+            // Windows may end us as soon as we have answered: the taskbar has to be back by then.
+            WM_ENDSESSION if wp.0 != 0 => { zei_shell::taskbar::give_back(); push(Raw::Other(id, m, wp.0, lp.0)); return LRESULT(0); }
             WM_CLOSE => { push(Raw::Other(id, m, wp.0, lp.0)); return LRESULT(0); }
             _ => {
                 HEAR.with(|f| if let Ok(f) = f.try_borrow() && let Some((w, f)) = &*f && *w == id { f(m, wp.0, lp.0); });
@@ -203,7 +205,8 @@ impl Window {
                 Some(GetModuleHandleW(None)?.into()), None)?;
             // Windows shows a layered window only once this has been said.
             if kind == Kind::Ghost { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); }
-            let surface = Surface::window(gpu, h.0 as isize, area.w as u32, area.h as u32)?;
+            // Without something to draw on the window is of no use.
+            let surface = Surface::window(gpu, h.0 as isize, area.w as u32, area.h as u32).inspect_err(|_| { let _ = DestroyWindow(h); })?;
             Ok(Window { hwnd: h.0 as isize, surface, area, scale, ui: UiState::default(), visible: false, dirty: true, last: None, region: None })
         }
     }
@@ -215,7 +218,7 @@ impl Window {
         let resized = (area.w, area.h) != (self.area.w, self.area.h);
         self.area = area;
         unsafe { let _ = SetWindowPos(self.h(), None, area.x as i32, area.y as i32, area.w as i32, area.h as i32, SWP_NOZORDER | SWP_NOACTIVATE); }
-        if resized { let _ = self.surface.resize(area.w as u32, area.h as u32); self.dirty = true; }
+        if resized { if let Err(e) = self.surface.resize(area.w as u32, area.h as u32) { crate::start::jot(&format!("resize: {e}")); } self.dirty = true; }
     }
 
     pub fn show(&mut self) {

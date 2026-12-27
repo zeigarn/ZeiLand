@@ -187,7 +187,10 @@ impl Worker {
 }
 
 fn until_next(status: &Status) -> Duration {
-    match status { Status { state: State::Ready, .. } => INSTALL_RETRY, Status { checked: Some(_), .. } => CHECK_EVERY, _ => FIRST_CHECK }
+    match status {
+        // Refused: not asked for again every few minutes.
+        Status { error: Some(Failure::Denied), .. } => CHECK_EVERY, Status { state: State::Ready, .. } => INSTALL_RETRY, Status { checked: Some(_), .. } => CHECK_EVERY, _ => FIRST_CHECK,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

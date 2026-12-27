@@ -2,7 +2,7 @@
 //! What the day holds: the weather, calendars from the web, the user's own entries and tasks, and the bell for them.
 //! Asked for on the web are only the addresses the user gave (calendars), the place chosen (weather) and, once somebody
 //! turns money into another currency, the rates of the day.
-use std::{cell::{Cell, RefCell}, collections::HashMap, path::PathBuf, sync::Arc, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, path::PathBuf, sync::Arc, time::{Duration, Instant}};
 
 use windows::{Win32::{Foundation::SYSTEMTIME, Globalization::ucal_getWindowsTimeZoneID, System::Time::*}, core::PCWSTR};
 use zei_brain::{calc::Rates, ics::Calendar, tasks::Book, weather::{self, Forecast, Town}, when::{Date, LocalTime}};
@@ -40,6 +40,8 @@ pub struct Agenda {
     rung: LocalTime,
     /// When the next bell is to be looked for, unless something changes before.
     look: Cell<Option<Instant>>,
+    /// What was told of before it began, and so needs no word when it does.
+    told: HashSet<(i64, String)>,
 }
 
 /// One calendar of the web.
@@ -58,7 +60,7 @@ impl Agenda {
         let book = text.and_then(|t| Book::load(&t).ok()).unwrap_or_default();
         Agenda {
             post: Arc::new(post), file, book, damaged, forecast: None, place: None, ask_weather: None, got_weather: None, towns: vec![], towns_for: String::new(), calendars: HashMap::new(), order: vec![],
-            seen: RefCell::default(), next: None, rates: None, asked_rates: None, rung: now(), look: Cell::new(None),
+            seen: RefCell::default(), next: None, rates: None, asked_rates: None, rung: now(), look: Cell::new(None), told: HashSet::new(),
         }
     }
 
@@ -193,8 +195,12 @@ pub fn ring(cx: &mut Cx) -> Option<Instant> {
     cx.agenda.next = next_up(&coming, now);
     if cx.settings.remind_minutes.is_some() {
         for e in coming.iter().filter(|e| !e.all_day) {
-            let bell = e.start.plus(-before);
-            if bell <= since || bell > now { continue; }
+            // One that was added too late for the warning is told of as it begins.
+            let due = |t: LocalTime| t > since && t <= now;
+            let key = (e.start.seconds(), e.title.clone());
+            if !due(e.start.plus(-before)) && !(due(e.start) && !cx.agenda.told.contains(&key)) { continue; }
+            cx.agenda.told.retain(|t| t.0 > now.seconds() - 86_400);
+            cx.agenda.told.insert(key);
             let mut sub = format!("{} · {}", e.start.clock(true), e.start.from_now(now, !crate::english()));
             if !e.place.is_empty() && !e.place.starts_with("http") { sub = format!("{sub} · {}", e.place); }
             let mut n = Notice::long("event", Face::Glyph(icon::CALENDAR_DOTS, colour(e.from)), e.title.clone()).sub(sub).seconds(30.0);
@@ -207,7 +213,7 @@ pub fn ring(cx: &mut Cx) -> Option<Instant> {
     if rings && cx.settings.timer_sound { crate::services::chime(); }
 
     // The next bell: a task's time, an entry's beginning less the warning.
-    let next = cx.agenda.book.tasks.iter().filter(|t| !t.done && !t.all_day).filter_map(|t| t.due).chain(coming.iter().filter(|e| !e.all_day && cx.settings.remind_minutes.is_some()).map(|e| e.start.plus(-before))).filter(|t| *t > now).min();
+    let next = cx.agenda.book.tasks.iter().filter(|t| !t.done && !t.all_day).filter_map(|t| t.due).chain(coming.iter().filter(|e| !e.all_day && cx.settings.remind_minutes.is_some()).flat_map(|e| [e.start.plus(-before), e.start])).filter(|t| *t > now).min();
     let wait = next.map_or(3600, |t| (t.seconds() - now.seconds()).clamp(1, 3600));
     let next = Instant::now() + Duration::from_secs(wait.min(30) as u64) + Duration::from_millis(50);
     cx.agenda.look.set(Some(next));
@@ -217,10 +223,12 @@ pub fn ring(cx: &mut Cx) -> Option<Instant> {
 /// One typed line becomes a task or an entry, whichever it reads like.
 pub fn add_line(cx: &mut Cx, line: &str) {
     let mut e = zei_brain::when::quick_add(line, now(), !crate::english());
+    let task = e.is_task();
+    if task { e.title = std::mem::take(&mut e.whole); }
     let mut c = e.title.chars();
     e.title = c.next().map(|f| if f == 'i' && !crate::english() { 'İ'.to_string() } else { f.to_uppercase().collect() }).unwrap_or_default() + c.as_str();
     let (title, start) = (e.title.clone(), e.start);
-    if e.all_day || start.is_none() { cx.agenda.book.add(&title, start, e.all_day); } else { e.minutes.get_or_insert(60); cx.agenda.book.add_event(&e); }
+    if task { cx.agenda.book.add(&title, start, e.all_day); } else { e.minutes.get_or_insert(60); cx.agenda.book.add_event(&e); }
     cx.agenda.save();
     let when = start.map_or(String::new(), |s| format!("{}{}", s.date.near(now().date, !crate::english()), if e.all_day { String::new() } else { format!(" {}", s.clock(true)) }));
     cx.island.tell(Notice::long("added", Face::Glyph(icon::CHECK_CIRCLE, GREEN), title).sub(format!("{} {when}", tr("Eklendi ·", "Added ·"))));

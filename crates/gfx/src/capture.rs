@@ -26,6 +26,8 @@ pub struct ScreenCapture {
     session: GraphicsCaptureSession,
     size: SizeInt32,
     news: Arc<Mutex<News>>,
+    /// Windows draws a coloured frame around the screen for as long as this lives (Windows 10 cannot do without).
+    pub framed: bool,
 }
 
 impl ScreenCapture {
@@ -39,7 +41,7 @@ impl ScreenCapture {
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
             let session = pool.CreateCaptureSession(&item)?;
             let _ = session.SetIsCursorCaptureEnabled(false);
-            let _ = session.SetIsBorderRequired(false);
+            let framed = session.SetIsBorderRequired(false).is_err();
             // Behind blurred glass sixty pictures a second are plenty.
             let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 160_000 });
             let news = Arc::new(Mutex::new(News::default()));
@@ -59,7 +61,7 @@ impl ScreenCapture {
                 Ok(())
             }))?;
             session.StartCapture()?;
-            Ok(ScreenCapture { pool, session, size, news })
+            Ok(ScreenCapture { pool, session, size, news, framed })
         }
     }
 

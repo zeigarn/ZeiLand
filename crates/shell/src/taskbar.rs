@@ -42,24 +42,46 @@ fn set_hides_itself(on: bool) {
     if let Some(h) = main_bar() { message(ABM_SETSTATE, h, 0, RECT::default(), if on { ABS_AUTOHIDE } else { ABS_ALWAYSONTOP } as isize); }
 }
 
+/// What is written down: whether it hid itself before (nothing while Explorer had none yet), and whose note it is.
+fn noted(was: Option<bool>) -> String { format!("{}\n{}", match was { Some(true) => "auto-hide", Some(false) => "always", None => "unknown" }, std::process::id()) }
+/// What a note says. One of an older version has no owner.
+fn read_note(text: &str) -> (Option<bool>, Option<u32>) {
+    let mut lines = text.lines().map(str::trim);
+    (match lines.next() { Some("auto-hide") => Some(true), Some("unknown") => None, _ => Some(false) }, lines.next().and_then(|p| p.parse().ok()))
+}
+
+/// The note of the one that stands in now, for the moment Windows ends.
+static NOTE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+/// Gives the taskbar back at once: Windows is ending, and will not wait for the rest of us.
+pub fn give_back() { let note = NOTE.lock().unwrap_or_else(|e| e.into_inner()).take(); if let Some(n) = note { restore(&n); } }
+
 /// The taskbar is ours while this lives.
-pub struct Taken { note: PathBuf }
+pub struct Taken { note: PathBuf, was: Option<bool> }
 
 /// Hides the taskbar. `note` is where its state is kept; `program` this very program, started again as the guard.
 pub fn take(note: &Path, program: &Path) -> std::io::Result<Taken> {
     // A note left over from a crash already says what it was really like.
-    if !note.exists() {
-        if let Some(f) = note.parent() { fs::create_dir_all(f)?; }
-        fs::write(note, if hides_itself() { "auto-hide" } else { "always" })?;
-    }
+    let old = fs::read_to_string(note).ok().map(|t| read_note(&t).0);
+    if old.is_none() && let Some(f) = note.parent() { fs::create_dir_all(f)?; }
+    let was = old.flatten().or_else(|| main_bar().is_some().then(hides_itself));
+    // In our name from now on: the guard of the one before leaves it alone.
+    fs::write(note, noted(was))?;
     // Through a helper that ends at once, so that ending our whole family of processes does not end the guard.
     // One is enough, however often the user changes their mind.
     static GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !GUARDED.load(std::sync::atomic::Ordering::Relaxed) {
-        Command::new(program).args(["--guard-start", &std::process::id().to_string()]).arg(note).creation_flags(DETACHED).spawn()?.wait()?;
+        let helped = (|| {
+            let mut helper = Command::new(program).args(["--guard-start", &std::process::id().to_string()]).arg(note).creation_flags(DETACHED).spawn()?;
+            // It takes a moment; a virus scanner that looks at it first takes longer, but not for ever.
+            for _ in 0..500 { if let Some(end) = helper.try_wait()? { return if end.success() { Ok(()) } else { Err(std::io::Error::other("no guard")) }; } std::thread::sleep(std::time::Duration::from_millis(20)); }
+            Err(std::io::Error::other("the guard does not start"))
+        })();
+        // Without a guard it stays: a crash would leave the user with none.
+        if let Err(e) = helped { restore(note); return Err(e); }
         GUARDED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    let taken = Taken { note: note.to_owned() };
+    let taken = Taken { note: note.to_owned(), was };
+    *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some(note.to_owned());
     set_hides_itself(true); // gives its strip of the screen back to the windows
     taken.keep_hidden();
     Ok(taken)
@@ -68,24 +90,40 @@ pub fn take(note: &Path, program: &Path) -> std::io::Result<Taken> {
 impl Taken {
     /// Explorer shows the taskbar again now and then (a new screen, a restart of its own). Not waiting for it: it may be busy.
     pub fn keep_hidden(&self) {
+        // Given back already.
+        if NOTE.lock().unwrap_or_else(|e| e.into_inner()).is_none() { return; }
         for h in bars() { unsafe { if IsWindowVisible(hwnd(h)).as_bool() { let _ = ShowWindowAsync(hwnd(h), SW_HIDE); } } }
     }
 }
 
 impl Taken {
     /// Explorer has started anew and knows nothing of us.
-    pub fn again(&self) { set_hides_itself(true); self.keep_hidden(); }
+    pub fn again(&mut self) {
+        // Now that there is one it can be asked what it is like.
+        if self.was.is_none() && main_bar().is_some() { self.was = Some(hides_itself()); let _ = fs::write(&self.note, noted(self.was)); }
+        set_hides_itself(true);
+        self.keep_hidden();
+    }
 }
 
-impl Drop for Taken { fn drop(&mut self) { restore(&self.note); } }
+impl Drop for Taken {
+    fn drop(&mut self) {
+        // Somebody took the note away: it is given back all the same.
+        if NOTE.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() && !self.note.exists() { show(self.was); } else { restore(&self.note); }
+    }
+}
+
+fn show(was: Option<bool>) {
+    for h in bars() { unsafe { let _ = ShowWindowAsync(hwnd(h), SW_SHOWNA); } }
+    if let Some(was) = was { set_hides_itself(was); }
+}
 
 /// Puts the taskbar back as the note says. Harmless when there is nothing to do.
 pub fn restore(note: &Path) {
     let Ok(was) = fs::read_to_string(note) else { return };
     // Explorer is just starting anew: the note stays, for the guard or the next start.
     if main_bar().is_none() { return; }
-    for h in bars() { unsafe { let _ = ShowWindowAsync(hwnd(h), SW_SHOWNA); } }
-    set_hides_itself(was.trim() == "auto-hide");
+    show(read_note(&was).0);
     let _ = fs::remove_file(note);
 }
 
@@ -96,8 +134,8 @@ pub fn force_back(note: &Path) {
 }
 
 /// The guard's first half: starts the real one and ends.
-pub fn guard_start(program: &Path, pid: &str, note: &str) {
-    let _ = Command::new(program).args(["--guard", pid, note]).creation_flags(DETACHED).spawn();
+pub fn guard_start(program: &Path, pid: &str, note: &str) -> bool {
+    Command::new(program).args(["--guard", pid, note]).creation_flags(DETACHED).spawn().is_ok()
 }
 
 /// The guard: waits for the shell to end and puts the taskbar back; after a crash starts the shell again, unless it had
@@ -111,6 +149,8 @@ pub fn guard(program: &Path, pid: u32, note: &str) -> bool {
         let _ = GetExitCodeProcess(process, &mut code);
         let _ = CloseHandle(process);
     }
+    // The next copy (after a new driver, or as administrator) may stand there already, with a guard of its own.
+    if fs::read_to_string(note).is_ok_and(|t| read_note(&t).1.is_some_and(|p| p != pid)) { return false; }
     let left_open = Path::new(note).exists();
     for _ in 0..60 {
         restore(Path::new(note));
@@ -229,6 +269,25 @@ mod tests {
             STAND_IN.store(0, std::sync::atomic::Ordering::Relaxed);
             let _ = DestroyWindow(ours);
         }
+    }
+
+    #[test]
+    fn notes() {
+        for was in [Some(true), Some(false), None] { assert_eq!(read_note(&noted(was)), (was, Some(std::process::id()))); }
+        // As versions up to 1.2.4 wrote them.
+        assert_eq!((read_note("auto-hide"), read_note("always")), ((Some(true), None), (Some(false), None)));
+    }
+
+    /// The copy that ends (after a new driver, say) leaves the next one's note and taskbar alone.
+    #[test]
+    fn the_next_one_has_its_own_guard() {
+        let note = std::env::temp_dir().join(format!("zeiland-note-{}.txt", std::process::id()));
+        fs::write(&note, noted(Some(true))).unwrap();
+        let mut gone = Command::new("cmd.exe").args(["/d", "/c", "exit 5"]).creation_flags(0x0800_0000).spawn().unwrap();
+        let pid = gone.id();
+        gone.wait().unwrap();
+        assert!(!guard(Path::new("none.exe"), pid, note.to_str().unwrap()) && note.exists());
+        fs::remove_file(note).unwrap();
     }
 }
 

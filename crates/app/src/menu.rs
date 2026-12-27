@@ -52,17 +52,19 @@ fn height(l: &Line) -> f32 { match l { Line::Item { .. } => 30.0, Line::Head(_) 
 const SIDE: f32 = 44.0; // room for the shadow
 
 #[derive(Default)]
-pub struct MenuView { chosen: Option<usize>, w: f32 }
+pub struct MenuView { chosen: Option<usize>, w: f32, /** As high as its lines need. */ tall: f32, /** The keys chose: the line has to be seen. */ follow: bool, mouse: Option<Vec2>, fresh: bool }
 
 impl View for MenuView {
     fn area(&mut self, cx: &mut Cx, screen: &Screen, at: At) -> Rect {
-        self.chosen = None;
+        (self.chosen, self.follow, self.mouse, self.fresh) = (None, false, None, true);
         let Some(m) = &cx.menu else { return Rect::ZERO };
         let style = TextStyle::new(13.5, 480);
         let wide = m.lines.iter().map(|l| match l { Line::Item { text, .. } | Line::Head(text) => cx.gpu.measure(text, &style, 420.0).x, _ => 0.0 }).fold(150.0, f32::max);
         self.w = (wide + 66.0).min(420.0);
-        let h = m.lines.iter().map(height).sum::<f32>() + 12.0;
+        self.tall = m.lines.iter().map(height).sum::<f32>() + 12.0;
         let k = screen.scale;
+        // One with more lines than the screen has room for is scrolled.
+        let h = self.tall.min(screen.area.h / k - 16.0);
         let x = within(at.x - self.w * k / 2.0, screen.area.x + 8.0 * k, screen.area.right() - (self.w + 8.0) * k);
         let y = if m.up { at.y - h * k } else { at.y };
         let y = within(y, screen.area.y + 8.0 * k, screen.area.bottom() - (h + 8.0) * k);
@@ -76,7 +78,17 @@ impl View for MenuView {
         ui.zoom(vec2(body.cx(), if menu.up { body.bottom() } else { body.y }), k);
         let g = panel_glass(ui, cx, body, 16.0);
         ui.glass(&g);
-        let mut y = body.y + 6.0;
+        let (list, view) = (id("menu list"), rect(body.x, body.y + 6.0, body.w, body.h - 12.0));
+        let long = self.tall > body.h + 1.0;
+        // One that opens upwards begins at its end, where the pointer is.
+        if std::mem::take(&mut self.fresh) { let at = if menu.up { (self.tall - body.h).max(0.0) } else { 0.0 }; ui.s.scrolls.insert(list, at); ui.place(list, at); }
+        if std::mem::take(&mut self.follow) && long && let Some(c) = self.chosen {
+            scroll_to(ui, list, view.h, menu.lines[..c].iter().map(height).sum(), height(&menu.lines[c]));
+        }
+        let mut y = view.y - if long { scroll_begin(ui, list, view, self.tall - 12.0) } else { 0.0 };
+        // Only a pointer that moves chooses; one that rests on the menu leaves it to the keys.
+        let mouse = ui.mouse();
+        let moves = self.mouse.replace(mouse).is_none_or(|m| m != mouse) || ui.wheel() != 0.0;
         let mut run = None;
         for (i, l) in menu.lines.iter_mut().enumerate() {
             let r = rect(body.x + 6.0, y, body.w - 12.0, height(l));
@@ -87,7 +99,7 @@ impl View for MenuView {
                 Line::Item { text, icon, file, checked, red, run: job, second } => {
                     let key = id(("menu", i));
                     let t = ui.touch(key, r);
-                    if t.hot && ui.s.inside { self.chosen = Some(i); }
+                    if t.hot && ui.s.inside && moves { self.chosen = Some(i); }
                     let on = ui.spring(key, (self.chosen == Some(i)) as u8 as f32, Feel::new(0.10, 1.0));
                     if on > 0.01 { ui.round(r, 10.0, if *red { RED } else { accent() }.alpha(0.92 * on)); }
                     let base = if *red { RED } else { ui.ink() };
@@ -100,6 +112,7 @@ impl View for MenuView {
                 }
             }
         }
+        if long { scroll_end(ui); }
         if let Some(run) = run { cx.act(Action::Hide(Panel::Menu)); cx.act(Action::Do(run)); }
         cx.menu = Some(menu);
         Some(room.all())
@@ -109,6 +122,7 @@ impl View for MenuView {
         let Some(m) = &mut cx.menu else { return false };
         let items: Vec<usize> = m.lines.iter().enumerate().filter(|(_, l)| matches!(l, Line::Item { .. })).map(|(i, _)| i).collect();
         if items.is_empty() { return false; }
+        self.follow = true;
         let now = self.chosen.and_then(|c| items.iter().position(|i| *i == c));
         match k.code {
             0x28 => self.chosen = Some(items[now.map_or(0, |n| (n + 1) % items.len())]),

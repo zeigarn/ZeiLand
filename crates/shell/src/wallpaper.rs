@@ -24,12 +24,13 @@ pub struct Wallpaper {
 pub fn read(screen: &Screen) -> Result<Wallpaper> {
     unsafe {
         let desktop: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
-        let mut path = String::new();
+        let (mut path, mut plain) = (String::new(), false);
         for i in 0..desktop.GetMonitorDevicePathCount()? {
             let id = take(desktop.GetMonitorDevicePathAt(i)?);
             let id = HSTRING::from(id);
             if desktop.GetMonitorRECT(&id).is_ok_and(|r| to_rect(r) == screen.area) {
-                path = desktop.GetWallpaper(&id).map(|p| take(p)).unwrap_or_default();
+                // Asked and answered with no name: one colour, and no old copy in its place.
+                match desktop.GetWallpaper(&id).map(|p| take(p)) { Ok(p) => { plain = p.is_empty(); path = p; } Err(_) => {} }
                 break;
             }
         }
@@ -39,13 +40,13 @@ pub fn read(screen: &Screen) -> Result<Wallpaper> {
             DWPOS_FIT => Fit::Fit, DWPOS_STRETCH => Fit::Stretch, DWPOS_CENTER => Fit::Center, DWPOS_TILE => Fit::Tile, DWPOS_SPAN => Fit::Span, _ => Fit::Fill,
         };
         // Windows keeps its own copy under a name without ending; the original may be gone.
-        let picture = Some(PathBuf::from(path)).filter(|p| p.is_file()).or_else(|| {
-            let copy = PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
-            (screen.primary && copy.is_file()).then_some(copy)
-        });
+        let picture = Some(PathBuf::from(path)).filter(|p| p.is_file()).or_else(|| copy().filter(|_| screen.primary && !plain));
         Ok(Wallpaper { picture, fit, color })
     }
 }
+
+/// Windows' own copy of the picture of the first screen.
+pub fn copy() -> Option<PathBuf> { Some(PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Themes\TranscodedWallpaper")).filter(|p| p.is_file()) }
 
 /// Another picture for one screen; the others keep theirs. Slow too.
 pub fn set(screen: &Screen, picture: &std::path::Path) -> Result<()> {

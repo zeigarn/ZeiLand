@@ -12,6 +12,7 @@ const LINE: f32 = 32.0;
 
 #[derive(Default)]
 pub struct Guide {
+    size: Vec2,
     groups: Vec<Vec<(String, &'static str)>>,
     /// Whether the key was down when it came: then it goes with the key, even if nobody tells of its release.
     held: Option<bool>,
@@ -30,11 +31,15 @@ impl View for Guide {
         }).collect();
         let k = screen.scale;
         let tall = self.groups.iter().map(Vec::len).max().unwrap_or(0) as f32 * LINE + 92.0;
-        Rect::centered(screen.area.center(), ((COLUMN * 3.0 + 48.0 + SIDE * 2.0) * k).round(), ((tall + SIDE * 2.0) * k).round())
+        self.size = vec2(COLUMN * 3.0 + 48.0 + SIDE * 2.0, tall + SIDE * 2.0);
+        // On a small screen it is drawn smaller, so that nothing of it lies beyond the edge.
+        let k = k * (screen.area.w / k / (self.size.x - SIDE * 2.0 + 24.0)).min(screen.area.h / k / (tall + 24.0)).min(1.0);
+        Rect::centered(screen.area.center(), (self.size.x * k).round(), (self.size.y * k).round())
     }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
-        let all = room.all().inset(SIDE);
+        ui.zoom(Vec2::ZERO, room.w / self.size.x);
+        let all = rect(0.0, 0.0, self.size.x, self.size.y).inset(SIDE);
         ui.zoom(all.center(), 0.95 + 0.05 * room.open);
         if *self.held.get_or_insert_with(zei_shell::keys::win_down) {
             if zei_shell::keys::win_down() { cx.redraw_in(200); } else { cx.act(Action::Hide(Panel::Guide)); }

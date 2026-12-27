@@ -5,7 +5,7 @@
 use std::{fs::OpenOptions, io::{Read, Write}, os::windows::fs::OpenOptionsExt, path::Path};
 
 use windows::{
-    Win32::{Security::{LookupAccountSidW, PSID, SID_NAME_USE}, Storage::FileSystem::FILE_SHARE_READ},
+    Win32::{Security::{LookupAccountSidW, PSID, SID_NAME_USE}, Storage::FileSystem::FILE_SHARE_READ, System::RemoteDesktop::*},
     core::PWSTR,
 };
 
@@ -30,7 +30,7 @@ pub fn set(on: bool, done: impl FnOnce(bool) + Send + 'static) { os::spawn("auto
 
 fn create() -> Option<bool> {
     let exe = std::env::current_exe().ok()?;
-    let xml = task_xml(&user_name()?, exe.to_str()?);
+    let xml = task_xml(&whose()?, exe.to_str()?);
     // schtasks wants the definition as a UTF-16 file.
     let bytes: Vec<u8> = std::iter::once(0xFEFF).chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
     let path = std::env::temp_dir().join(format!("ZeiLand-task-{}.xml", std::process::id()));
@@ -48,6 +48,22 @@ fn register(path: &Path, definition: &[u8]) -> Option<bool> {
     held.read_to_end(&mut now).ok()?;
     if now != definition { return None; }
     Some(run_hidden("schtasks.exe", &format!("/Create /TN \"{TASK}\" /XML \"{}\" /F", path.display()), true) == Some(0))
+}
+
+/// Whose sign-in it is: the one who sits at this screen. The setup may run as somebody else, the administrator whose
+/// password was typed on an account without rights.
+fn whose() -> Option<String> {
+    let ours = user_name()?;
+    let part = |what| unsafe {
+        let (mut text, mut bytes) = (PWSTR::null(), 0);
+        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, what, &mut text, &mut bytes).ok()?;
+        let said = text.to_string().ok();
+        WTSFreeMemory(text.0.cast());
+        said.filter(|s| !s.is_empty())
+    };
+    let Some(name) = part(WTSUserName) else { return Some(ours) };
+    if ours.rsplit('\\').next().is_some_and(|o| o.to_lowercase() == name.to_lowercase()) { return Some(ours); }
+    Some(match part(WTSDomainName) { Some(d) => format!(r"{d}\{name}"), None => name })
 }
 
 /// "PC\name", as the Task Scheduler writes it.
@@ -112,5 +128,9 @@ mod tests {
     }
 
     #[test]
-    fn user() { assert!(user_name().unwrap().contains('\\')); }
+    fn user() {
+        assert!(user_name().unwrap().contains('\\'));
+        // Whoever runs this sits at the screen.
+        assert_eq!(whose(), user_name());
+    }
 }

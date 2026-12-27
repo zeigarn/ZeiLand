@@ -513,7 +513,8 @@ impl View for Island {
         let scale = set.island_scale;
         let bar_h = if on_bar { bar::HEIGHT } else { 32.0 };
         let (top, small) = if on_bar { (2.0, bar_h - 4.0) } else { (6.0, 30.0) };
-        let mid = room.w / 2.0;
+        // Where it belongs; what is wider than the room beside it moves inwards.
+        let home = cx.island_home().map_or(room.w / 2.0, |h| (h.1 - room.area.x) / room.scale);
 
         // ---- What to show ----
         if cx.island.until.is_some_and(|t| t <= Instant::now()) {
@@ -565,6 +566,7 @@ impl View for Island {
         let w = ui.spring(id("w"), want.x, feel).max(8.0);
         let h = ui.spring(id("h"), want.y, feel).max(4.0);
         let y = ui.spring(id("y"), if look == Look::Idle && extra == 0.0 { 0.0 } else { top }, feel);
+        let mid = if w * scale + 16.0 > room.w { room.w / 2.0 } else { home.clamp(w * scale / 2.0 + 8.0, room.w - w * scale / 2.0 - 8.0) };
         ui.zoom(vec2(mid, 0.0), scale);
         let body = rect(mid - w / 2.0, y, w, h);
         let radius = (h / 2.0).min(lerp(17.0, 34.0, ((h - 34.0) / 90.0).clamp(0.0, 1.0)));
@@ -631,7 +633,7 @@ impl Island {
         if back.held && held && back.drag.is_some() { cx.act(Action::MoveIsland); ui.moving = true; }
         if back.dropped { cx.save(); }
         if back.right {
-            let at = room.desktop(vec2(room.w / 2.0, body.bottom() + 8.0));
+            let at = room.desktop(vec2(body.cx(), body.bottom() + 8.0));
             menu(cx, at, false);
         }
     }

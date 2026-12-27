@@ -300,7 +300,8 @@ pub fn pointer_is_free() -> bool {
 pub fn filled_elsewhere() -> Vec<isize> {
     unsafe extern "system" fn one(h: HWND, seen: LPARAM) -> BOOL {
         let seen = unsafe { &mut *(seen.0 as *mut Vec<(isize, bool)>) };
-        if !is_program_window(h) || unsafe { IsIconic(h) }.as_bool() { return true.into(); }
+        // What the pointer goes through (a dimmer, the sign of a recorder) covers nothing.
+        if !is_program_window(h) || unsafe { IsIconic(h) }.as_bool() || long(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 != 0 { return true.into(); }
         let m = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
         if seen.iter().any(|s| s.0 == m.0 as isize) { return true.into(); }
         // The topmost large window decides; a small one may well float over a film.
@@ -343,6 +344,8 @@ fn fills(h: HWND) -> Option<isize> {
         let mut r = RECT::default();
         if !GetMonitorInfoW(m, &mut info).as_bool() || GetWindowRect(h, &mut r).is_err() { return None; }
         let a = info.rcMonitor;
+        // Only maximised, by a program with a frame of its own: Windows lets such a one reach a little beyond the screen.
+        if style & WS_THICKFRAME.0 != 0 && r.left < a.left && r.top < a.top && IsZoomed(h).as_bool() { return None; }
         (r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom && !is_cloaked(h) && !picks_on_screen(h)).then_some(m.0 as isize)
     }
 }

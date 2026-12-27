@@ -231,7 +231,9 @@ impl Watcher {
             }
         };
         // Looked for once, when it is new.
-        let sender = match lock(&self.shared).list.iter().find(|k| k.id == id && k.title == title && k.at == at) { Some(k) => k.sender.clone(), None => crate::people::picture(id, &app_id).map(Arc::new) };
+        // (Not in the `match` itself: the list would stay locked while the picture is read, and the drawing waits for it.)
+        let known = lock(&self.shared).list.iter().find(|k| k.id == id && k.title == title && k.at == at).cloned();
+        let sender = match known { Some(k) => k.sender.clone(), None => crate::people::picture(id, &app_id).map(Arc::new) };
         Some(Notification { id, app_id, app: name, title, body, at, icon, sender })
     }
 

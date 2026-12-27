@@ -100,6 +100,7 @@ impl Control {
         for (i, (glyph, size, command, can)) in [(icon::SKIP_BACK, 20.0, PlayerCommand::Previous, p.can_previous), (if p.playing { icon::PAUSE } else { icon::PLAY }, 27.0, PlayerCommand::PlayPause, true), (icon::SKIP_FORWARD, 20.0, PlayerCommand::Next, p.can_next)].into_iter().enumerate() {
             ui.save();
             if !can { ui.fade(0.35); }
+            ui.call(id(("media", i)), [tr("Önceki", "Previous"), if p.playing { tr("Duraklat", "Pause") } else { tr("Çal", "Play") }, tr("Sonraki", "Next")][i]);
             if plain_button(ui, id(("media", i)), vec2(r.cx() + (i as f32 - 1.0) * 46.0, y), size, glyph, Face::IconFill).click && can { cx.services.play(command); }
             ui.restore();
         }
@@ -361,7 +362,7 @@ impl Control {
                 if v > 0.003 { ui.round(rect(bar.x, bar.y, (bar.w * v).max(7.0), 7.0), 3.5, plans::colour(left)); }
                 let look = plans::outlook(p, x, now);
                 let text = [plans::again(x, now), look.as_ref().map(|o| o.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-                ui.text(&text, rect(l.x, l.y + 33.0, l.w, 16.0), &TextStyle::new(11.5, 480).color(if look.is_some_and(|o| !o.1) { ORANGE } else { soft }));
+                ui.text(&text, rect(l.x, l.y + 33.0, l.w, 16.0), &TextStyle::new(11.5, 480).color(if look.is_some_and(|o| !o.1) { if ui.dark { ORANGE } else { RED.mix(INK, 0.3) } } else { soft }));
             }
             if p.name == "Claude" && let Some(s) = cx.services.plans.spent.filter(|s| s.week() > 0) {
                 let l = r.cut_top(24.0).inset_xy(18.0, 0.0);
@@ -435,13 +436,14 @@ impl View for Control {
         (self.page, self.last) = (page, page);
         self.from = rect(SIDE, SIDE, WIDE, U);
         cx.services.read_brightness();
-        cx.services.password = None;
+        // A password typed last time is not kept.
+        (self.field, self.joined, cx.services.password) = (Field::default(), String::new(), None);
     }
 
     fn typed(&mut self, c: char, _: &mut Cx) { self.field.typed(c); }
     fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
         if k.code == 0x1B && self.page != Page::None { self.page = Page::None; return true; }
-        if k.code == 0x0D { self.join(cx); return true; }
+        if k.code == 0x0D && cx.services.password.is_some() { self.join(cx); return true; }
         self.field.key(k)
     }
 
