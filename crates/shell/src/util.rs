@@ -8,7 +8,7 @@ use ::windows::{
         System::{Com::*, Threading::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::{HSTRING, PWSTR, Result},
+    core::{HSTRING, Owned, PWSTR, Result},
 };
 use zei_core::{Pixels, Rect, rect};
 
@@ -46,6 +46,22 @@ pub fn process_path(pid: u32) -> Option<PathBuf> {
 }
 
 pub fn window_process(h: HWND) -> u32 { let mut pid = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) }; pid }
+
+/// Whose a process is, as Windows keeps it (only to compare).
+pub fn user_of(pid: u32) -> Option<Vec<u8>> {
+    use ::windows::Win32::Security::*;
+    unsafe {
+        let process = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+        let mut token = HANDLE::default();
+        OpenProcessToken(*process, TOKEN_QUERY, &mut token).ok()?;
+        let token = Owned::new(token);
+        // Room for the longest there is, on the right boundary.
+        let (mut room, mut n) = ([0u64; 32], 0);
+        GetTokenInformation(*token, TokenUser, Some(room.as_mut_ptr().cast()), size_of_val(&room) as u32, &mut n).ok()?;
+        let sid = (*room.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        Some(std::slice::from_raw_parts(sid.0.cast::<u8>(), GetLengthSid(sid) as usize).to_vec())
+    }
+}
 
 pub fn class_name(h: HWND) -> String {
     let mut b = [0u16; 128];

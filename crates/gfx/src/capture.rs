@@ -17,7 +17,7 @@ use crate::{Backdrop, Gpu};
 
 /// The newest picture not looked at yet, and what has changed since somebody asked.
 #[derive(Default)]
-struct News { frame: Option<Direct3D11CaptureFrame>, changed: Vec<Rect> }
+struct News { frame: Option<Direct3D11CaptureFrame>, changed: Vec<Rect>, /** What somebody looks at; None: all of it. */ watched: Option<Vec<Rect>> }
 
 /// The live picture of one screen without our own panels, for glass over moving windows. Runs only while such
 /// glass is on screen.
@@ -50,20 +50,26 @@ impl ScreenCapture {
             pool.FrameArrived(&TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
                 let Some(pool) = pool.as_ref() else { return Ok(()) };
                 let mut n = mine.lock().unwrap_or_else(|e| e.into_inner());
+                let mut news = false;
                 while let Ok(f) = pool.TryGetNextFrame() {
                     // An older Windows does not say where; then it may be anywhere.
-                    match f.DirtyRegions() { Ok(r) => n.changed.extend(r.into_iter().map(|r| rect(r.X as f32, r.Y as f32, r.Width as f32, r.Height as f32))), Err(_) => n.changed.push(all) }
+                    let changed: Vec<Rect> = match f.DirtyRegions() { Ok(r) => r.into_iter().map(|r| rect(r.X as f32, r.Y as f32, r.Width as f32, r.Height as f32)).collect(), Err(_) => vec![all] };
+                    // A film far from any glass of ours wakes nobody.
+                    if n.watched.as_ref().is_none_or(|w| changed.iter().any(|c| w.iter().any(|w| w.intersects(c)))) { news = true; n.changed.extend(changed); }
                     if n.changed.len() > 64 { n.changed = vec![all]; }
                     if let Some(old) = n.frame.replace(f) { let _ = old.Close(); }
                 }
                 drop(n);
-                wake();
+                if news { wake(); }
                 Ok(())
             }))?;
             session.StartCapture()?;
             Ok(ScreenCapture { pool, session, size, news, framed })
         }
     }
+
+    /// Only changes in these places (in pixels of the screen) are told from now on.
+    pub fn watch(&self, places: Vec<Rect>) { self.news.lock().unwrap_or_else(|e| e.into_inner()).watched = Some(places); }
 
     /// Where something has changed since the last time this was asked, in pixels of the screen.
     pub fn changed(&self) -> Vec<Rect> { std::mem::take(&mut self.news.lock().unwrap_or_else(|e| e.into_inner()).changed) }

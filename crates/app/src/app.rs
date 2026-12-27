@@ -20,7 +20,7 @@ enum Role { Dock, Bar, Island, Tip, Aod, Corner(usize), Pin, Offer, /** On the d
 
 /// Glass over the live screen is drawn again when something under it changes, but not because of its own last picture.
 #[derive(Default)]
-struct Calm { /** Pictures in a row that could not be drawn. */ failed: u32, /** When it was drawn last. */ drew: Option<Instant>, /** One look more, in case something else changed just then. */ late: Option<Instant>, /** That look was the last picture. */ looked: bool, /** Where in its window the glass is, if not everywhere. */ glass: Option<Rect> }
+struct Calm { /** Only what lies behind the glass has changed. */ ground: bool, /** Pictures in a row that could not be drawn. */ failed: u32, /** When it was drawn last. */ drew: Option<Instant>, /** One look more, in case something else changed just then. */ late: Option<Instant>, /** That look was the last picture. */ looked: bool, /** Where in its window the glass is, if not everywhere. */ glass: Option<Rect> }
 
 /// How far the blur of a glass reaches beyond it.
 const REACH: f32 = 64.0;
@@ -28,9 +28,11 @@ const REACH: f32 = 64.0;
 const ECHO: Duration = Duration::from_millis(34);
 
 impl Calm {
+    /// Where a change shows in its glass.
+    fn around(&self, area: Rect, scale: f32) -> Rect { self.glass.unwrap_or(area).inset(-REACH * scale) }
     /// Whether these changes (on the desktop) are a reason to draw this window again.
     fn moved_by(&mut self, changed: &[Rect], area: Rect, scale: f32) -> bool {
-        let glass = self.glass.unwrap_or(area).inset(-REACH * scale);
+        let glass = self.around(area, scale);
         let near: Vec<&Rect> = changed.iter().filter(|r| r.intersects(&glass)).collect();
         let fresh = self.drew.is_some_and(|t| t.elapsed() < ECHO);
         let own = |r: &&Rect| fresh && r.x >= area.x && r.y >= area.y && r.right() <= area.right() && r.bottom() <= area.bottom();
@@ -75,7 +77,7 @@ struct Corner;
 impl View for Corner { fn live(&self, _: &Cx) -> bool { false } fn draw(&mut self, _: &mut Ui, _: &mut Cx, _: Room) -> Option<Rect> { None } }
 
 /// The live picture of a screen, while some glass shows it.
-struct Seeing { capture: ScreenCapture, picture: Rc<Backdrop>, ready: bool, since: Instant, last_used: Instant }
+struct Seeing { capture: ScreenCapture, picture: Rc<Backdrop>, ready: bool, since: Instant, last_used: Instant, /** Where on the screen changes are asked for. */ watched: Vec<Rect> }
 
 /// A picture of the screen on its way: first our own windows have to be seen on it.
 struct Shooting { what: For, screen: usize, start: Instant, capture: Option<(ScreenCapture, Rc<Backdrop>)> }
@@ -139,9 +141,16 @@ pub struct Program {
     keys_at: Option<Instant>,
     /// Windows is taking a picture of the screen since then: for once we may be seen on it.
     pictured: Option<Instant>,
+    /// Another program shows the screen to somebody. The dock is to be seen there too, so its glass does without the live screen.
+    recorded: bool,
+    /// Explorer does not keep our strips free; we do it ourselves.
+    own_room: bool,
     /// When the calendar, the timers and the like were last looked after.
     cared: Instant,
     drawn: Vec<Role>,
+    regrounded: u32,
+    /// For tests: a film behind every glass, drawn as it is now or, to compare, with everything on it.
+    film: Option<(Instant, bool)>,
     carried: Option<zei_shell::drag::Carried>,
     /// When the list of programs was last read, and when we last made sure to be the taskbar others find.
     listed: Instant, in_front: Instant,
@@ -182,7 +191,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), blind: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, stand_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, noted: false, warned: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), drawn: vec![], carried: None, listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, noted: false, warned: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, recorded: false, own_room: false, cared: Instant::now(), drawn: vec![], regrounded: 0, film: None, carried: None, listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -202,6 +211,8 @@ pub fn run(args: &[String]) -> Result<()> {
         let automatic = p.cx.settings.auto_update;
         p.cx.services.watch_updates(automatic, move || !busy.load(std::sync::atomic::Ordering::Relaxed));
         p.greet();
+        let post = p.mail.post();
+        zei_machine::recording::watch(move |on| post(Event::Recorded(on)));
     }
     if p.cx.agenda.damaged { p.cx.island.tell(island::Notice::long("file", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Görevler okunamadı", "The tasks could not be read")).sub(crate::tr("Eski dosya agenda.json.bad adıyla duruyor", "The old file is kept as agenda.json.bad")).seconds(12.0)); }
     // For a test of the real thing with nobody at the PC: takes the taskbar's place until somebody touches the PC.
@@ -291,7 +302,7 @@ impl Program {
         else {
             // First the strips of the screen and our stand-in for the tray, then the taskbar itself comes back.
             self.slots.retain(|s| matches!(s.role, Role::Panel(_) | Role::Pin));
-            (self.keys, self.tray, self.taken) = (None, None, None);
+            (self.keys, self.tray, self.taken, self.own_room) = (None, None, None, false);
             self.cx.services.keys_are_watched(false);
             self.cx.tray.clear();
             taskbar::announce();
@@ -700,7 +711,7 @@ impl Program {
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
             let corner = self.corner.map(|c| c.1 + CORNER);
             let closed = self.slots.iter().filter_map(|s| s.closed).min();
-            let next = [look, self.stand_at, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.strips_at.filter(|_| self.forgotten > 0), self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, planned, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.film.map(|f| f.0), self.stand_at, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.strips_at.filter(|_| self.forgotten > 0), self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, planned, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -723,7 +734,7 @@ impl Program {
         if since.elapsed().as_millis() < 1000 { return N.set((n + 1, Some(since))); }
         let mut drawn: Vec<(Role, u32)> = vec![];
         for r in self.drawn.drain(..) { match drawn.iter_mut().find(|d| d.0 == r) { Some(d) => d.1 += 1, None => drawn.push((r, 1)) } }
-        eprintln!("{n:>5} rounds in a second; drawn: {drawn:?}");
+        eprintln!("{n:>5} rounds in a second; drawn: {drawn:?}; only the ground: {}", std::mem::take(&mut self.regrounded));
         N.set((0, None));
     }
 
@@ -750,6 +761,7 @@ impl Program {
             "unfull" => { self.filled.clear(); self.make_way(false); }
             "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
             "overview" | "guide" | "app-windows" | "screenshot" | "read-text" | "colour" | "control" | "work" | "game" | "evening" => { crate::services::command(&mut self.cx, name); self.redraw(); }
+            "film" | "film:whole" => self.film = Some((Instant::now(), name != "film")),
             "report" => eprintln!("{}", start::report(&self.cx)),
             "shelf" => { for f in [r"C:\Windows\win.ini", r"C:\Windows\notepad.exe", r"C:\Zeigarn\tools\samples\look-test\Manzara.jpg"] { self.cx.settings.shelf.push(f.into()); } self.redraw(); }
             "code" => { crate::shelf::code(&mut self.cx, "https://github.com/zeigarn/ZeiLand"); self.redraw(); }
@@ -831,7 +843,11 @@ impl Program {
         if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
         for s in &mut self.slots {
             if s.again.is_some_and(|t| t <= now) { s.again = None; s.window.dirty = true; }
-            if s.calm.late.is_some_and(|t| t <= now) { (s.calm.late, s.calm.looked) = (None, true); s.window.dirty = true; }
+            if s.calm.late.is_some_and(|t| t <= now) { (s.calm.late, s.calm.looked) = (None, true); s.calm.ground = true; }
+        }
+        if let Some((t, whole)) = self.film && t <= now {
+            self.film = Some((now + Duration::from_millis(16), whole));
+            for s in self.slots.iter_mut().filter(|s| s.window.visible && s.window.surface.keep) { if whole { s.window.dirty = true } else { s.calm.ground = true } }
         }
         if self.stand_at.is_some_and(|t| t <= now) {
             self.stand_at = None;
@@ -981,6 +997,14 @@ impl Program {
         for c in &mut self.cx.screens { c.info.work = zei_shell::places::free_area_of(c.info.handle); }
         for s in &mut self.slots { if let (Some(strip), Some(c)) = (&mut s.strip, self.cx.screens.get(s.screen)) { kept &= strip.keep(c.info.work); } }
         self.forgotten = if kept { 0 } else { self.forgotten + 1 };
+        // Asked again and again, and still nothing though it is there: then without Explorer. If that sets it anew later, asking once is enough.
+        if !kept && self.forgotten >= if self.own_room { 2 } else { 5 } && taskbar::main_bar().is_some() && let Some(taken) = &self.taken {
+            if !std::mem::replace(&mut self.own_room, true) { start::jot(&format!("no room at the edges, made by ourselves; same user as Explorer: {:?}", taskbar::same_user())); }
+            for (i, c) in self.cx.screens.iter().enumerate() {
+                let free = self.slots.iter().filter(|s| s.screen == i).filter_map(|s| s.strip.as_ref()).fold(c.info.area, |r, s| s.leaves(r));
+                taken.make_room(free);
+            }
+        }
         self.strips_at = Some(now + Duration::from_secs(if kept { 15 } else if self.forgotten < 8 { 1 } else { 60 }));
     }
 
@@ -990,10 +1014,10 @@ impl Program {
         for i in 0..self.slots.len() {
             let live = {
                 let s = &self.slots[i];
-                if !s.window.visible || !s.window.dirty { continue; }
+                if !s.window.visible || !s.window.dirty && !s.calm.ground { continue; }
                 // Nobody can see it: it is drawn when the window over it goes.
                 if matches!(s.role, Role::Card(_)) && self.cx.screens.get(s.screen).is_some_and(|x| x.hidden) { continue; }
-                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_) | Role::Pin | Role::Offer | Role::Card(_)) && s.view.live(&self.cx)
+                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_) | Role::Pin | Role::Offer | Role::Card(_)) && !(self.recorded && s.role == Role::Dock) && s.view.live(&self.cx)
             };
             let screen = self.slots[i].screen;
             let Some(info) = self.cx.screens.get(screen).map(|s| (s.wall.clone(), s.info.clone())) else { continue };
@@ -1010,7 +1034,19 @@ impl Program {
             } else if self.slots[i].role == Role::Dock { self.slots[i].window.hide_from_capture(false); }
 
             let s = &mut self.slots[i];
+            let ground = std::mem::take(&mut s.calm.ground);
+            // Nothing on the glass has changed: the same picture again over the new ground, a small part of the work.
+            if ground && live && !s.window.dirty {
+                let _s = step(" ground");
+                let (w, at) = (&mut s.window, info.area);
+                if let Ok(true) = w.surface.again(&behind, (w.area.x - at.x, w.area.y - at.y)) {
+                    s.calm.drew = Some(Instant::now());
+                    if TRACE.load(std::sync::atomic::Ordering::Relaxed) { self.regrounded += 1; }
+                    continue;
+                }
+            }
             s.window.dirty = false;
+            s.window.surface.keep = live;
             if TRACE.load(std::sync::atomic::Ordering::Relaxed) { self.drawn.push(s.role); }
             let dt = host::frame_time(&mut s.window.last, info.hz) * self.cx.settings.speed;
             if !self.cx.settings.animations { s.open.snap(); }
@@ -1032,6 +1068,12 @@ impl Program {
             s.calm.glass = region.map(|r| r.times(scale).offset(w.area.x, w.area.y));
             s.calm.drew = Some(Instant::now());
             if again || opening { w.dirty = true; moving = true; s.calm.looked = false; } else { w.last = None; }
+        }
+        for (screen, seeing) in &mut self.seeing {
+            let Some(at) = self.cx.screens.get(*screen).map(|s| s.info.area) else { continue };
+            let places: Vec<Rect> = self.slots.iter().filter(|s| s.screen == *screen && s.window.visible && s.window.surface.keep)
+                .map(|s| s.calm.around(s.window.area, s.window.scale).offset(-at.x, -at.y)).collect();
+            if places != seeing.watched { seeing.capture.watch(places.clone()); seeing.watched = places; }
         }
         moving
     }
@@ -1144,7 +1186,7 @@ impl Program {
             let made = ScreenCapture::start(&self.cx.gpu, info.handle, move || post(Event::Seen)).ok().filter(|c| !c.framed)
                 .and_then(|c| Some((c, Rc::new(Backdrop::new(&self.cx.gpu, info.area.w as u32, info.area.h as u32).ok()?))));
             let Some((capture, picture)) = made else { self.blind.insert(screen, Instant::now()); return None };
-            self.seeing.insert(screen, Seeing { capture, picture, ready: false, since: Instant::now(), last_used: Instant::now() });
+            self.seeing.insert(screen, Seeing { capture, picture, ready: false, since: Instant::now(), last_used: Instant::now(), watched: vec![] });
         }
         let s = self.seeing.get_mut(&screen)?;
         s.last_used = Instant::now();
@@ -1367,12 +1409,13 @@ impl Program {
                 for (screen, seeing) in &self.seeing {
                     let Some(at) = self.cx.screens.get(*screen).map(|s| s.info.area) else { continue };
                     let changed: Vec<Rect> = seeing.capture.changed().into_iter().map(|r| r.offset(at.x, at.y)).collect();
-                    for s in self.slots.iter_mut().filter(|s| s.screen == *screen && s.window.visible && s.role != Role::Bar && s.view.live(&self.cx)) {
-                        if s.calm.moved_by(&changed, s.window.area, s.window.scale) { s.window.dirty = true; }
+                    for s in self.slots.iter_mut().filter(|s| s.screen == *screen && s.window.visible && s.window.surface.keep && s.view.live(&self.cx)) {
+                        if s.calm.moved_by(&changed, s.window.area, s.window.scale) { s.calm.ground = true; }
                     }
                 }
                 return;
             }
+            Event::Recorded(on) => { self.recorded = on; self.redraw(); return; }
             Event::Keys(Some(k)) => { self.key(k); return; }
             Event::Keys(None) => if keys::at_once() { self.keys_pressed() } else { self.keys_at = Some(Instant::now() + Duration::from_millis(45)); return; },
             Event::Gif(file, frames) => if self.cx.gif.0.as_ref() == Some(&file) {

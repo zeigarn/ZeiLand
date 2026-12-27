@@ -1,4 +1,6 @@
 // Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
+use std::cell::{Cell, RefCell};
+
 use windows::{
     Win32::Graphics::{Direct3D::*, Direct3D11::*, Dxgi::Common::*},
     core::Result,
@@ -19,6 +21,10 @@ pub struct Backdrop {
     all: ID3D11ShaderResourceView,
     mips: Vec<Mip>,
     spare: Vec<Mip>,
+    /// Where the blurred levels belong to the picture as it is now. A film behind a small piece of glass is not worth
+    /// blurring the whole screen sixty times a second.
+    fresh: RefCell<Vec<Rect>>,
+    begun: Cell<bool>,
 }
 
 struct Mip { srv: ID3D11ShaderResourceView, rtv: ID3D11RenderTargetView, w: u32, h: u32 }
@@ -58,8 +64,10 @@ impl Backdrop {
         let (_, spare) = chain(gpu, w, h, 1)?;
         let mut all = None;
         unsafe { gpu.0.d3d.CreateShaderResourceView(&texture, None, Some(&mut all))? };
-        Ok(Backdrop { gpu: gpu.clone(), w, h, texture, all: all.unwrap(), mips, spare })
+        Ok(Backdrop { gpu: gpu.clone(), w, h, texture, all: all.unwrap(), mips, spare, fresh: RefCell::default(), begun: Cell::new(false) })
     }
+
+    fn all(&self) -> Rect { zei_core::rect(0.0, 0.0, self.w as f32, self.h as f32) }
 
     pub(crate) fn view(&self) -> &ID3D11ShaderResourceView { &self.all }
     pub(crate) fn levels(&self) -> u32 { LEVELS }
@@ -69,13 +77,14 @@ impl Backdrop {
         let mut s = Surface::offscreen(&self.gpu, self.w, self.h)?;
         s.frame(1.0, None, (0.0, 0.0), draw)?;
         unsafe { self.gpu.0.ctx.CopySubresourceRegion(&self.texture, 0, 0, 0, 0, s.texture().unwrap(), 0, None) };
-        self.blur();
+        self.fresh.borrow_mut().clear();
+        self.blur(self.all());
         Ok(())
     }
 
     pub fn set_image(&self, px: &Pixels, place: Rect, background: Color) -> Result<()> {
         let image: Image = self.gpu.image(px)?;
-        let all = zei_core::rect(0.0, 0.0, self.w as f32, self.h as f32);
+        let all = self.all();
         self.paint(|p| {
             p.fill(all, background);
             p.image(&image, place, 1.0, 0.0);
@@ -88,17 +97,31 @@ impl Backdrop {
             let area = D3D11_BOX { left: 0, top: 0, front: 0, right: self.w, bottom: self.h, back: 1 };
             self.gpu.0.ctx.CopySubresourceRegion(&self.texture, 0, 0, 0, 0, source, 0, Some(&area));
         }
-        self.blur();
+        self.fresh.borrow_mut().clear();
+        // Once all of it, so that there is nowhere nothing.
+        if !self.begun.get() { self.blur(self.all()); }
     }
 
-    fn blur(&self) {
+    /// Before this part is looked through: its blurred levels, unless they are there.
+    pub(crate) fn ready(&self, part: Rect) {
+        let part = part.intersect(&self.all());
+        if part.is_empty() || self.fresh.borrow().iter().any(|f| f.x <= part.x && f.y <= part.y && f.right() >= part.right() && f.bottom() >= part.bottom()) { return; }
+        self.blur(part);
+    }
+
+    fn blur(&self, part: Rect) {
+        self.begun.set(true);
+        self.fresh.borrow_mut().push(part);
         let (g, ctx) = (&self.gpu.0.glass, &self.gpu.0.ctx);
         for i in 1..self.mips.len() {
             let (from, to, spare) = (&self.mips[i - 1], &self.mips[i], &self.spare[i - 1]);
             let size = (to.w, to.h);
-            g.down_pass(ctx, &from.srv, &to.rtv, size, (from.w, from.h));
-            g.gauss_pass(ctx, &to.srv, &spare.rtv, size, [1.0, 0.0]);
-            g.gauss_pass(ctx, &spare.srv, &to.rtv, size, [0.0, 1.0]);
+            // Further than the glass by what the blur reaches; the small levels cost nothing and are made whole.
+            let k = (1u32 << i) as f32;
+            let part = if i > 3 { zei_core::rect(0.0, 0.0, to.w as f32, to.h as f32) } else { part.inset(-(64.0 + 48.0 * k)).intersect(&self.all()).times(1.0 / k) };
+            g.down_pass(ctx, &from.srv, &to.rtv, size, (from.w, from.h), part);
+            g.gauss_pass(ctx, &to.srv, &spare.rtv, size, [1.0, 0.0], part);
+            g.gauss_pass(ctx, &spare.srv, &to.rtv, size, [0.0, 1.0], part);
         }
     }
 
@@ -117,4 +140,55 @@ impl Backdrop {
     /// A quarter as wide and high.
     pub fn small(&self) -> Result<Pixels> { let m = &self.mips[2]; crate::image::read_back_mip(&self.gpu, &self.texture, 2, m.w, m.h) }
     pub fn pixels(&self) -> Result<Pixels> { crate::image::read_back_mip(&self.gpu, &self.texture, 0, self.w, self.h) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Glass, Shape};
+    use zei_core::{WHITE, rect};
+
+    fn ground(gpu: &Gpu, turn: f32) -> Surface {
+        let mut s = Surface::offscreen(gpu, 1600, 900).unwrap();
+        s.frame(1.0, None, (0.0, 0.0), |p| for i in 0..25 { for j in 0..15 {
+            p.fill(rect(i as f32 * 64.0, j as f32 * 64.0, 64.0, 64.0), Color::from_hsv((i as f32 / 25.0 + turn).fract(), j as f32 / 15.0, if (i + j) % 3 == 0 { 0.2 } else { 0.95 }));
+        } }).unwrap();
+        s
+    }
+
+    fn differs(a: &Pixels, b: &Pixels) -> u8 { a.data.iter().zip(&b.data).map(|(a, b)| a.abs_diff(*b)).max().unwrap() }
+
+    /// A picture shown again over new ground is the one that would have been drawn, and only the ground near the glass
+    /// has been blurred for it.
+    #[test]
+    fn again_is_the_same_as_anew() {
+        let gpu = Gpu::new(false).unwrap();
+        let (one, two) = (ground(&gpu, 0.0), ground(&gpu, 0.5));
+        let (part, whole) = (Backdrop::new(&gpu, 1600, 900).unwrap(), Backdrop::new(&gpu, 1600, 900).unwrap());
+        let at = (420.0, 610.0);
+        let draw = |p: &mut Painter| {
+            p.glass(&Glass::panel(Shape::new(rect(40.0, 40.0, 420.0, 160.0), 24.0), true));
+            p.fill(rect(70.0, 60.0, 100.0, 50.0), WHITE.alpha(0.5));
+            p.glass(&Glass::tile(Shape::new(rect(100.0, 80.0, 200.0, 80.0), 14.0), false));
+            p.icon(crate::icon::GEAR, zei_core::vec2(200.0, 120.0), 40.0, WHITE, crate::Face::Icon);
+        };
+        let mut s = Surface::offscreen(&gpu, 500, 260).unwrap();
+        s.keep = true;
+        part.set_texture(one.texture().unwrap());
+        assert!(!s.again(&part, at).unwrap());
+        s.frame(1.0, Some(&part), at, draw).unwrap();
+        for (n, g) in [&two, &one, &two, &one, &two].into_iter().enumerate() {
+            part.set_texture(g.texture().unwrap());
+            assert!(s.again(&part, at).unwrap());
+            assert_eq!(s.is_flat(), n > 0);
+            whole.begun.set(false);
+            whole.set_texture(g.texture().unwrap());
+            let mut anew = Surface::offscreen(&gpu, 500, 260).unwrap();
+            anew.frame(1.0, Some(&whole), at, draw).unwrap();
+            let d = differs(&s.pixels().unwrap(), &anew.pixels().unwrap());
+            assert!(d <= 3, "picture {n} differs by {d}");
+        }
+        s.forget();
+        assert!(!s.again(&part, at).unwrap());
+    }
 }

@@ -173,6 +173,8 @@ pub fn report(cx: &crate::cx::Cx) -> String {
         format!("{}: {card}{}", crate::tr("Ekran kartı", "Graphics card"), if soft { crate::tr(" (işlemci çiziyor)", " (the processor draws)") } else { "" }),
         format!("{}: {}", crate::tr("Ekranlar", "Screens"), screens.join(" | ")),
         format!("{}: {} · {}: {}", crate::tr("Görev çubuğunun yeri istendi", "Taskbar's place wanted"), yes(cx.settings.shell), crate::tr("alındı", "taken"), yes(cx.standing)),
+        format!("{}: {} · {}: {}", crate::tr("Boş kalan yer", "Free part"), cx.screens.iter().map(|s| { let f = zei_shell::places::free_area_of(s.info.handle); format!("{},{} {}x{}", f.x, f.y, f.w, f.h) }).collect::<Vec<_>>().join(" | "),
+            crate::tr("Explorer ile aynı kullanıcı", "Same user as Explorer"), zei_shell::taskbar::same_user().map_or("?", yes)),
         format!("{}: {} · dock: {:?}", crate::tr("Üst çubuk", "Menu bar"), yes(cx.settings.bar), cx.settings.dock_hide),
         format!("{}: {}", crate::tr("Yönetici", "Administrator"), yes(cx.elevated)),
     ];

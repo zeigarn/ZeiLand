@@ -13,5 +13,6 @@ pub mod idle;
 mod os;
 pub mod power;
 pub mod processes;
+pub mod recording;
 pub mod stats;
 pub mod update;

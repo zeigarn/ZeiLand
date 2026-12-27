@@ -37,9 +37,9 @@ fn message(m: u32, h: isize, edge: u32, rect: RECT, param: isize) -> (usize, APP
     (unsafe { SHAppBarMessage(m, &mut d) }, d)
 }
 
-fn hides_itself() -> bool { message(ABM_GETSTATE, 0, 0, RECT::default(), 0).0 & ABS_AUTOHIDE as usize != 0 }
+fn hides_itself() -> bool { asking(|| message(ABM_GETSTATE, 0, 0, RECT::default(), 0)).0 & ABS_AUTOHIDE as usize != 0 }
 fn set_hides_itself(on: bool) {
-    if let Some(h) = main_bar() { message(ABM_SETSTATE, h, 0, RECT::default(), if on { ABS_AUTOHIDE } else { ABS_ALWAYSONTOP } as isize); }
+    if let Some(h) = main_bar() { asking(|| message(ABM_SETSTATE, h, 0, RECT::default(), if on { ABS_AUTOHIDE } else { ABS_ALWAYSONTOP } as isize)); }
 }
 
 /// What is written down: whether it hid itself before (nothing while Explorer had none yet), and whose note it is.
@@ -97,6 +97,12 @@ impl Taken {
 }
 
 impl Taken {
+    /// Sets the free part of a screen itself, when asking did not help.
+    pub fn make_room(&self, free: Rect) -> bool {
+        // Written down first: whoever gives the taskbar back has to know.
+        if !fs::read_to_string(&self.note).is_ok_and(|t| made_room(&t)) && fs::write(&self.note, format!("{}\n{ROOM}", noted(self.was))).is_err() { return false; }
+        make_room(free)
+    }
     /// Explorer has started anew and knows nothing of us.
     pub fn again(&mut self) {
         // Now that there is one it can be asked what it is like.
@@ -118,12 +124,45 @@ fn show(was: Option<bool>) {
     if let Some(was) = was { set_hides_itself(was); }
 }
 
+/// Explorer does not keep the strips free, however often it is asked (it cannot read what is asked of it when we run as
+/// somebody else than the one it runs for): then the free part of the screen is set without it, as it would do it.
+pub fn make_room(free: Rect) -> bool {
+    let mut r = RECT { left: free.x as i32, top: free.y as i32, right: free.right() as i32, bottom: free.bottom() as i32 };
+    unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut r).cast()), SPIF_SENDCHANGE) }.is_ok()
+}
+
+/// What is free of a screen with this taskbar on it, wherever it stands.
+fn beside(screen: Rect, bar: Rect) -> Rect {
+    let b = bar.intersect(&screen);
+    // One that hides itself leaves a line or two.
+    if b.w.min(b.h) < 8.0 { return screen; }
+    if b.w >= b.h {
+        if b.cy() < screen.cy() { Rect { y: b.bottom(), h: screen.bottom() - b.bottom(), ..screen } } else { Rect { h: b.y - screen.y, ..screen } }
+    } else if b.cx() < screen.cx() { Rect { x: b.right(), w: screen.right() - b.right(), ..screen } } else { Rect { w: b.x - screen.x, ..screen } }
+}
+
+/// The room we made ourselves is given back: each screen has again what Windows' own taskbar leaves of it.
+fn give_room_back() {
+    let bars: Vec<Rect> = bars().into_iter().filter_map(|h| { let mut r = RECT::default(); unsafe { GetWindowRect(hwnd(h), &mut r) }.ok()?; Some(crate::util::to_rect(r)) }).collect();
+    for s in crate::screens::areas() {
+        make_room(bars.iter().find(|b| !b.intersect(&s).is_empty()).map_or(s, |b| beside(s, *b)));
+    }
+}
+
+/// Written into the note, so that the guard knows it too.
+const ROOM: &str = "room";
+fn made_room(note: &str) -> bool { note.lines().any(|l| l.trim() == ROOM) }
+
+/// Whether Explorer runs for the same user as we do; None: Windows does not tell.
+pub fn same_user() -> Option<bool> { Some(crate::util::user_of(crate::util::window_process(hwnd(main_bar()?)))? == crate::util::user_of(std::process::id())?) }
+
 /// Puts the taskbar back as the note says. Harmless when there is nothing to do.
 pub fn restore(note: &Path) {
     let Ok(was) = fs::read_to_string(note) else { return };
     // Explorer is just starting anew: the note stays, for the guard or the next start.
     if main_bar().is_none() { return; }
     show(read_note(&was).0);
+    if made_room(&was) { give_room_back(); }
     let _ = fs::remove_file(note);
 }
 
@@ -200,6 +239,11 @@ impl Strip {
             message(ABM_SETPOS, self.h, self.edge, got, 0);
         });
     }
+    /// What is left of a screen without this strip.
+    pub fn leaves(&self, free: Rect) -> Rect {
+        let Some((screen, height)) = self.wanted.filter(|(s, _)| !s.intersect(&free).is_empty()) else { return free };
+        if self.edge == ABE_TOP { let y = free.y.max(screen.y + height); Rect { y, h: free.bottom() - y, ..free } } else { Rect { h: free.bottom().min(screen.bottom() - height) - free.y, ..free } }
+    }
     /// Whether windows really leave it free, going by the free part of the screen. If not, asks for it anew.
     pub fn keep(&mut self, free: Rect) -> bool {
         let Some((screen, height)) = self.wanted.filter(|_| !free.is_empty()) else { return true };
@@ -269,6 +313,22 @@ mod tests {
             STAND_IN.store(0, std::sync::atomic::Ordering::Relaxed);
             let _ = DestroyWindow(ours);
         }
+    }
+
+    #[test]
+    fn room_beside_any_taskbar() {
+        let s = rect(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(beside(s, rect(0.0, 1020.0, 1920.0, 60.0)), rect(0.0, 0.0, 1920.0, 1020.0));
+        assert_eq!(beside(s, rect(0.0, 0.0, 1920.0, 60.0)), rect(0.0, 60.0, 1920.0, 1020.0));
+        assert_eq!(beside(s, rect(0.0, 0.0, 70.0, 1080.0)), rect(70.0, 0.0, 1850.0, 1080.0));
+        assert_eq!(beside(s, rect(1850.0, 0.0, 70.0, 1080.0)), rect(0.0, 0.0, 1850.0, 1080.0));
+        // Hides itself: a line of it is left. On another screen: nothing to do with this one.
+        assert!(beside(s, rect(0.0, 1078.0, 1920.0, 60.0)) == s && beside(s, rect(1920.0, 1020.0, 1920.0, 60.0)) == s);
+        let strip = |edge, h| std::mem::ManuallyDrop::new(Strip { h: 0, edge, wanted: Some((s, h)), last: None });
+        let free = strip(ABE_BOTTOM, 100.0).leaves(strip(ABE_TOP, 38.0).leaves(s));
+        assert!(free == rect(0.0, 38.0, 1920.0, 942.0) && is_free(s, free, true, 38.0) && is_free(s, free, false, 100.0));
+        assert!(made_room(&format!("{}\n{ROOM}", noted(Some(true)))) && !made_room(&noted(None)));
+        assert_eq!(read_note(&format!("{}\n{ROOM}", noted(Some(true)))), (Some(true), Some(std::process::id())));
     }
 
     #[test]

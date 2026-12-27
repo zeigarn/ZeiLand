@@ -85,6 +85,8 @@ impl Glass {
         (shape.rect, shape.radius) = (shape.rect.inset(1.0), (shape.radius - 1.0).max(0.0));
         Glass { cut: true, tint: BLACK, blur: 0.0, thickness: 0.0, dispersion: 0.0, rim: 0.0, shadow: 0.0, inner: 0.0, adapt: 0.0, ..Glass::bar(shape, true) }
     }
+    /// Which part of the ground can show in it, bent light included.
+    pub(crate) fn seen_through(&self) -> Rect { self.shapes.iter().fold(Rect::ZERO, |r, s| r.union(&s.rect)).inset(-(self.thickness + self.bezel + 8.0)) }
     pub fn with(mut self, shape: Shape) -> Glass { self.shapes.push(shape); self }
     pub fn blend(self, blend: f32) -> Glass { Glass { blend, ..self } }
     pub fn opacity(self, opacity: f32) -> Glass { Glass { opacity: self.opacity * opacity, ..self } }
@@ -118,6 +120,8 @@ pub(crate) struct GlassPipeline {
     sampler: ID3D11SamplerState,
     over: ID3D11BlendState,
     cut: ID3D11BlendState,
+    /// Draws only within a part of the picture.
+    part: ID3D11RasterizerState,
 }
 
 macro_rules! shader { ($name:literal) => { include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".cso")) }; }
@@ -152,7 +156,10 @@ impl GlassPipeline {
             blend.RenderTarget[0].SrcBlend = D3D11_BLEND_ZERO;
             blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
             d.CreateBlendState(&blend, Some(&mut cut))?;
+            let mut part = None;
+            d.CreateRasterizerState(&D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE, DepthClipEnable: true.into(), ScissorEnable: true.into(), ..Default::default() }, Some(&mut part))?;
             Ok(GlassPipeline {
+                part: part.unwrap(),
                 vs: vertex(shader!("glass_vs"))?, ps: pixel(shader!("glass_ps"))?,
                 blur_vs: vertex(shader!("blur_vs"))?, down: pixel(shader!("blur_down"))?, gauss: pixel(shader!("blur_gauss"))?,
                 buffer: buffer(size_of::<GlassBuffer>())?, blur_buffer: buffer(size_of::<BlurBuffer>())?,
@@ -172,17 +179,19 @@ impl GlassPipeline {
         }
     }
 
-    pub fn down_pass(&self, ctx: &ID3D11DeviceContext, src: &ID3D11ShaderResourceView, dst: &ID3D11RenderTargetView, size: (u32, u32), src_size: (u32, u32)) {
-        self.pass(ctx, &self.down, src, dst, size, BlurBuffer { texel: [1.0 / src_size.0 as f32, 1.0 / src_size.1 as f32], ..Default::default() });
+    pub fn down_pass(&self, ctx: &ID3D11DeviceContext, src: &ID3D11ShaderResourceView, dst: &ID3D11RenderTargetView, size: (u32, u32), src_size: (u32, u32), part: Rect) {
+        self.pass(ctx, &self.down, src, dst, size, part, BlurBuffer { texel: [1.0 / src_size.0 as f32, 1.0 / src_size.1 as f32], ..Default::default() });
     }
-    pub fn gauss_pass(&self, ctx: &ID3D11DeviceContext, src: &ID3D11ShaderResourceView, dst: &ID3D11RenderTargetView, size: (u32, u32), dir: [f32; 2]) {
-        self.pass(ctx, &self.gauss, src, dst, size, BlurBuffer { texel: [1.0 / size.0 as f32, 1.0 / size.1 as f32], dir, ..Default::default() });
+    pub fn gauss_pass(&self, ctx: &ID3D11DeviceContext, src: &ID3D11ShaderResourceView, dst: &ID3D11RenderTargetView, size: (u32, u32), dir: [f32; 2], part: Rect) {
+        self.pass(ctx, &self.gauss, src, dst, size, part, BlurBuffer { texel: [1.0 / size.0 as f32, 1.0 / size.1 as f32], dir, ..Default::default() });
     }
 
-    fn pass(&self, ctx: &ID3D11DeviceContext, ps: &ID3D11PixelShader, src: &ID3D11ShaderResourceView, dst: &ID3D11RenderTargetView, size: (u32, u32), b: BlurBuffer) {
+    fn pass(&self, ctx: &ID3D11DeviceContext, ps: &ID3D11PixelShader, src: &ID3D11ShaderResourceView, dst: &ID3D11RenderTargetView, size: (u32, u32), part: Rect, b: BlurBuffer) {
         unsafe {
             ctx.PSSetShaderResources(0, Some(&[None]));
             self.bind(ctx, dst, size.0, size.1);
+            ctx.RSSetState(&self.part);
+            ctx.RSSetScissorRects(Some(&[windows::Win32::Foundation::RECT { left: part.x as i32, top: part.y as i32, right: part.right().ceil() as i32, bottom: part.bottom().ceil() as i32 }]));
             ctx.OMSetBlendState(None, None, u32::MAX);
             ctx.UpdateSubresource(&self.blur_buffer, 0, None, (&raw const b).cast(), 0, 0);
             ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

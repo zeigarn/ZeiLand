@@ -246,6 +246,7 @@ impl Window {
         self.visible = false;
         self.ui.pointer(Pointer::Leave);
         self.ui.cancel();
+        self.surface.forget();
         unsafe { let _ = ShowWindow(self.h(), SW_HIDE); }
     }
     /// Files may be dropped on it, also from Explorer when we have more rights than it.

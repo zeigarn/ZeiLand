@@ -17,6 +17,8 @@ pub enum Event {
     Wallpaper(String, Wallpaper, Option<Pixels>, Option<zei_core::Color>),
     /// The live picture of a screen has news.
     Seen,
+    /// Another program shows the screen to somebody, or does so no longer.
+    Recorded(bool),
     /// A key that can be done at once, or None: look at what is pending.
     Keys(Option<zei_shell::keys::Key>),
     Services(crate::services::News),

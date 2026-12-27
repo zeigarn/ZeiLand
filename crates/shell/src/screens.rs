@@ -42,6 +42,9 @@ pub fn pretend(text: &str) {
     if !list.is_empty() { let _ = PRETENDED.set(list); }
 }
 
+/// Where the screens are.
+pub fn areas() -> Vec<Rect> { all().into_iter().map(|s| s.area).collect() }
+
 /// The primary screen first.
 pub fn all() -> Vec<Screen> {
     if let Some(p) = PRETENDED.get() { return p.clone(); }
