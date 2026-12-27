@@ -79,6 +79,12 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 pointer(Pointer::Move(at()));
             }
             WM_MOUSELEAVE => pointer(Pointer::Leave),
+            // Windows then asks our own window below.
+            WM_NCHITTEST => if let Some(r) = TOUCH.with_borrow(|t| t.get(&id).copied()) {
+                let mut p = POINT { x: at().x as i32, y: at().y as i32 };
+                let _ = ScreenToClient(h, &mut p);
+                if !r.contains(vec2(p.x as f32, p.y as f32)) { return LRESULT(HTTRANSPARENT as isize); }
+            },
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
                 SetCapture(h);
                 pointer(Pointer::Down(if m == WM_LBUTTONDOWN { Button::Left } else if m == WM_RBUTTONDOWN { Button::Right } else { Button::Middle }, at()));
@@ -155,6 +161,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
 thread_local! {
     static LOW: RefCell<std::collections::HashSet<isize>> = RefCell::default();
     static LIFT: Cell<bool> = const { Cell::new(false) };
+    /// The part of a window that takes the pointer, where that is not all of it.
+    static TOUCH: RefCell<std::collections::HashMap<isize, Rect>> = RefCell::default();
     /// The pretended pointer of the stage.
     pub static AT: Cell<zei_core::Vec2> = const { Cell::new(zei_core::Vec2::ZERO) };
 }
@@ -188,6 +196,8 @@ pub struct Window {
     pub dirty: bool,
     pub last: Option<Instant>,
     region: Option<Rect>,
+    /// Not in pictures of the screen, as Windows was told last.
+    kept_out: Cell<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -207,7 +217,7 @@ impl Window {
             if kind == Kind::Ghost { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); }
             // Without something to draw on the window is of no use.
             let surface = Surface::window(gpu, h.0 as isize, area.w as u32, area.h as u32).inspect_err(|_| { let _ = DestroyWindow(h); })?;
-            Ok(Window { hwnd: h.0 as isize, surface, area, scale, ui: UiState::default(), visible: false, dirty: true, last: None, region: None })
+            Ok(Window { hwnd: h.0 as isize, surface, area, scale, ui: UiState::default(), visible: false, dirty: true, last: None, region: None, kept_out: Cell::new(false) })
         }
     }
 
@@ -278,14 +288,22 @@ impl Window {
         }
     }
 
+    /// Only this part of it takes the pointer (in window pixels); None: all that is seen.
+    pub fn take_only(&self, r: Option<Rect>) { TOUCH.with_borrow_mut(|t| match r { Some(r) => { t.insert(self.hwnd, r); } None => { t.remove(&self.hwnd); } }); }
+    /// Where on the desktop it takes the pointer.
+    pub fn touched(&self) -> Rect { TOUCH.with_borrow(|t| t.get(&self.hwnd).copied()).map_or(self.area, |r| r.offset(self.area.x, self.area.y)) }
+
+    /// Whether a point of the desktop is on what is seen of it.
+    pub fn holds(&self, p: zei_core::Vec2) -> bool { self.visible && self.area.contains(p) && self.region.is_none_or(|r| r.contains(zei_core::vec2(p.x - self.area.x, p.y - self.area.y))) }
+
     /// Leaves it out of pictures taken of the screen, so the glass does not see itself.
     pub fn hide_from_capture(&self, on: bool) {
-        if SEEN.load(std::sync::atomic::Ordering::Relaxed) { return; }
+        if SEEN.load(std::sync::atomic::Ordering::Relaxed) || self.kept_out.replace(on) == on { return; }
         unsafe { let _ = SetWindowDisplayAffinity(self.h(), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }); }
     }
 }
 
-impl Drop for Window { fn drop(&mut self) { let _ = LOW.try_with(|l| l.borrow_mut().remove(&self.hwnd)); crate::speak::gone(self.hwnd); unsafe { let _ = DestroyWindow(self.h()); } } }
+impl Drop for Window { fn drop(&mut self) { let _ = LOW.try_with(|l| l.borrow_mut().remove(&self.hwnd)); let _ = TOUCH.try_with(|t| t.borrow_mut().remove(&self.hwnd)); crate::speak::gone(self.hwnd); unsafe { let _ = DestroyWindow(self.h()); } } }
 
 /// How other threads wake this one: a message in the channel and a flag Windows can wait for.
 pub struct Mail<T> { sender: mpsc::Sender<T>, receiver: mpsc::Receiver<T>, wake: Wake }

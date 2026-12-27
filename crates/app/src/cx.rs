@@ -17,8 +17,8 @@ pub enum Event {
     Wallpaper(String, Wallpaper, Option<Pixels>, Option<zei_core::Color>),
     /// The live picture of a screen has news.
     Seen,
-    /// Another program shows the screen to somebody, or does so no longer.
-    Recorded(bool),
+    /// What is chosen in Explorer while it is being dragged.
+    Dragged(Vec<PathBuf>),
     /// A key that can be done at once, or None: look at what is pending.
     Keys(Option<zei_shell::keys::Key>),
     Services(crate::services::News),
@@ -194,6 +194,11 @@ pub struct Cx {
     dress: Option<Dress>,
     /// When the next frame is due even if nothing happens (a clock, a blinking cursor).
     pub again: Option<Instant>,
+    /// Said by a view while it is drawn: only here its window takes the pointer. The shadow around it belongs to what lies
+    /// under it.
+    pub touch: Option<Rect>,
+    /// Files from elsewhere are being dragged over the dock, the bar or the island (nothing known of them yet: empty).
+    pub brought: Option<Vec<PathBuf>>,
 }
 
 impl Cx {
@@ -212,7 +217,7 @@ impl Cx {
         let mut cx = Cx {
             gpu, settings, lead: None, usage: Default::default(), dark: true, elevated: zei_machine::elevation::is_elevated(), trying, standing: false, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
             launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), keep: Default::default(), offered: None, settings_page: None, settings_program: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
-            icons: HashMap::new(), asked: HashSet::new(), icon_thread, dress: None, again: None,
+            icons: HashMap::new(), asked: HashSet::new(), icon_thread, dress: None, again: None, touch: None, brought: None,
         };
         cx.pick_theme(false);
         if crate::host::on_stage() { crate::script::pretend_used(&mut cx); }

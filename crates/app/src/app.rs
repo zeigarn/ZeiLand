@@ -70,7 +70,13 @@ struct Slot {
     /// Closed, and given up then: what is not used gives its memory back.
     closed: Option<Instant>,
     calm: Calm,
+    /// What was behind it when it opened, for as long as it is open (see `show_in_recordings`).
+    ground: Option<Rc<Backdrop>>,
 }
+
+/// Files dragged out of Explorer. Windows brings them to a program that takes them, but not to one that runs as
+/// administrator, and then says nothing: so we look ourselves where they are let go of.
+struct Haul { /** The window they come from. */ from: isize, files: Vec<std::path::PathBuf>, next: Instant, /** Which of our windows they are over, and where. */ over: Option<(isize, Vec2)>, /** Let go of over it. */ gone: Option<Instant> }
 
 /// A corner of the screen: nothing to see, but the pointer is felt there.
 struct Corner;
@@ -141,8 +147,8 @@ pub struct Program {
     keys_at: Option<Instant>,
     /// Windows is taking a picture of the screen since then: for once we may be seen on it.
     pictured: Option<Instant>,
-    /// Another program shows the screen to somebody. The dock is to be seen there too, so its glass does without the live screen.
-    recorded: bool,
+    /// Files on their way out of Explorer.
+    haul: Option<Haul>,
     /// Explorer does not keep our strips free; we do it ourselves.
     own_room: bool,
     /// When the calendar, the timers and the like were last looked after.
@@ -191,7 +197,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), blind: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, stand_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, noted: false, warned: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, recorded: false, own_room: false, cared: Instant::now(), drawn: vec![], regrounded: 0, film: None, carried: None, listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, noted: false, warned: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, haul: None, own_room: false, cared: Instant::now(), drawn: vec![], regrounded: 0, film: None, carried: None, listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -211,8 +217,6 @@ pub fn run(args: &[String]) -> Result<()> {
         let automatic = p.cx.settings.auto_update;
         p.cx.services.watch_updates(automatic, move || !busy.load(std::sync::atomic::Ordering::Relaxed));
         p.greet();
-        let post = p.mail.post();
-        zei_machine::recording::watch(move |on| post(Event::Recorded(on)));
     }
     if p.cx.agenda.damaged { p.cx.island.tell(island::Notice::long("file", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Görevler okunamadı", "The tasks could not be read")).sub(crate::tr("Eski dosya agenda.json.bad adıyla duruyor", "The old file is kept as agenda.json.bad")).seconds(12.0)); }
     // For a test of the real thing with nobody at the PC: takes the taskbar's place until somebody touches the PC.
@@ -225,6 +229,8 @@ pub fn run(args: &[String]) -> Result<()> {
         start::jot(&format!("screens: {e}"));
         p.rebuild_at = Some(Instant::now() + Duration::from_secs(1));
     }
+    // A sheet that is open from the start, for tests on the real screen.
+    if trying && !stage && let Some(name) = args.iter().find_map(|a| a.strip_prefix("--open=")) { p.open_by_name(name); }
     p.list_programs();
     if !stage { p.cx.windows.refresh(&p.cx.apps); }
     p.run_loop();
@@ -268,6 +274,8 @@ const HELD: Duration = Duration::from_millis(850);
 const TWICE: Duration = Duration::from_millis(420);
 const CORNER: Duration = Duration::from_millis(130);
 const UNUSED: Duration = Duration::from_secs(150);
+/// How long Windows has to bring us dropped files itself.
+const LET_GO: Duration = Duration::from_millis(260);
 
 impl Slot {
     /// Bar, dock and island come from their edge and go there.
@@ -420,7 +428,7 @@ impl Program {
                     s.reserve(info.area, (h * k).round());
                     s
                 });
-                slots.push(Slot { role, window, view, screen: i, open: Spring::at(1.0), strip: strip, again: None, closed: None, calm: Calm::default() });
+                slots.push(Slot { role, window, view, screen: i, open: Spring::at(1.0), strip: strip, again: None, closed: None, calm: Calm::default(), ground: None });
                 Ok(())
             };
             let s = &self.cx.settings;
@@ -449,7 +457,7 @@ impl Program {
             match Window::new(&self.cx.gpu, "ZeiLand Island", area, k, Kind::Passive, true) {
                 Ok(window) => {
                     window.take_files();
-                    self.slots.push(Slot { role: Role::Island, window, view: Box::new(Island::default()), screen, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default() });
+                    self.slots.push(Slot { role: Role::Island, window, view: Box::new(Island::default()), screen, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default(), ground: None });
                 }
                 Err(e) => wrong = Some(e),
             }
@@ -481,7 +489,7 @@ impl Program {
             let Ok(mut window) = Window::new(&self.cx.gpu, "ZeiLand Card", area, info.scale, kind, false) else { continue };
             window.lie_low();
             if !self.filled.contains(&info.handle) { window.show(); }
-            self.slots.push(Slot { role: Role::Card(c.id), window, view: Box::new(crate::cards::CardView::new(c.id)), screen: c.screen as usize, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default() });
+            self.slots.push(Slot { role: Role::Card(c.id), window, view: Box::new(crate::cards::CardView::new(c.id)), screen: c.screen as usize, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default(), ground: None });
         }
     }
 
@@ -555,7 +563,7 @@ impl Program {
         for i in all {
             let info = self.cx.screens[i].info.clone();
             let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Always On", info.area, info.scale, Kind::Passive, true) else { continue };
-            self.slots.push(Slot { role: Role::Aod, window, view: Box::new(Aod::new(by_input)), screen: i, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default() });
+            self.slots.push(Slot { role: Role::Aod, window, view: Box::new(Aod::new(by_input)), screen: i, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default(), ground: None });
             self.slots.last_mut().unwrap().window.show();
         }
         self.aod_since = by_input.then(Instant::now);
@@ -618,10 +626,11 @@ impl Program {
             window.hide_from_capture(true);
             let feel = if panel == Panel::Overview { Feel::new(0.36, 1.0) } else if panel == Panel::Shot { Feel::new(0.14, 1.0) } else { Feel::new(0.24, 0.9) };
             let open = Spring { feel, ..Spring::at(0.0) };
-            self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, strip: None, again: None, closed: None, calm: Calm::default() });
+            self.slots.push(Slot { role: Role::Panel(panel), window, view, screen: at.screen, open, strip: None, again: None, closed: None, calm: Calm::default(), ground: None });
         }
         let i = self.panel(panel).unwrap();
         let slot = &mut self.slots[i];
+        if !slot.window.visible || slot.screen != at.screen { slot.ground = None; if self.pictured.is_none() { slot.window.hide_from_capture(true); } }
         slot.screen = at.screen;
         slot.window.scale = screen.scale;
         let area = slot.view.area(&mut self.cx, &screen, at);
@@ -675,7 +684,7 @@ impl Program {
     fn run_loop(&mut self) {
         while host::pump() && !self.quit {
             if let Some(s) = &mut self.script {
-                let windows: Vec<_> = self.slots.iter().filter(|s| s.window.visible && s.role != Role::Tip).map(|s| (s.window.hwnd, s.window.area)).collect();
+                let windows: Vec<_> = self.slots.iter().filter(|s| s.window.visible && s.role != Role::Tip).map(|s| (s.window.hwnd, s.window.area, s.window.touched())).collect();
                 if s.step(&windows) { break; }
             }
             { let _s = step("input"); while let Some(raw) = host::next() { self.raw(raw); } }
@@ -711,7 +720,7 @@ impl Program {
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
             let corner = self.corner.map(|c| c.1 + CORNER);
             let closed = self.slots.iter().filter_map(|s| s.closed).min();
-            let next = [look, self.film.map(|f| f.0), self.stand_at, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.strips_at.filter(|_| self.forgotten > 0), self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, planned, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.haul.as_ref().map(|h| h.next), self.film.map(|f| f.0), self.stand_at, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.strips_at.filter(|_| self.forgotten > 0), self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, planned, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -761,6 +770,14 @@ impl Program {
             "unfull" => { self.filled.clear(); self.make_way(false); }
             "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
             "overview" | "guide" | "app-windows" | "screenshot" | "read-text" | "colour" | "control" | "work" | "game" | "evening" => { crate::services::command(&mut self.cx, name); self.redraw(); }
+            // A file dragged over what is under the pointer, and let go of there.
+            b if b.starts_with("bring:") => {
+                let p = host::pointer();
+                let over = self.slots.iter().find(|s| matches!(s.role, Role::Dock | Role::Bar | Role::Island) && s.window.holds(p)).map(|s| (s.window.hwnd, vec2(p.x - s.window.area.x, p.y - s.window.area.y)));
+                self.haul = Some(Haul { from: 0, files: vec![b[6..].replace('/', "\\").into()], next: Instant::now() + UNUSED, over, gone: None });
+                self.show_haul(over);
+            }
+            "let-go" => if let Some(h) = &mut self.haul { (h.gone, h.next) = (Some(Instant::now()), Instant::now()); },
             "film" | "film:whole" => self.film = Some((Instant::now(), name != "film")),
             "report" => eprintln!("{}", start::report(&self.cx)),
             "shelf" => { for f in [r"C:\Windows\win.ini", r"C:\Windows\notepad.exe", r"C:\Zeigarn\tools\samples\look-test\Manzara.jpg"] { self.cx.settings.shelf.push(f.into()); } self.redraw(); }
@@ -819,6 +836,7 @@ impl Program {
             }
         }
         self.watch_edges(now);
+        self.watch_haul(now);
         self.mind_strips(now);
         if self.keys_at.is_some_and(|t| t <= now) { self.keys_pressed(); }
         if self.look_at.is_some_and(|t| t <= now) { self.look_at = None; if self.cx.open.contains(&Panel::Look) { self.cx.look_into(None); } }
@@ -837,7 +855,7 @@ impl Program {
         self.slots.retain(|s| s.closed.is_none_or(|t| t > now));
         if self.pictured.is_some_and(|t| t.elapsed().as_millis() > 1200) && !wins::picks_on_screen(unsafe { GetForegroundWindow() }) {
             self.pictured = None;
-            for s in &self.slots { if matches!(s.role, Role::Panel(_) | Role::Tip) { s.window.hide_from_capture(true); } }
+            for s in &self.slots { if matches!(s.role, Role::Panel(_) | Role::Tip) && !self.cx.settings.show_in_recordings { s.window.hide_from_capture(true); } }
             self.redraw();
         }
         if self.cx.again.is_some_and(|t| t <= now) { self.cx.again = None; self.redraw(); }
@@ -1012,19 +1030,33 @@ impl Program {
     fn draw(&mut self) -> bool {
         let mut moving = false;
         for i in 0..self.slots.len() {
+            let seen = self.cx.settings.show_in_recordings;
             let live = {
                 let s = &self.slots[i];
                 if !s.window.visible || !s.window.dirty && !s.calm.ground { continue; }
                 // Nobody can see it: it is drawn when the window over it goes.
                 if matches!(s.role, Role::Card(_)) && self.cx.screens.get(s.screen).is_some_and(|x| x.hidden) { continue; }
-                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_) | Role::Pin | Role::Offer | Role::Card(_)) && !(self.recorded && s.role == Role::Dock) && s.view.live(&self.cx)
+                !matches!(s.role, Role::Bar | Role::Island | Role::Aod | Role::Corner(_) | Role::Pin | Role::Offer | Role::Card(_)) && !(seen && matches!(s.role, Role::Dock | Role::Tip)) && s.view.live(&self.cx)
             };
             let screen = self.slots[i].screen;
             let Some(info) = self.cx.screens.get(screen).map(|s| (s.wall.clone(), s.info.clone())) else { continue };
             let (mut behind, info) = info;
             if self.slots[i].role == Role::Panel(Panel::Shot) && let Some(t) = &self.cx.shot { behind = t.backdrop.clone(); }
-            if live {
-                if self.slots[i].role == Role::Dock && self.pictured.is_none() { self.slots[i].window.hide_from_capture(true); }
+            if seen {
+                // One picture, taken before it is there itself, for as long as it is open: so it may be in every other
+                // program's pictures, and costs nothing while something moves behind it.
+                if live {
+                    if self.slots[i].ground.is_none() {
+                        let picture = match self.see(screen) { Some(Some(p)) => p, Some(None) => { moving = true; continue; } None => behind.clone() };
+                        self.seeing.remove(&screen);
+                        self.slots[i].ground = Some(picture);
+                    }
+                    if let Some(g) = &self.slots[i].ground { behind = g.clone(); }
+                }
+                self.slots[i].window.hide_from_capture(false);
+            } else if live {
+                if self.pictured.is_none() { self.slots[i].window.hide_from_capture(true); }
+                self.slots[i].ground = None;
                 match self.see(screen) {
                     Some(Some(picture)) => behind = picture,
                     // The first picture is on its way; opening a moment later beats a jump in the glass.
@@ -1046,7 +1078,7 @@ impl Program {
                 }
             }
             s.window.dirty = false;
-            s.window.surface.keep = live;
+            s.window.surface.keep = live && !seen;
             if TRACE.load(std::sync::atomic::Ordering::Relaxed) { self.drawn.push(s.role); }
             let dt = host::frame_time(&mut s.window.last, info.hz) * self.cx.settings.speed;
             if !self.cx.settings.animations { s.open.snap(); }
@@ -1054,6 +1086,7 @@ impl Program {
             if s.open.target == 0.0 && s.open.value < 0.015 {
                 s.open.jump(0.0);
                 s.window.hide();
+                s.ground = None;
                 // Live pictures of windows cost something as long as they exist.
                 s.closed = match s.role { Role::Panel(Panel::Overview | Panel::Switcher | Panel::Shot | Panel::Look) => Some(Instant::now()), Role::Panel(p) if p != Panel::Launcher => Some(Instant::now() + UNUSED), _ => None };
                 continue;
@@ -1063,6 +1096,7 @@ impl Program {
             let (region, again) = Self::paint(&mut self.cx, s, None, &behind, info.area, dt);
             s.again = std::mem::replace(&mut self.cx.again, kept);
             let scale = s.window.scale;
+            s.window.take_only(self.cx.touch.take().map(|r| r.times(scale)));
             let w = &mut s.window;
             w.set_region(region.map(|r| r.times(scale)));
             s.calm.glass = region.map(|r| r.times(scale).offset(w.area.x, w.area.y));
@@ -1207,7 +1241,7 @@ impl Program {
             None => {
                 let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Tip", area, self.cx.screens[screen].info.scale, Kind::Ghost, true) else { return };
                 window.hide_from_capture(true);
-                self.slots.push(Slot { role: Role::Tip, window, view: Box::new(Tip), screen, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default() });
+                self.slots.push(Slot { role: Role::Tip, window, view: Box::new(Tip), screen, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default(), ground: None });
                 self.slots.len() - 1
             }
         };
@@ -1244,7 +1278,7 @@ impl Program {
                 None => {
                     self.slots.retain(|s| s.role != Role::Offer);
                     let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Place", work, scale, Kind::Ghost, false) else { return };
-                    self.slots.push(Slot { role: Role::Offer, window, view: Box::new(crate::offer::Offer::default()), screen, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default() });
+                    self.slots.push(Slot { role: Role::Offer, window, view: Box::new(crate::offer::Offer::default()), screen, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default(), ground: None });
                     self.slots.len() - 1
                 }
             };
@@ -1274,7 +1308,7 @@ impl Program {
                 if let Some(s) = self.slots.get_mut(i) { s.window.dirty = true; }
             },
             Raw::Char(h, c) => if let Some(i) = find(&self.slots, h).filter(|i| !(matches!(c, ' ' | '\r' | '\t') && self.slots[*i].window.ui.walks())) { self.slots[i].view.typed(c, &mut self.cx); self.slots[i].window.dirty = true; },
-            Raw::Files(h, p) => { let files = host::dropped(); if let Some(i) = find(&self.slots, h) && !files.is_empty() { let k = self.slots[i].window.scale; self.slots[i].view.files(vec2(p.x / k, p.y / k), files, &mut self.cx); self.redraw(); } }
+            Raw::Files(h, p) => { self.no_haul(); let files = host::dropped(); if let Some(i) = find(&self.slots, h) && !files.is_empty() { let k = self.slots[i].window.scale; self.slots[i].view.files(vec2(p.x / k, p.y / k), files, &mut self.cx); self.redraw(); } }
             Raw::Focus(h, on) if find(&self.slots, h).is_some_and(|i| matches!(self.slots[i].role, Role::Card(_))) => { let _ = on; if let Some(i) = find(&self.slots, h) { self.slots[i].window.dirty = true; } }
             Raw::Focus(h, false) => if let Some(i) = find(&self.slots, h) && let Role::Panel(p) = self.slots[i].role && Self::kind(p) == Kind::Active {
                 // Gone to another window of ours (a menu over a panel) is not gone away.
@@ -1395,8 +1429,57 @@ impl Program {
             }
     }
 
+    fn no_haul(&mut self) { if self.haul.take().is_some() { self.show_haul(None); } }
+
+    /// Tells the window under the dragged files where they are, as the pointer would.
+    fn show_haul(&mut self, over: Option<(isize, Vec2)>) {
+        let files = self.haul.as_ref().map(|h| h.files.clone()).unwrap_or_default();
+        self.cx.brought = over.map(|_| files);
+        for s in self.slots.iter_mut().filter(|s| matches!(s.role, Role::Dock | Role::Bar | Role::Island)) {
+            let p = match over { Some((h, p)) if h == s.window.hwnd => Pointer::Move(p), _ => Pointer::Leave };
+            if (matches!(p, Pointer::Move(_)) || s.window.ui.inside) && s.window.ui.pointer(p) { s.window.dirty = true; }
+        }
+    }
+
+    /// While files are dragged about: are they over something of ours, and are they let go of there?
+    fn watch_haul(&mut self, now: Instant) {
+        let Some(d) = self.haul.as_mut().filter(|d| d.next <= now) else { return };
+        if let Some(t) = d.gone {
+            // Windows brings them itself where it may; it had its time.
+            if now < t + LET_GO { d.next = t + LET_GO; return; }
+            let (files, over) = (std::mem::take(&mut d.files), d.over);
+            self.no_haul();
+            if let Some((h, p)) = over && !files.is_empty() && let Some(s) = self.slots.iter_mut().find(|s| s.window.hwnd == h) {
+                let k = s.window.scale;
+                s.view.files(vec2(p.x / k, p.y / k), files, &mut self.cx);
+                self.redraw();
+            }
+            return;
+        }
+        d.next = now + Duration::from_millis(16);
+        if host::pressed() {
+            let p = host::pointer();
+            let over = self.slots.iter().find(|s| matches!(s.role, Role::Dock | Role::Bar | Role::Island) && s.window.holds(p)).map(|s| (s.window.hwnd, vec2(p.x - s.window.area.x, p.y - s.window.area.y)));
+            if over.is_some() || d.over.is_some() { d.over = over; self.show_haul(over); } else { d.next = now + Duration::from_millis(40); }
+        } else if d.over.is_some() {
+            d.gone = Some(now);
+            // Not known yet what they are: asked once more, now that nothing is dragged.
+            if d.files.is_empty() { let (from, post) = (d.from, self.mail.post()); zei_shell::util::worker("dragged", move || post(Event::Dragged(zei_shell::explorer::chosen_in(from)))); }
+        } else { self.no_haul(); }
+    }
+
     fn window_event(&mut self, event: u32, h: isize) {
         if host::on_stage() { return; }
+        if event == EVENT_SYSTEM_CAPTURESTART || event == EVENT_SYSTEM_CAPTUREEND || event == EVENT_OBJECT_SHOW && zei_shell::explorer::is_drag(h) {
+            // Ended with the button still held: called off.
+            if event == EVENT_SYSTEM_CAPTUREEND { if self.haul.as_ref().is_some_and(|d| d.gone.is_none()) && host::pressed() && zei_shell::explorer::is_drag(h) { self.no_haul(); } }
+            else if self.haul.is_none() && host::pressed() && zei_shell::explorer::is_drag(h) && let Some(from) = zei_shell::explorer::in_front() {
+                self.haul = Some(Haul { from, files: vec![], next: Instant::now(), over: None, gone: None });
+                let post = self.mail.post();
+                zei_shell::util::worker("dragged", move || post(Event::Dragged(zei_shell::explorer::chosen_in(from))));
+            }
+            return;
+        }
         if event == EVENT_SYSTEM_FOREGROUND { self.cx.windows.focus(h); self.redraw(); }
         if event == EVENT_OBJECT_SHOW && let Some(t) = &self.taken && taskbar::bars().contains(&h) { t.keep_hidden(); }
         // Programs open and close windows in bursts; one look after it is enough.
@@ -1415,7 +1498,7 @@ impl Program {
                 }
                 return;
             }
-            Event::Recorded(on) => { self.recorded = on; self.redraw(); return; }
+            Event::Dragged(files) => { if let Some(h) = &mut self.haul { h.files = files; h.next = Instant::now(); } return; }
             Event::Keys(Some(k)) => { self.key(k); return; }
             Event::Keys(None) => if keys::at_once() { self.keys_pressed() } else { self.keys_at = Some(Instant::now() + Duration::from_millis(45)); return; },
             Event::Gif(file, frames) => if self.cx.gif.0.as_ref() == Some(&file) {
@@ -1500,7 +1583,8 @@ impl Program {
     fn act(&mut self, a: Action) {
         match a {
             // On the stage nothing of the real desktop is touched.
-            Action::Open(_) | Action::OpenAsAdmin(_) | Action::Reveal(_) | Action::Activate(_) | Action::Minimize(_) | Action::Maximize(_) | Action::Close(_) | Action::Carry(_) if host::on_stage() => {}
+            Action::Activate(h) | Action::Minimize(h) if host::on_stage() => if TRACE.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("a window would come to the front or go: {h}"); },
+            Action::Open(_) | Action::OpenAsAdmin(_) | Action::Reveal(_) | Action::Maximize(_) | Action::Close(_) | Action::Carry(_) if host::on_stage() => {}
             Action::Open(target) => apps::open(&target, self.cx.elevated),
             Action::OpenAsAdmin(p) => apps::open_as_admin(&p),
             Action::Reveal(p) => apps::reveal(&p),
@@ -1527,7 +1611,7 @@ impl Program {
                 let area = area.inset(-pin::SIDE * info.scale);
                 let area = rect(area.x.round(), area.y.round(), area.w.round(), area.h.round());
                 if let Ok(window) = Window::new(&self.cx.gpu, "ZeiLand Pin", area, info.scale, Kind::Passive, true) {
-                    self.slots.push(Slot { role: Role::Pin, window, view: Box::new(Pin::new(image)), screen: i, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default() });
+                    self.slots.push(Slot { role: Role::Pin, window, view: Box::new(Pin::new(image)), screen: i, open: Spring::at(1.0), strip: None, again: None, closed: None, calm: Calm::default(), ground: None });
                     self.slots.last_mut().unwrap().window.show();
                 }
             }

@@ -222,6 +222,7 @@ impl SettingsView {
         let all = [Letters::Zeigarn, Letters::Plain];
         if zei_gfx::OWN_LETTERS && let Some(i) = f.choose(tr("Yazı", "Letters"), "", &["ZEIGARN", tr("Sade", "Plain")], index(&all, &s.letters)) { s.letters = all[i]; }
         f.slide(tr("Cam", "Glass"), tr("Solda saydam, sağda mat", "Clear on the left, frosted on the right"), icon::DROP, (0.0, 1.0), &mut s.glass_strength);
+        f.toggle(tr("Yayında ve kayıtta görün", "Show in streams and recordings"), tr("Paneller ekran paylaşırken de görünür. Camın arkası, panelin açıldığı andaki görüntüdür. Kapatınca cam canlı olur, ama paneller yayında görünmez.", "Panels are seen while the screen is shared, too. Behind the glass is the picture of the moment the panel opened. When off the glass is live, but panels are not seen in a stream."), &mut s.show_in_recordings);
         f.toggle(tr("Animasyonlar", "Animations"), "", &mut s.animations);
         if s.animations { let all = [0.75, 1.0, 1.4]; if let Some(i) = f.choose(tr("Hız", "Speed"), "", &[tr("Sakin", "Calm"), tr("Normal", "Normal"), tr("Hızlı", "Fast")], index(&all, &s.speed).min(2)) { s.speed = all[i]; } }
 

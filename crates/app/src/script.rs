@@ -17,7 +17,7 @@ impl Script {
     }
 
     /// Does what is due. True at the end.
-    pub fn step(&mut self, windows: &[(isize, Rect)]) -> bool {
+    pub fn step(&mut self, windows: &[(isize, Rect, Rect)]) -> bool {
         while Instant::now() >= self.next {
             let Some(step) = self.steps.next() else { return true };
             let (what, rest) = step.split_once(' ').unwrap_or((&step, ""));
@@ -26,7 +26,7 @@ impl Script {
                 self.at = (*x, *y);
                 host::AT.set(vec2(*x, *y));
                 // As with Windows, the window it was pressed in keeps it until it is let go of.
-                let over = if self.down { self.over } else { windows.iter().rev().find(|w| w.1.contains(vec2(*x, *y))).map_or(0, |w| w.0) };
+                let over = if self.down { self.over } else { windows.iter().rev().find(|w| w.2.contains(vec2(*x, *y))).map_or(0, |w| w.0) };
                 if over != self.over && self.over != 0 { host::push(Raw::Pointer(self.over, Pointer::Leave)); }
                 self.over = over;
             }

@@ -31,8 +31,17 @@ pub fn has_keys() -> bool {
 
 /// The files chosen in the window in front, as paths. Asks Explorer: on a worker. It is asked from a thread with
 /// windows of its own, whoever calls: to any other it does not answer ("the call is input-synchronous").
-pub fn chosen() -> Vec<PathBuf> {
-    let front = unsafe { GetForegroundWindow() }.0 as isize;
+pub fn chosen() -> Vec<PathBuf> { chosen_in(unsafe { GetForegroundWindow() }.0 as isize) }
+
+/// The window in front if it is one of Explorer's or the desktop.
+pub fn in_front() -> Option<isize> { let h = unsafe { GetForegroundWindow() }; let class = class_name(h); (is_folder(&class) || is_desktop(&class)).then_some(h.0 as isize) }
+
+/// Windows shows this while something is dragged from one program to another: the picture at the pointer, or the unseen
+/// window that holds the pointer meanwhile.
+pub fn is_drag(h: isize) -> bool { matches!(class_name(HWND(h as _)).as_str(), "SysDragImage" | "CLIPBRDWNDCLASS") }
+
+/// The same as `chosen` for a window that was in front a moment ago.
+pub fn chosen_in(front: isize) -> Vec<PathBuf> {
     let ask = move || unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); find(HWND(front as _)).unwrap_or_default() };
     std::thread::Builder::new().name("zei explorer".into()).spawn(ask).ok().and_then(|t| t.join().ok()).unwrap_or_default()
 }

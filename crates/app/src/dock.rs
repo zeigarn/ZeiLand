@@ -17,6 +17,14 @@ impl Item {
 
 struct Shown { item: Item, gone: bool }
 
+/// What is a program, or leads to one.
+fn program(f: &std::path::Path) -> bool { f.extension().is_some_and(|e| ["exe", "lnk", "url"].iter().any(|x| e.eq_ignore_ascii_case(x))) }
+
+/// How many of the programs that stay in the dock stand left of this place.
+fn place_among(places: &[(Item, f32, f32)], pins: &[String], x: f32) -> usize {
+    places.iter().filter(|(item, left, w)| left + w / 2.0 < x && matches!(item, Item::App(a) if pins.iter().any(|p| p.eq_ignore_ascii_case(a)))).count()
+}
+
 #[derive(Default)]
 pub struct Dock {
     shown: Vec<Shown>,
@@ -28,6 +36,8 @@ pub struct Dock {
     /// The program under the pointer since when, and since when there is none.
     over: Option<(String, Instant)>,
     left: Option<Instant>,
+    /// The program clicked last: its windows are not shown while the pointer still rests on it.
+    quiet: Option<String>,
     /// Where everything stood in the last frame.
     places: Vec<(Item, f32, f32)>,
 }
@@ -68,21 +78,28 @@ impl View for Dock {
 
     /// On a program: opened with it. On the bin: thrown away. Between them a program finds a place of its own.
     fn files(&mut self, at: Vec2, files: Vec<std::path::PathBuf>, cx: &mut Cx) {
-        if crate::host::on_stage() { return; }
         let item = self.places.iter().find(|p| at.x >= p.1 && at.x < p.1 + p.2).map(|p| p.0.clone());
-        let program = |f: &std::path::PathBuf| f.extension().is_some_and(|e| ["exe", "lnk", "url"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+        let program = |f: &std::path::PathBuf| program(f);
         match item {
-            Some(Item::Own("own:bin")) => zei_shell::apps::to_bin(&files, 0),
+            // The stage leaves alone what belongs to the user.
+            Some(Item::Own("own:bin")) => if !crate::host::on_stage() { zei_shell::apps::to_bin(&files, 0) },
+            Some(Item::App(_)) if crate::host::on_stage() && !files.iter().all(program) => {}
             Some(Item::App(a)) if !files.iter().all(program) => match cx.apps.by_id(&a) {
                 Some(app) => zei_shell::apps::open_with(app, &files, cx.elevated),
                 None => if let Some(p) = a.strip_prefix("path:") { let app = zei_shell::App { id: a.clone(), target: Some(p.into()), ..Default::default() }; zei_shell::apps::open_with(&app, &files, cx.elevated); },
             },
             _ => {
                 let pins = cx.settings.dock_pins.get_or_insert_default();
+                // Where they were let go of, among those that stay.
+                let mut place = place_among(&self.places, pins, at.x);
                 for f in files.iter().filter(|f| program(f)) {
                     let real = if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) { zei_shell::apps::plain_link(f).unwrap_or_else(|| f.clone()) } else { f.clone() };
                     let id = cx.apps.by_path(&real).map_or_else(|| format!("path:{}", real.display()), |a| a.id.clone());
-                    if !pins.iter().any(|p| p.eq_ignore_ascii_case(&id)) { pins.push(id); }
+                    // One that is there already comes to this place.
+                    if let Some(old) = pins.iter().position(|p| p.eq_ignore_ascii_case(&id)) { pins.remove(old); if old < place { place -= 1; } }
+                    place = place.min(pins.len());
+                    pins.insert(place, id);
+                    place += 1;
                 }
                 cx.save();
             }
@@ -150,6 +167,9 @@ impl View for Dock {
         let mut x = x0;
         let mut label: Option<(String, f32, f32)> = None;
         let mut over: Option<(String, At)> = None;
+        let mut rests: Option<String> = None;
+        // How far a grown icon looks out of the dock: the preview stands above that too.
+        let over_the_edge = (size * cx.settings.dock_magnify - pad).max(0.0);
         let (ink, line) = (ui.ink(), ui.line_soft());
         let count = self.shown.len();
         for i in 0..count {
@@ -203,21 +223,25 @@ impl View for Dock {
                 ui.round(rect(x + cell / 2.0 - w / 2.0, floor + pad / 2.0 - 1.5, w, 4.0), 2.0, c.fade(present));
             }
 
-            if t.hot && self.carried.is_none() {
+            if t.hot && self.carried.is_none() && cx.brought.is_none() {
                 label = Some((name(cx), x + cell / 2.0, r.y.min(floor - big)));
-                if let Some(a) = &app && !open.is_empty() && cx.settings.dock_previews && !cx.open.contains(&Panel::Menu) { over = Some((a.clone(), room.desktop(vec2(x + cell / 2.0, body.y - 6.0)))); }
+                rests = app.clone();
+                if let Some(a) = &app && !open.is_empty() && cx.settings.dock_previews && !cx.open.contains(&Panel::Menu) && self.quiet != rests && !ui.s.is_held() { over = Some((a.clone(), room.desktop(vec2(x + cell / 2.0, body.y - 6.0 - over_the_edge)))); }
             }
             if t.right { crate::bar::item_menu(cx, app.as_deref(), &key, room.desktop(vec2(x + cell / 2.0, body.y - 8.0))); }
-            if t.click { self.over = None; cx.act(Action::Hide(Panel::Preview)); self.click(&item, &open, cx, room); }
+            // A press that slipped a little is a click, not an icon carried nowhere.
+            let slipped = t.dropped && (mouse - ui.pressed_at()).length() < (size * 0.4).max(12.0);
+            if t.click || slipped { rests = app.clone(); (self.over, self.carried, self.quiet) = (None, None, app.clone()); cx.act(Action::Hide(Panel::Preview)); self.click(&item, &open, cx, room); }
             if t.middle && let Some(a) = &app { if cx.settings.middle_closes && !open.is_empty() { for h in &open { cx.act(Action::Close(*h)); } } else { cx.launch(a); } }
             if t.wheel != 0.0 && open.len() > 1 {
                 let now = open.iter().position(|h| *h == cx.windows.active).unwrap_or(0) as i32;
                 let next = (now + if t.wheel > 0.0 { -1 } else { 1 }).rem_euclid(open.len() as i32);
                 cx.act(Action::Activate(open[next as usize]));
             }
-            if t.dropped { self.drop(&key, mouse, body, x0, &widths, &grown, cx); }
+            if t.dropped && !slipped { self.drop(&key, mouse, body, x0, &widths, &grown, cx); }
             x += cell;
         }
+        if rests != self.quiet { self.quiet = None; }
         self.shown.retain(|s| !s.gone || ui.spring(id(("dock w", s.item.key())), 0.0, Feel::SMOOTH) > 0.01);
 
         if let Some((key, _)) = &self.carried {
@@ -251,6 +275,19 @@ impl View for Dock {
                     if since.elapsed().as_millis() > 220 { cx.act(Action::Hide(Panel::Preview)); self.left = None; } else { cx.redraw_in(230); }
                 } else { self.left = None; }
             }
+        }
+
+        // Files dragged over it: what letting go of them does here.
+        if let Some(files) = cx.brought.as_ref().filter(|_| near) {
+            let programs = !files.is_empty() && files.iter().all(|f| program(f));
+            let on = self.places.iter().find(|p| mouse.x >= p.1 && mouse.x < p.1 + p.2).map(|p| p.0.clone());
+            let words = match on {
+                Some(Item::Own("own:bin")) => Some(crate::tr("Çöpe at", "Throw away").to_owned()),
+                Some(Item::App(a)) if !programs && !files.is_empty() => Some(format!("{} {}", cx.app_name(&a), crate::tr("ile aç", "opens it"))),
+                _ => programs.then(|| crate::tr("Dock'a ekle", "Add to the dock").to_owned()),
+            };
+            label = words.map(|w| (w, mouse.x, floor - size * 1.2));
+            cx.redraw_in(200);
         }
 
         // The name over the icon, on its own drop of glass.
@@ -351,5 +388,19 @@ impl Dock {
         if body.y - mouse.y > cx.settings.dock_size { pins.retain(|p| p.to_lowercase() != key); }
         cx.settings.dock_pins = Some(pins);
         cx.act(Action::Save);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_finds_the_place_it_is_let_go_of() {
+        let app = |a: &str| Item::App(a.into());
+        let places = [(Item::Own("own:apps"), 0.0, 50.0), (app("Files"), 50.0, 50.0), (app("Browser"), 100.0, 50.0), (Item::Line(0), 150.0, 10.0), (app("Editor"), 160.0, 50.0), (Item::Own("own:bin"), 220.0, 50.0)];
+        let pins = ["files".to_owned(), "Browser".into()];
+        assert_eq!([10.0, 60.0, 80.0, 120.0, 130.0, 155.0, 200.0, 260.0].map(|x| place_among(&places, &pins, x)), [0, 0, 1, 1, 2, 2, 2, 2]);
+        assert!(program(std::path::Path::new(r"C:\a\Oyun.LNK")) && program(std::path::Path::new("x.url")) && !program(std::path::Path::new("notes.txt")) && !program(std::path::Path::new(r"C:\folder")));
     }
 }

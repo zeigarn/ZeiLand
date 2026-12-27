@@ -59,11 +59,6 @@ pub fn wait_any(handles: &[HANDLE], timeout: Option<Duration>) -> Option<usize> 
 
 pub fn ticks(t: FILETIME) -> u64 { (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64 }
 
-/// The time now, as Windows writes it down.
-pub fn now_ticks() -> u64 { ticks(unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() }) }
-/// How long the PC has been running, sleep included.
-pub fn up_ms() -> u64 { unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } }
-
 /// A library from System32, for functions that are undocumented or not on every Windows.
 pub fn system_library(name: PCWSTR) -> Option<HMODULE> {
     unsafe { LoadLibraryExW(name, None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok() }
@@ -115,10 +110,6 @@ pub mod reg {
             RegGetValueW(root, &HSTRING::from(key), &HSTRING::from(value), RRF_RT_REG_DWORD, None, Some((&raw mut data).cast()), Some(&mut size))
         };
         done.is_ok().then_some(data)
-    }
-
-    pub fn qword(root: HKEY, key: &str, value: &str) -> Option<u64> {
-        Some(u64::from_le_bytes(bytes(root, key, value, RRF_RT_REG_QWORD)?.try_into().ok()?))
     }
 
     pub fn binary(root: HKEY, key: &str, value: &str) -> Option<Vec<u8>> { bytes(root, key, value, RRF_RT_REG_BINARY) }

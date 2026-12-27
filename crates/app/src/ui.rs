@@ -95,7 +95,8 @@ impl UiState {
                 self.mouse = p;
                 self.hot = self.find(p);
                 if let Some((h, held)) = self.held.take() && held == b {
-                    if self.dragging { self.dropped = Some(h); } else if self.hot == Some(h) { self.clicks.push((h, b)); }
+                    // Not moved: it is meant, even if the place itself has grown or slid away under the pointer since.
+                    if self.dragging { self.dropped = Some(h); } else { self.clicks.push((h, b)); }
                 }
                 self.dragging = false;
                 true

@@ -11,7 +11,7 @@ Seni asla görev çubuksuz bırakmaz. Kapatınca, güncellenince, görev yöneti
 
 ## Neler yapar
 
-**Dock** — uygulamaların, imlecin altında büyüyen simgeler ve pencerelerin canlı önizlemesiyle. Sürükleyip sırala, dışarı sürükleyip çıkar, üstüne dosya bırak, orta tuşla yeni pencere aç; uygulamanın menüsünde son dosyaları durur. Yeni bildirim sayısını gösterir, pencereyi önizlemesinden tutup çıkarabilirsin. İstersen kendini gizler: her zaman ya da pencere gelince. Sonunda indirilenler ve geri dönüşüm kutusu durur. Hangi programdan gelirse gelsin her simge kendi renginden bir zemin alır, böylece hepsi tek bir aile gibi görünür; istersen beyaz, tek renk ya da zeminsiz.
+**Dock** — uygulamaların, imlecin altında büyüyen simgeler ve pencerelerin canlı önizlemesiyle. Masaüstünden bir uygulamayı üstüne bırakıp ekle, sürükleyip sırala, dışarı sürükleyip çıkar, üstüne dosya bırak, orta tuşla yeni pencere aç; uygulamanın menüsünde son dosyaları durur. Yeni bildirim sayısını gösterir, pencereyi önizlemesinden tutup çıkarabilirsin. İstersen kendini gizler: her zaman ya da pencere gelince. Sonunda indirilenler ve geri dönüşüm kutusu durur. Hangi programdan gelirse gelsin her simge kendi renginden bir zemin alır, böylece hepsi tek bir aile gibi görünür; istersen beyaz, tek renk ya da zeminsiz.
 
 **Üst çubuk** — öndeki uygulama ve penceresi, öteki programların saat yanındaki simgeleri, hava, klavye dili, ses, ağ, pil, sıradaki etkinliğin, bilgisayarın durumu, saat. İşaretleri sürükleyip istediğin sıraya koy.
 

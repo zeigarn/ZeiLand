@@ -11,7 +11,7 @@ It never leaves you without a taskbar. Turning it off, closing it, updating it, 
 
 ## What it does
 
-**Dock** — your apps, magnified under the pointer, with live previews of their windows. Drag to arrange, drag away to remove, drop files onto it, middle-click for another window; the menu of an app has its recent files. Counts of new notifications, windows pulled straight out of their preview. Can hide by itself, always or under windows. The recycle bin and your downloads sit at the end. Every icon, whatever program it comes from, gets a ground of its own colour, so that they look like one family; or a white one, one colour for all, or none.
+**Dock** — your apps, magnified under the pointer, with live previews of their windows. Drop a program from the desktop to add it, drag to arrange, drag away to remove, drop files onto it, middle-click for another window; the menu of an app has its recent files. Counts of new notifications, windows pulled straight out of their preview. Can hide by itself, always or under windows. The recycle bin and your downloads sit at the end. Every icon, whatever program it comes from, gets a ground of its own colour, so that they look like one family; or a white one, one colour for all, or none.
 
 **Menu bar** — the app in front and its window, the icons other programs keep beside the clock, weather, keyboard language, sound, network, battery, your next appointment, what the PC is doing, clock. Drag the signs into the order you like.
 

@@ -117,6 +117,8 @@ impl WindowSet {
 pub struct Settings {
     // The island
     pub show_media: bool, pub animate_level_bars: bool, pub hidden_media_apps: Vec<String>, pub show_volume: bool, pub show_power: bool,
+    /// Our windows are seen in calls, streams and recordings; their glass then keeps the picture of the moment they opened.
+    pub show_in_recordings: bool,
     pub show_privacy_indicators: bool, pub show_clock: bool, pub show_stats: bool, pub show_cpu: bool, pub show_cpu_temperature: bool,
     pub show_gpu: bool, pub show_gpu_temperature: bool, pub show_ram: bool, pub show_bluetooth: bool, pub show_wireless_devices: bool,
     pub announce_wireless_connections: bool, pub hidden_wireless_devices: Vec<String>, pub show_screenshots: bool, pub show_downloads: bool,
@@ -217,7 +219,7 @@ pub struct Place { pub name: String, pub latitude: f64, pub longitude: f64 }
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            show_media: true, animate_level_bars: true, hidden_media_apps: vec![], show_volume: true, show_power: true,
+            show_media: true, animate_level_bars: true, hidden_media_apps: vec![], show_volume: true, show_power: true, show_in_recordings: true,
             show_privacy_indicators: true, show_clock: true, show_stats: true, show_cpu: true, show_cpu_temperature: true,
             show_gpu: true, show_gpu_temperature: true, show_ram: true, show_bluetooth: true, show_wireless_devices: true,
             announce_wireless_connections: true, hidden_wireless_devices: vec![], show_screenshots: true, show_downloads: true,

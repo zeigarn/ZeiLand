@@ -51,6 +51,8 @@ impl View for PreviewView {
         let body = room.all().inset(SIDE);
         cx.preview_held = ui.inside();
         ui.zoom(vec2(body.cx(), body.bottom()), 0.94 + 0.06 * room.open);
+        // Its shadow lies over the icons of the dock, which are clicked through it.
+        cx.touch = Some(body.inset(-2.0));
         let g = panel_glass(ui, cx, body, 22.0);
         ui.glass(&g);
         // One was closed: the others move together, and after the last there is nothing to show.

@@ -76,6 +76,7 @@ impl View for MenuView {
         let mut menu = cx.menu.take()?;
         let k = 0.9 + 0.1 * room.open;
         ui.zoom(vec2(body.cx(), if menu.up { body.bottom() } else { body.y }), k);
+        cx.touch = Some(body.inset(-2.0));
         let g = panel_glass(ui, cx, body, 16.0);
         ui.glass(&g);
         let (list, view) = (id("menu list"), rect(body.x, body.y + 6.0, body.w, body.h - 12.0));
