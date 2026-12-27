@@ -159,6 +159,27 @@ pub fn jot(what: &str) {
     write_down(what);
 }
 
+/// What somebody who looks for a fault has to know about this PC; nothing about its user. Copied when asked for, sent nowhere.
+pub fn report(cx: &crate::cx::Cx) -> String {
+    let (card, soft) = cx.gpu.name();
+    let yes = |b: bool| if b { crate::tr("evet", "yes") } else { crate::tr("hayır", "no") };
+    let screens: Vec<String> = cx.screens.iter().map(|s| format!("{}x{} @ {}, {:.0}% · {} Hz", s.info.area.w, s.info.area.h, format_args!("{},{}", s.info.area.x, s.info.area.y), s.info.scale * 100.0, s.info.hz)).collect();
+    let past = std::fs::read_to_string(data().join("crash.txt")).unwrap_or_default();
+    let mut past: Vec<&str> = past.lines().rev().take(12).collect();
+    past.reverse();
+    let mut lines = vec![
+        format!("ZeiLand {}", env!("CARGO_PKG_VERSION")),
+        elevation::windows_version(),
+        format!("{}: {card}{}", crate::tr("Ekran kartı", "Graphics card"), if soft { crate::tr(" (işlemci çiziyor)", " (the processor draws)") } else { "" }),
+        format!("{}: {}", crate::tr("Ekranlar", "Screens"), screens.join(" | ")),
+        format!("{}: {} · {}: {}", crate::tr("Görev çubuğunun yeri istendi", "Taskbar's place wanted"), yes(cx.settings.shell), crate::tr("alındı", "taken"), yes(cx.standing)),
+        format!("{}: {} · dock: {:?}", crate::tr("Üst çubuk", "Menu bar"), yes(cx.settings.bar), cx.settings.dock_hide),
+        format!("{}: {}", crate::tr("Yönetici", "Administrator"), yes(cx.elevated)),
+    ];
+    if !past.is_empty() { lines.push(crate::tr("Son hatalar:", "Last faults:").into()); lines.extend(past.into_iter().map(|l| l.chars().take(300).collect())); }
+    lines.join("\r\n")
+}
+
 /// It cannot start. The card may be what does not work: then once more without it; if that fails too, the user is told.
 pub fn cannot(args: &[String], why: &str) -> ! {
     eprintln!("ZeiLand: {why}");

@@ -470,7 +470,9 @@ fn name_in(app: &str) -> String {
     let file = file.rsplit(['\\', '/']).next().unwrap_or(file);
     let short = file.len().checked_sub(4).filter(|n| file.is_char_boundary(*n) && file[*n..].eq_ignore_ascii_case(".exe")).map_or(file, |n| &file[..n]);
     // Of a package the part between the maker and the number.
-    let package = short.split('_').next().filter(|_| short.contains('!')).map(|p| p.split_once('.').map_or(p, |x| x.1)).unwrap_or(short);
+    let package = if short.contains('!') { let p = short.split('_').next().unwrap_or(short); p.split_once('.').map_or(p, |x| x.1) }
+        // "Microsoft.Windows.Explorer": what it is called stands last.
+        else if file == app && short.matches('.').count() > 1 { short.rsplit('.').next().unwrap_or(short) } else { short };
     let mut c = package.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
@@ -479,6 +481,6 @@ fn name_in(app: &str) -> String {
 mod tests {
     #[test]
     fn names_of_the_gone() {
-        for (id, name) in [(r"path:C:\Program Files\X\some game.exe", "Some game"), ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "SpotifyMusic"), ("Chrome", "Chrome"), ("", ""), ("ı.exe", "I"), ("exe", "Exe")] { assert_eq!(super::name_in(id), name); }
+        for (id, name) in [(r"path:C:\Program Files\X\some game.exe", "Some game"), ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "SpotifyMusic"), ("Chrome", "Chrome"), ("", ""), ("ı.exe", "I"), ("exe", "Exe"), ("Microsoft.Windows.Explorer", "Explorer"), (r"path:C:\X\a.b.c.exe", "A.b.c")] { assert_eq!(super::name_in(id), name); }
     }
 }

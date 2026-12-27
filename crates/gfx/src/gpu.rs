@@ -74,6 +74,12 @@ impl Gpu {
         }
     }
 
+    /// What draws: the name of the card, and whether the processor stands in for it.
+    pub fn name(&self) -> (String, bool) {
+        let name = unsafe { self.0.dxgi.GetAdapter().and_then(|a| a.GetDesc()) }.map(|d| { let n = d.Description.iter().position(|c| *c == 0).unwrap_or(d.Description.len()); String::from_utf16_lossy(&d.Description[..n]) });
+        (name.unwrap_or_default(), self.0.soft)
+    }
+
     /// The device went away (driver update, card reset): everything has to be made anew.
     pub fn is_lost(&self) -> bool { unsafe { self.0.d3d.GetDeviceRemovedReason().is_err() || self.0.soft && !self.0.factory.IsCurrent().as_bool() } }
 

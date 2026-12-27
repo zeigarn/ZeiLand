@@ -31,6 +31,14 @@ pub fn is_elevated() -> bool {
     })
 }
 
+/// "Windows 10.0.26300, 25H2", for a report.
+pub fn windows_version() -> String {
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let text = |name| os::reg::string(HKEY_LOCAL_MACHINE, KEY, name).unwrap_or_default();
+    format!("Windows 10.0.{}.{}, {}", text("CurrentBuild"), os::reg::dword(HKEY_LOCAL_MACHINE, KEY, "UBR").unwrap_or(0), text("DisplayVersion"))
+}
+
 /// Whether the user is an administrator working without the rights at the moment. On an account without them Windows
 /// would ask for somebody else's password, and the program would run as that person.
 pub fn can_elevate() -> bool {

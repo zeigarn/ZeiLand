@@ -125,6 +125,8 @@ pub struct Program {
     data: PathBuf,
     /// Whether this version was noted as one that runs.
     noted: bool,
+    /// It was said that nothing can be saved.
+    warned: bool,
     /// Our icon in Windows' own taskbar.
     icon: Option<Icon>,
     end_on_input: Option<(Idle, Instant)>,
@@ -180,7 +182,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), blind: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, stand_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, noted: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), drawn: vec![], carried: None, listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, noted: false, warned: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, cared: Instant::now(), drawn: vec![], carried: None, listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -685,6 +687,11 @@ impl Program {
             let _s = step("waiting for nothing");
             let (ends, rings, aod) = (self.cx.services.tick(), crate::services::watch_timer(&mut self.cx), self.watch_aod());
             if !self.cx.trying && !self.noted && self.started.elapsed().as_secs() >= 60 { self.noted = true; start::runs_well(&self.data); }
+            // Once is enough: it would come with every change.
+            if zei_core::unkept() && !std::mem::replace(&mut self.warned, true) {
+                start::jot("a file could not be written");
+                self.cx.island.tell(island::Notice::long("file", island::Face::Glyph(zei_gfx::icon::WARNING_CIRCLE, crate::widgets::ORANGE), crate::tr("Değişiklikler kaydedilemedi", "Changes could not be saved")).sub(crate::tr("Disk dolu ya da ZeiLand klasörü korumalı olabilir", "The disk may be full, or ZeiLand's folder protected")).seconds(10.0));
+            }
             let kept = crate::keep::tick(&mut self.cx);
             let planned = crate::services::watch_plan(&mut self.cx).into_iter().chain(crate::walls::tick(&mut self.cx)).chain(crate::usage::tick(&mut self.cx)).chain(crate::usage::rest(&mut self.cx)).min();
             let scenes = crate::scenes::tick(&mut self.cx);
@@ -743,6 +750,7 @@ impl Program {
             "unfull" => { self.filled.clear(); self.make_way(false); }
             "win" => { keys::pretend(Key::Start); self.keys_pressed(); }
             "overview" | "guide" | "app-windows" | "screenshot" | "read-text" | "colour" | "control" | "work" | "game" | "evening" => { crate::services::command(&mut self.cx, name); self.redraw(); }
+            "report" => eprintln!("{}", start::report(&self.cx)),
             "shelf" => { for f in [r"C:\Windows\win.ini", r"C:\Windows\notepad.exe", r"C:\Zeigarn\tools\samples\look-test\Manzara.jpg"] { self.cx.settings.shelf.push(f.into()); } self.redraw(); }
             "code" => { crate::shelf::code(&mut self.cx, "https://github.com/zeigarn/ZeiLand"); self.redraw(); }
             c if c.starts_with("copied:") => { let item = zei_content::Item::made_up(99, std::time::SystemTime::now(), "", false, zei_content::Kind::Text { text: c[7..].into(), styled: false }); crate::shelf::copied(&mut self.cx, &item); self.redraw(); }

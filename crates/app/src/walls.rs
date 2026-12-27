@@ -131,6 +131,8 @@ fn back(cx: &mut Cx) {
     cx.services.own_day = None;
     let before = std::mem::take(&mut cx.settings.walls_before);
     if crate::host::on_stage() || cx.trying { return; }
+    // It was one colour.
+    if !before.is_empty() && before.iter().all(String::is_empty) { zei_shell::util::worker("wallpaper", zei_shell::wallpaper::none); return; }
     let screens = cx.screens.iter().map(|s| s.info.clone()).collect::<Vec<_>>();
     zei_shell::util::worker("wallpaper", move || for (i, s) in screens.iter().enumerate() {
         let Some(p) = before.get(i).or(before.first()).map(PathBuf::from).filter(|p| p.is_file()) else { continue };

@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use ::windows::{
-    Win32::{System::Com::*, UI::Shell::*},
+    Win32::{System::Com::*, UI::{Shell::*, WindowsAndMessaging::*}},
     core::{HSTRING, Result},
 };
 use zei_core::{Color, Rect, rect, rgb};
@@ -62,6 +62,9 @@ pub fn set(screen: &Screen, picture: &std::path::Path) -> Result<()> {
         Err(::windows::core::Error::empty())
     }
 }
+
+/// No picture on any screen, only the colour.
+pub fn none() { unsafe { let _ = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(::windows::core::w!("").as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE); } }
 
 /// Where a picture of `w` × `h` lies on a screen of the size of `area` (relative to the screen).
 pub fn place(fit: Fit, w: f32, h: f32, area: Rect, desktop: Rect) -> Rect {

@@ -49,11 +49,21 @@ fn writer() -> &'static std::sync::mpsc::Sender<Later> {
     WRITER.get_or_init(|| {
         let (tell, told) = std::sync::mpsc::channel();
         let _ = std::thread::Builder::new().name("writer".into()).stack_size(128 << 10).spawn(move || for l in told {
-            match l { Later::Write(path, text) => { let _ = write_own(&path, &text); } Later::Say(done) => { let _ = done.send(()); } }
+            match l {
+                Later::Write(path, text) => {
+                    // A scanner or a backup may hold it for a moment.
+                    let kept = (0..4).any(|i| { if i > 0 { std::thread::sleep(std::time::Duration::from_millis(400)); } write_own(&path, &text).is_ok() });
+                    if !kept { UNKEPT.store(true, std::sync::atomic::Ordering::Relaxed); }
+                }
+                Later::Say(done) => { let _ = done.send(()); }
+            }
         });
         tell
     })
 }
+static UNKEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether something could not be written since this was last asked: the disk is full, or the folder may not be written to.
+pub fn unkept() -> bool { UNKEPT.swap(false, std::sync::atomic::Ordering::Relaxed) }
 /// The same without waiting for the disk, one after the other.
 pub fn write_later(path: &std::path::Path, text: String) { let _ = writer().send(Later::Write(path.into(), text)); }
 /// Waits until everything given to `write_later` is on the disk.

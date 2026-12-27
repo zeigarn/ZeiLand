@@ -22,7 +22,7 @@ pub const PAGES: [(Page, char, u32, &str, &str); 15] = [
 ];
 
 #[derive(Default)]
-pub struct SettingsView { /** Where the mouse was pressed last. */ press: Vec2, /** Claude Code was looked at. */ asked_agents: bool, page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2>, /** Looks for a setting. */ find: Field, seeking: bool }
+pub struct SettingsView { /** Where the mouse was pressed last. */ press: Vec2, /** Claude Code was looked at. */ asked_agents: bool, page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, /** The report was copied then. */ reported: Option<std::time::Instant>, moved: Vec2, from: Option<Vec2>, /** Looks for a setting. */ find: Field, seeking: bool }
 
 /// Lines of a page: a title, what it means, and something to set it with.
 /// With words to find in `find` only the lines that have them are there, each page and group with its head.
@@ -892,6 +892,12 @@ impl SettingsView {
         f.toggle(tr("Kendiliğinden güncelle", "Update by itself"), tr("GitHub'daki sürümlere bakar, başka hiçbir yere bir şey göndermez.", "Looks at the releases on GitHub and sends nothing anywhere else."), &mut s.auto_update);
         f.group("");
         if f.button(tr("Kaynak kodu", "Source code"), tr("github.com/zeigarn/ZeiLand · ücretsiz; satılamaz, ZEIGARN adı geçmeden paylaşılamaz", "github.com/zeigarn/ZeiLand · free; not to be sold, nor passed on without the name ZEIGARN"), tr("Aç", "Open"), None) { f.cx.act(Action::Open("https://github.com/zeigarn/ZeiLand".into())); }
+        let fresh = self.reported.is_some_and(|t| t.elapsed().as_secs() < 3);
+        if fresh { f.cx.redraw_in(500); }
+        if f.button(tr("Sorun raporu", "Problem report"), tr("Bir şey görünmüyor ya da çalışmıyorsa: sürüm, ekran ve son hatalar panoya kopyalanır, hiçbir yere gönderilmez", "If something is missing or does not work: version, screens and last faults are copied, nothing is sent anywhere"), if fresh { tr("Kopyalandı", "Copied") } else { tr("Kopyala", "Copy") }, None) {
+            crate::clip_text::set(&crate::start::report(f.cx));
+            self.reported = Some(std::time::Instant::now());
+        }
         if f.button(tr("Tanıtım", "Welcome guide"), "", tr("Göster", "Show"), None) { s.welcome_shown = false; f.cx.show_welcome = true; }
         if f.button(tr("Ayarları sıfırla", "Reset settings"), tr("Kısayollar, dock ve GIF kalır", "Shortcuts, dock and GIF stay"), if self.sure { tr("Emin misin?", "Are you sure?") } else { tr("Sıfırla", "Reset") }, self.sure.then_some(RED)) {
             if self.sure {

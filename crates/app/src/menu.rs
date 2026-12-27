@@ -83,7 +83,10 @@ impl View for MenuView {
         // One that opens upwards begins at its end, where the pointer is.
         if std::mem::take(&mut self.fresh) { let at = if menu.up { (self.tall - body.h).max(0.0) } else { 0.0 }; ui.s.scrolls.insert(list, at); ui.place(list, at); }
         if std::mem::take(&mut self.follow) && long && let Some(c) = self.chosen {
-            scroll_to(ui, list, view.h, menu.lines[..c].iter().map(height).sum(), height(&menu.lines[c]));
+            // The first one brings the head above it along.
+            let above: f32 = menu.lines[..c].iter().map(height).sum();
+            let first = menu.lines[..c].iter().all(|l| !matches!(l, Line::Item { .. }));
+            scroll_to(ui, list, view.h, if first { 0.0 } else { above }, height(&menu.lines[c]));
         }
         let mut y = view.y - if long { scroll_begin(ui, list, view, self.tall - 12.0) } else { 0.0 };
         // Only a pointer that moves chooses; one that rests on the menu leaves it to the keys.
@@ -118,6 +121,14 @@ impl View for MenuView {
         Some(room.all())
     }
 
+    /// A letter goes to the next line that begins with it.
+    fn typed(&mut self, c: char, cx: &mut Cx) {
+        let Some(m) = &cx.menu else { return };
+        let begins = |l: &Line| matches!(l, Line::Item { text, .. } if text.chars().next().is_some_and(|f| zei_core::text::folded(&f.to_string()) == zei_core::text::folded(&c.to_string())));
+        let n = m.lines.len();
+        let from = self.chosen.map_or(0, |c| c + 1);
+        if let Some(i) = (0..n).map(|i| (from + i) % n).find(|i| begins(&m.lines[*i])) { (self.chosen, self.follow) = (Some(i), true); }
+    }
     fn key(&mut self, k: KeyPress, cx: &mut Cx) -> bool {
         let Some(m) = &mut cx.menu else { return false };
         let items: Vec<usize> = m.lines.iter().enumerate().filter(|(_, l)| matches!(l, Line::Item { .. })).map(|(i, _)| i).collect();
@@ -127,6 +138,8 @@ impl View for MenuView {
         match k.code {
             0x28 => self.chosen = Some(items[now.map_or(0, |n| (n + 1) % items.len())]),
             0x26 => self.chosen = Some(items[now.map_or(items.len() - 1, |n| (n + items.len() - 1) % items.len())]),
+            0x24 => self.chosen = items.first().copied(),
+            0x23 => self.chosen = items.last().copied(),
             0x0D | 0x20 => if let Some(Line::Item { run, .. }) = self.chosen.and_then(|c| m.lines.get_mut(c)) && let Some(run) = run.take() {
                 cx.act(Action::Hide(Panel::Menu));
                 cx.act(Action::Do(run));
