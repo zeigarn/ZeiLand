@@ -6,7 +6,7 @@
 //! back (do not disturb, full screen) are not reported as new either; `refresh` finds them in the list.
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fmt,
     sync::{Arc, Mutex, mpsc::channel},
     time::{Duration, SystemTime},
@@ -46,6 +46,7 @@ macro_rules! answer {
     }};
 }
 const ICON: f32 = 64.0;
+const REMEMBERED: usize = 1000;
 
 #[derive(Clone, PartialEq)]
 pub struct Notification {
@@ -96,13 +97,30 @@ pub enum NotificationEvent {
 pub struct Notifications { shared: Arc<Mutex<State>>, pump: Pump<Order> }
 
 #[derive(Default)]
-struct State { access: Access, list: Arc<[Arc<Notification>]> }
+struct State {
+    access: Access,
+    list: Arc<[Arc<Notification>]>,
+    /// What the user took away, by number and moment. Windows needs a while to forget one and sometimes does not, so
+    /// what is in here never comes into the list again. The newest last.
+    gone: VecDeque<(u32, SystemTime)>,
+}
 
-enum Order { Refresh, Request, Remove(u32), Clear }
+impl State {
+    fn take_away(&mut self, which: impl Fn(&Notification) -> bool) -> Vec<u32> {
+        let (away, left): (Vec<_>, Vec<_>) = self.list.iter().cloned().partition(|n| which(n));
+        self.gone.extend(away.iter().map(|n| (n.id, n.at)));
+        while self.gone.len() > REMEMBERED { self.gone.pop_front(); }
+        self.list = left.into();
+        away.iter().map(|n| n.id).collect()
+    }
+    fn is_gone(&self, id: u32, at: SystemTime) -> bool { self.gone.contains(&(id, at)) }
+}
+
+enum Order { Refresh, Request, Remove(Vec<u32>) }
 
 impl Notifications {
     pub fn start(sink: Sink<NotificationEvent>) -> Notifications {
-        let shared = Arc::new(Mutex::new(State { access: Access::Unknown, list: [].into() }));
+        let shared = Arc::new(Mutex::new(State::default()));
         let theirs = shared.clone();
         Notifications { shared, pump: Pump::start("notifications", move |window| Watcher::new(window, theirs, sink)) }
     }
@@ -116,9 +134,14 @@ impl Notifications {
     /// Reads the list again. Before it is shown: nobody says when one is taken away elsewhere or comes in silence.
     pub fn refresh(&self) { self.pump.send(Order::Refresh); }
 
-    /// Takes it out of Windows' notification centre, too.
-    pub fn remove(&self, id: u32) { self.pump.send(Order::Remove(id)); }
-    pub fn clear(&self) { self.pump.send(Order::Clear); }
+    /// Takes it out of Windows' notification centre, too. The list is without it at once.
+    pub fn remove(&self, id: u32) { self.take_away(|n| n.id == id); }
+    /// All that are in the list. One that comes at this moment has not been seen yet and stays.
+    pub fn clear(&self) { self.take_away(|_| true); }
+    fn take_away(&self, which: impl Fn(&Notification) -> bool) {
+        let away = lock(&self.shared).take_away(which);
+        if !away.is_empty() { self.pump.send(Order::Remove(away)); }
+    }
 }
 
 // ---- On its thread -----------------------------------------------------------------------------
@@ -156,6 +179,8 @@ impl Watcher {
         };
         let (new_access, changed) = {
             let mut state = lock(&self.shared);
+            // The user may have taken one away while the list was read.
+            let list = list.map(|l| l.into_iter().filter(|n| !state.is_gone(n.id, n.at)).collect::<Vec<_>>());
             let new_access = std::mem::replace(&mut state.access, access) != access;
             let changed = list.as_ref().is_some_and(|l| *l.as_slice() != *state.list);
             if let Some(l) = list && changed { state.list = l.into(); }
@@ -175,6 +200,8 @@ impl Watcher {
             let Ok(id) = n.Id() else { continue };
             // An app may put new words under the old number, so only what is the same is taken over.
             let Some(new) = self.describe(id, &n) else { continue };
+            // Taken away, and still there: Windows is told once more.
+            if lock(&self.shared).is_gone(id, new.at) { let _ = UserNotificationListener::Current()?.RemoveNotification(id); continue; }
             list.push(known.iter().find(|k| ***k == new).cloned().unwrap_or_else(|| Arc::new(new)));
         }
         list.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
@@ -233,8 +260,7 @@ impl Duty for Watcher {
                 }));
                 if asked.is_ok() { return; }
             }
-            Order::Remove(id) => { let _ = listener.and_then(|l| l.RemoveNotification(id)); }
-            Order::Clear => { let _ = listener.and_then(|l| l.ClearNotifications()); }
+            Order::Remove(ids) => if let Ok(l) = listener { for id in ids { let _ = l.RemoveNotification(id); } }
         }
         self.read();
     }
@@ -289,6 +315,62 @@ mod tests {
         assert!(arrived(&mut seen, &list, now).is_empty());
         assert_eq!(seen, HashSet::from([1, 2, 3, 4]), "9 has gone");
         assert_eq!(arrived(&mut seen, &[one(5, 101)], now).len(), 1, "a clock a little ahead");
+    }
+
+    /// With silent ones of our own in the real list, which nobody sees pop up; says numbers only.
+    #[test]
+    #[ignore]
+    fn removed_ones_stay_away() {
+        use windows::{Data::Xml::Dom::XmlDocument, UI::Notifications::{ToastNotification, ToastNotificationManager}, core::{HSTRING, h}};
+        const WHO: &str = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe";
+        let show = |i: usize| {
+            let x = XmlDocument::new().unwrap();
+            x.LoadXml(&HSTRING::from(format!("<toast><visual><binding template='ToastGeneric'><text>ZeiLand trial {i}</text></binding></visual><audio silent='true'/></toast>"))).unwrap();
+            let t = ToastNotification::CreateToastNotification(&x).unwrap();
+            (t.SetTag(&HSTRING::from(format!("zl{i}"))).unwrap(), t.SetGroup(h!("zltrial")).unwrap(), t.SetSuppressPopup(true).unwrap());
+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WHO)).unwrap().Show(&t).unwrap();
+        };
+        let (tx, news) = channel();
+        let tx = Mutex::new(tx);
+        let all = Notifications::start(Arc::new(move |e| { let _ = lock(&tx).send(e); }));
+        std::thread::sleep(Duration::from_millis(1500));
+        let ours = |l: &[Arc<Notification>]| l.iter().filter(|n| n.title.starts_with("ZeiLand trial")).map(|n| n.id).collect::<Vec<_>>();
+        for round in 0..5 {
+            (0..6).for_each(show);
+            std::thread::sleep(Duration::from_millis(500));
+            all.refresh();
+            std::thread::sleep(Duration::from_millis(500));
+            while news.try_recv().is_ok() {}
+            let mine = ours(&all.list());
+            // As the user does it: one click after the other. What the screen shows is what is left, and all of the list at each word.
+            let (mut screen, mut back) = (mine.clone(), 0);
+            for (i, id) in mine.iter().enumerate() {
+                all.remove(*id);
+                screen.retain(|s| s != id);
+                let end = std::time::Instant::now() + Duration::from_millis(if i % 2 == 0 { 60 } else { 250 });
+                while let Ok(e) = news.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                    if matches!(e, NotificationEvent::Changed) { screen = ours(&all.list()); back += screen.iter().filter(|s| mine[..=i].contains(s)).count(); }
+                }
+            }
+            println!("round {round}: {} sent, {back} times one came back, {} left on the screen, {} in our list", mine.len(), screen.len(), ours(&all.list()).len());
+            assert!(mine.len() == 6 && back == 0 && screen.is_empty() && ours(&all.list()).is_empty());
+        }
+        let _ = ToastNotificationManager::History().and_then(|h| h.RemoveGroupWithId(h!("zltrial"), &HSTRING::from(WHO)));
+    }
+
+    #[test]
+    fn what_was_taken_away() {
+        let mut s = State { list: vec![one(3, 30), one(2, 20), one(1, 10)].into(), ..Default::default() };
+        assert_eq!(s.take_away(|n| n.id == 2), [2]);
+        assert_eq!(s.list.iter().map(|n| n.id).collect::<Vec<_>>(), [3, 1]);
+        assert!(s.is_gone(2, one(2, 20).at) && !s.is_gone(1, one(1, 10).at));
+        // The number is used again for a new one.
+        assert!(!s.is_gone(2, one(2, 99).at));
+        assert_eq!(s.take_away(|_| true), [3, 1]);
+        assert!(s.list.is_empty() && s.take_away(|_| true).is_empty());
+        s.list = (0..1500).map(|i| one(i, i as u64)).collect();
+        s.take_away(|_| true);
+        assert!(s.gone.len() == REMEMBERED && s.is_gone(1499, one(0, 1499).at));
     }
 
     #[test]
