@@ -295,7 +295,7 @@ fn sky(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
         let x = line.x + (i as f32 + 0.5) * cell;
         ui.text(&format!("{:02}", h.time.hour()), Rect::centered(vec2(x, line.y + 14.0), cell, 16.0), &TextStyle::new(12.0, 580).center().color(soft));
         ui.icon(agenda::sky(h.code, h.day), vec2(x, line.y + 48.0), 23.0, agenda::sky_colour(h.code, h.day, dark), Face::IconFill);
-        if h.rain >= 30.0 { ui.text(&format!("%{:.0}", h.rain), Rect::centered(vec2(x, line.y + 67.0), cell, 13.0), &TextStyle::new(10.0, 680).center().color(agenda::sky_colour(63, true, dark))); }
+        if h.rain >= 30.0 { ui.text(&percent(h.rain), Rect::centered(vec2(x, line.y + 67.0), cell, 13.0), &TextStyle::new(10.0, 680).center().color(agenda::sky_colour(63, true, dark))); }
         ui.text(&format!("{:.0}°", h.temperature), Rect::centered(vec2(x, line.y + 87.0), cell, 17.0), &TextStyle::new(14.0, 640).center().tabular().color(ink));
     }
     if size != CardSize::Large { return; }
@@ -597,7 +597,7 @@ fn batteries(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize) {
         dial(ui, at, big, *b as f32 / 100.0, if *charging { GREEN } else if *b <= 10 { RED } else if *b <= 20 { ORANGE } else { GREEN });
         ui.icon(*glyph, at, big * 0.86, ink, Face::IconFill);
         if small { continue; }
-        ui.text(&format!("%{b}"), rect(c.x, at.y + big + 8.0, c.w, 18.0), &TextStyle::new(16.0, 700).own().tabular().center().color(ink));
+        ui.text(&percent(*b), rect(c.x, at.y + big + 8.0, c.w, 18.0), &TextStyle::new(16.0, 700).own().tabular().center().color(ink));
         ui.text(name, rect(c.x - 3.0, at.y + big + 26.0, c.w + 6.0, 15.0), &TextStyle::new(11.0, 540).center().color(soft));
     }
 }

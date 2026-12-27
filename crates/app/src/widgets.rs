@@ -297,5 +297,8 @@ pub fn scroll_to(ui: &mut Ui, key: Id, r_h: f32, y: f32, h: f32) {
     if y < *s { *s = y; } else if y + h > *s + r_h { *s = y + h - r_h; }
 }
 
+/// "%60", in English "60%".
+pub fn percent(v: impl Into<f64>) -> String { let v: f64 = v.into(); if crate::english() { format!("{v:.0}%") } else { format!("%{v:.0}") } }
+
 pub fn heading(ui: &mut Ui, text: &str, r: Rect) { let c = ui.soft(); ui.text(text, r, &TextStyle::new(12.0, 600).color(c)); }
 

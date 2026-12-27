@@ -233,7 +233,7 @@ impl Control {
         if on {
             for d in cx.services.blue.devices.clone().iter().take(10) {
                 let failed = cx.services.failed.as_ref().is_some_and(|f| f.0 == d.id && f.1.elapsed().as_secs() < 6);
-                let sub = match (d.connected, d.battery) { (true, Some(b)) => format!("{} · %{b}", tr("Bağlı", "Connected")), (true, None) => tr("Bağlı", "Connected").into(), _ if failed => tr("Bağlanılamadı", "Could not connect").into(), _ => tr("Bağlı değil", "Not connected").into() };
+                let sub = match (d.connected, d.battery) { (true, Some(b)) => format!("{} · {}", tr("Bağlı", "Connected"), percent(b)), (true, None) => tr("Bağlı", "Connected").into(), _ if failed => tr("Bağlanılamadı", "Could not connect").into(), _ => tr("Bağlı değil", "Not connected").into() };
                 if self.entry(ui, r, id(("blue", &d.id)), sv::blue_icon(d.kind), d.connected, &d.name, &sub, &[]).click && d.switchable() { cx.services.connect(&d.id, !d.connected); }
             }
         }
@@ -252,7 +252,7 @@ impl Control {
             let input = name == tr("Giriş", "Input");
             for d in list.iter().take(6) {
                 let glyph = if input { icon::MICROPHONE } else if d.headphones { icon::HEADPHONES } else { icon::SPEAKER_HIGH };
-                let sub = match d.battery { Some(b) => format!("{} · %{b}", d.description), None => d.description.clone() };
+                let sub = match d.battery { Some(b) => format!("{} · {}", d.description, percent(b)), None => d.description.clone() };
                 if self.entry(ui, r, id(("device", &d.id)), glyph, d.default, &d.name, &sub, &[]).click { cx.services.use_device(&d.id); }
             }
         }
@@ -354,7 +354,7 @@ impl Control {
                 let l = r.cut_top(54.0).inset_xy(18.0, 0.0);
                 let left = x.left(now);
                 ui.text(&plans::name(x), rect(l.x, l.y + 2.0, l.w, 18.0), &TextStyle::new(12.5, 560).color(ink));
-                ui.text(&format!("%{:.0} {}", left * 100.0, tr("kaldı", "left")), rect(l.x, l.y + 2.0, l.w, 18.0), &TextStyle::new(12.5, 640).tabular().color(ink).right());
+                ui.text(&format!("{} {}", percent(left * 100.0), tr("kaldı", "left")), rect(l.x, l.y + 2.0, l.w, 18.0), &TextStyle::new(12.5, 640).tabular().color(ink).right());
                 let bar = rect(l.x, l.y + 23.0, l.w, 7.0);
                 ui.round(bar, 3.5, back);
                 let v = ui.spring(id(("limit", i, j)), left, Feel::new(0.5, 1.0)).clamp(0.0, 1.0);

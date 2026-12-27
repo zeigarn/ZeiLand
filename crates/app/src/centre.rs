@@ -101,7 +101,7 @@ impl Centre {
                 ui.text(&head, rect(c.x, c.y + 2.0, c.w, 14.0), &TextStyle::new(11.0, 560).color(soft).center());
                 let at = vec2(c.cx(), c.y + 29.0);
                 ui.icon(agenda::sky(code, day), at, 20.0, agenda::sky_colour(code, day, dark), Face::IconFill);
-                if rain >= 30.0 { ui.text(&format!("%{rain:.0}"), rect(c.x, c.y + 40.0, c.w, 11.0), &TextStyle::new(9.0, 680).color(agenda::sky_colour(63, true, dark)).center()); }
+                if rain >= 30.0 { ui.text(&percent(rain), rect(c.x, c.y + 40.0, c.w, 11.0), &TextStyle::new(9.0, 680).color(agenda::sky_colour(63, true, dark)).center()); }
                 ui.text(&value, rect(c.x, c.y + 50.0, c.w, 15.0), &TextStyle::new(if part == 0 { 12.5 } else { 11.0 }, 620).color(ink).center().tabular());
             }
         }

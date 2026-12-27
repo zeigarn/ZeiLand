@@ -710,7 +710,7 @@ impl SettingsView {
                 f.note(&if crate::english() { format!("Claude: {} tokens today · {} in the last 5 hours · {} in 7 days", n(s.today()), n(s.five_hours), n(s.week())) } else { format!("Claude: bugün {} token · son 5 saatte {} · 7 günde {}", n(s.today()), n(s.five_hours), n(s.week())) });
             }
             for p in f.cx.services.plans.list.clone().iter() {
-                let text = p.limits.iter().map(|l| format!("{} %{:.0}", plans::name(l), l.left(now) * 100.0)).collect::<Vec<_>>().join(" · ");
+                let text = p.limits.iter().map(|l| format!("{} {}", plans::name(l), percent(l.left(now) * 100.0))).collect::<Vec<_>>().join(" · ");
                 f.note(&format!("{}: {text} {}", p.name, tr("kaldı", "left")));
             }
         }

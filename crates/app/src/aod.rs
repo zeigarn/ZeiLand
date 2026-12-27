@@ -61,7 +61,7 @@ impl View for Aod {
         }
         let mut signs: Vec<(char, String, Color)> = vec![];
         let p = cx.services.power;
-        if set.aod_battery && p.battery { signs.push((if p.mains { icon::BATTERY_CHARGING } else { icon::LIGHTNING }, format!("%{}", p.percent), if p.mains { GREEN } else if p.percent <= 20 { RED } else { soft })); }
+        if set.aod_battery && p.battery { signs.push((if p.mains { icon::BATTERY_CHARGING } else { icon::LIGHTNING }, percent(p.percent), if p.mains { GREEN } else if p.percent <= 20 { RED } else { soft })); }
         if set.aod_privacy {
             if !cx.services.privacy.microphone.is_empty() { signs.push((icon::MICROPHONE, String::new(), ORANGE)); }
             if !cx.services.privacy.camera.is_empty() { signs.push((icon::VIDEO_CAMERA, String::new(), GREEN)); }

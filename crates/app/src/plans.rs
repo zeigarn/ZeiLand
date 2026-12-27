@@ -108,7 +108,7 @@ fn warn(cx: &mut Cx) {
         cx.services.plans.warned.push(key);
         // What was low before we looked is no news.
         if !cx.settings.plans_warn || now - p.at > 600 { continue; }
-        let sub = [format!("%{:.0} {}", l.left(now) * 100.0, tr("kaldı", "left")), again(l, now).unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let sub = [format!("{} {}", percent(l.left(now) * 100.0), tr("kaldı", "left")), again(l, now).unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         cx.island.tell(Notice::long("plan low", Face::Glyph(icon::GAUGE, ORANGE), format!("{} · {}", p.name, name(l))).sub(sub).seconds(6.0));
     } }
 }

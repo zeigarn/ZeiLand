@@ -206,7 +206,7 @@ impl Island {
             let v = ui.spring(id("level"), v, Feel::new(0.16, 1.0)).clamp(0.0, 1.0);
             ui.round(bar, 3.0, CREAM.alpha(0.2));
             if v > 0.005 { ui.round(rect(bar.x, bar.y, (bar.w * v).max(6.0), bar.h), 3.0, INK); }
-            ui.text(&format!("%{:.0}", v * 100.0), rect(r.right() - 52.0, r.y, 40.0, r.h), &TextStyle::new(12.5, 640).tabular().right());
+            ui.text(&percent(v * 100.0), rect(r.right() - 52.0, r.y, 40.0, r.h), &TextStyle::new(12.5, 640).tabular().right());
             return;
         }
         if !n.long {
@@ -214,7 +214,7 @@ impl Island {
             let w = ui.measure(&n.title, &TextStyle::new(13.5, 620)).x;
             ui.text(&n.title, rect(r.x + 40.0, r.y, r.w - 52.0, r.h), &TextStyle::new(13.5, 620));
             if !n.sub.is_empty() { ui.text(&n.sub, rect(r.x + 50.0 + w, r.y, r.w - w - 60.0, r.h), &TextStyle::new(12.0, 500).color(SOFT)); }
-            if let Some((b, mains)) = n.battery { ui.text(&format!("%{b}"), rect(r.right() - 58.0, r.y, 44.0, r.h), &TextStyle::new(13.0, 640).tabular().right().color(power_color(b, mains))); }
+            if let Some((b, mains)) = n.battery { ui.text(&percent(b), rect(r.right() - 58.0, r.y, 44.0, r.h), &TextStyle::new(13.0, 640).tabular().right().color(power_color(b, mains))); }
             return;
         }
         let back = ui.touch(id("notice"), r);
@@ -442,7 +442,7 @@ impl Island {
                 ui.icon(sv::air_icon(d.kind), vec2(x, line.cy() - 4.0), 15.0, INK, Letters::IconFill);
                 let name = if d.name.is_empty() { sv::air_name(d.kind) } else { &d.name };
                 ui.text(name, rect(x + 24.0, line.cy() - 19.0, 104.0, 15.0), &TextStyle::new(11.5, 560));
-                ui.text(&format!("%{b}"), rect(x + 24.0, line.cy() - 4.0, 104.0, 14.0), &TextStyle::new(11.0, 540).color(SOFT));
+                ui.text(&percent(b), rect(x + 24.0, line.cy() - 4.0, 104.0, 14.0), &TextStyle::new(11.0, 540).color(SOFT));
                 x += 138.0;
             }
         }
@@ -463,7 +463,7 @@ impl Island {
                 row(ui, id(("heavy", &a.name)), l, false);
                 if let Some(p) = &a.path && let Some(i) = cx.file_icon(&p.to_string_lossy()) { ui.image(&i, Rect::centered(vec2(l.x + 22.0, l.cy()), 24.0, 24.0), 1.0, 0.0); }
                 ui.text(&a.title, rect(l.x + 44.0, l.y, l.w - 260.0, l.h), &TextStyle::new(13.0, 560));
-                ui.text(&format!("%{:.0}", a.cpu * 100.0), rect(l.right() - 210.0, l.y, 60.0, l.h), &TextStyle::new(12.5, 560).tabular().right().color(SOFT));
+                ui.text(&percent(a.cpu * 100.0), rect(l.right() - 210.0, l.y, 60.0, l.h), &TextStyle::new(12.5, 560).tabular().right().color(SOFT));
                 ui.text(&sv::bytes(a.memory), rect(l.right() - 145.0, l.y, 76.0, l.h), &TextStyle::new(12.5, 560).tabular().right().color(SOFT));
                 let force = a.closing || !a.has_window;
                 if text_button(ui, id(("end", &a.name)), rect(l.right() - 60.0, l.cy() - 12.0, 54.0, 24.0), if force { tr("Bitir", "End") } else { tr("Kapat", "Close") }, a.closing.then_some(RED)).click { cx.services.close_app(a); }

@@ -553,7 +553,7 @@ impl Status {
             "next" => tr("Sıradaki", "Next"), "weather" => tr("Hava", "Weather"), "language" => tr("Klavye dili", "Keyboard language"), "stats" => tr("İşlemci", "Processor"), "graphics" => tr("Ekran kartı", "Graphics"),
             "memory" => tr("Bellek", "Memory"), "disk" => "Disk", "speed" => tr("Ağ hızı", "Network speed"), "limits" => tr("Kullanım sınırları", "Usage limits"), k => k,
         };
-        let more: Vec<String> = [self.text.clone()].into_iter().chain(self.two.iter().flatten().cloned()).chain(self.rings.iter().map(|r| format!("%{:.0}", r * 100.0))).filter(|t| !t.is_empty()).collect();
+        let more: Vec<String> = [self.text.clone()].into_iter().chain(self.two.iter().flatten().cloned()).chain(self.rings.iter().map(|r| crate::widgets::percent(r * 100.0))).filter(|t| !t.is_empty()).collect();
         if more.is_empty() { name.into() } else { format!("{name}: {}", more.join(", ")) }
     }
 }
@@ -582,9 +582,9 @@ pub fn reorder(all: &mut [&'static str], seen: &[&'static str]) {
 pub fn status(cx: &Cx) -> Vec<Status> {
     let (s, set) = (&cx.services, &cx.settings);
     let sign = |key, glyph, text: String| Status { key, glyph: Some(glyph), text, ..Status::default() };
-    let share = |v: f32| format!("%{:.0}", v * 100.0);
+    let share = |v: f32| crate::widgets::percent(v * 100.0);
     let mut all = vec![];
-    if s.power.battery { all.push(sign("battery", if s.power.mains { icon::BATTERY_CHARGING } else { icon::LIGHTNING }, format!("%{}", s.power.percent))); }
+    if s.power.battery { all.push(sign("battery", if s.power.mains { icon::BATTERY_CHARGING } else { icon::LIGHTNING }, crate::widgets::percent(s.power.percent))); }
     all.push(sign("network", network(cx).0, String::new()));
     if s.volume.available { all.push(sign("sound", sound_icon(s.volume.level, s.volume.muted), String::new())); }
     if s.mic.available && s.mic.muted { all.push(sign("mic", icon::MICROPHONE_SLASH, String::new())); }

@@ -108,7 +108,7 @@ fn told(cx: &Cx, q: &str, hits: &mut Vec<Hit>) {
     let plain = zei_core::text::folded(q);
     let words: Vec<&str> = plain.split_whitespace().collect();
     if let [what, n] = words.as_slice() && let Ok(n) = n.trim_matches('%').parse::<u8>() && n <= 100 {
-        let hit = |title: &str, glyph: char, run: Run| Hit { title: format!("{title} %{n}"), sub: tr("Ayarla", "Set").into(), face: Face::Glyph(glyph, rgb(0x0A84FF)), group: Group::Best, score: 310.0, run };
+        let hit = |title: &str, glyph: char, run: Run| Hit { title: format!("{title} {}", crate::widgets::percent(n as f64)), sub: tr("Ayarla", "Set").into(), face: Face::Glyph(glyph, rgb(0x0A84FF)), group: Group::Best, score: 310.0, run };
         if ["ses", "volume", "vol", "sound"].contains(what) { hits.push(hit(tr("Ses", "Volume"), icon::SPEAKER_HIGH, Run::Sound(n))); }
         if ["parlaklik", "isik", "brightness"].contains(what) && !cx.services.monitors.is_empty() { hits.push(hit(tr("Parlaklık", "Brightness"), icon::SUN, Run::Light(n))); }
     }
