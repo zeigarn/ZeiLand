@@ -319,7 +319,7 @@ impl Control {
     /// What is left of each limit, when it starts over, and whether it lasts.
     fn limits(&mut self, ui: &mut Ui, cx: &mut Cx, r: &mut Rect) {
         use crate::plans;
-        plans::want(cx);
+        plans::want_closely(cx);
         cx.redraw_in(30_000);
         let top = *r;
         let told = !cx.services.plans.list.is_empty();
@@ -342,7 +342,7 @@ impl Control {
             let l = r.cut_top(66.0).inset_xy(18.0, 0.0);
             crate::cards::columns(ui, rect(l.x, l.y + 8.0, l.w, l.h - 8.0), s.days.map(|d| d as f32), 1.0);
             let l = r.cut_top(44.0).inset_xy(18.0, 4.0);
-            ui.text(tr("Kalan yüzdeyi Claude Code yalnızca terminalde söyler; uygulamasında harcanan sayılır.", "Claude Code tells what is left only in a terminal; of its app we count what was used."), l, &TextStyle::new(11.5, 480).lines(2).color(soft));
+            ui.text(tr("Kalan yüzde için claude komutu bu bilgisayarda kurulu ve hesabına bağlı olmalı.", "For what is left, the claude command has to be on this PC and signed in."), l, &TextStyle::new(11.5, 480).lines(2).color(soft));
         }
         for (i, p) in all.iter().enumerate() {
             if i > 0 || spent.is_some() { self.rule(ui, r); }
@@ -362,6 +362,11 @@ impl Control {
                 let look = plans::outlook(p, x, now);
                 let text = [plans::again(x, now), look.as_ref().map(|o| o.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 ui.text(&text, rect(l.x, l.y + 33.0, l.w, 16.0), &TextStyle::new(11.5, 480).color(if look.is_some_and(|o| !o.1) { ORANGE } else { soft }));
+            }
+            if p.name == "Claude" && let Some(s) = cx.services.plans.spent.filter(|s| s.week() > 0) {
+                let l = r.cut_top(24.0).inset_xy(18.0, 0.0);
+                ui.text(tr("Token · bugün / 7 gün", "Tokens · today / 7 days"), l, &TextStyle::new(12.0, 540).color(soft));
+                ui.text(&format!("{} / {}", plans::amount(s.today()), plans::amount(s.week())), l, &TextStyle::new(12.0, 600).tabular().color(ink).right());
             }
         }
     }

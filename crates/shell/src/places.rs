@@ -222,6 +222,8 @@ mod tests {
             RegisterClassW(&class);
             let make = |x: i32| CreateWindowExW(Default::default(), class.lpszClassName, w!("one"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, 100, 500, 400, None, None, None, None).unwrap().0 as isize;
             let pump = |ms: u64| { let t = std::time::Instant::now(); while t.elapsed().as_millis() < ms as u128 { let mut m = MSG::default(); while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } std::thread::sleep(std::time::Duration::from_millis(4)); } };
+            // A busy computer needs longer than a quiet one: up to four seconds, and no longer than it takes.
+            let until = |what: &dyn Fn() -> bool| { for _ in 0..80 { pump(50); if what() { return true; } } false };
             let (a, b) = (make(50), make(300));
             assert!(sizable(a) && exists(b));
             let free = free_area(a);
@@ -230,22 +232,21 @@ mod tests {
             let was = seen_rect(a);
             let t = tiles(free, 2, 10.0);
             put(a, t[0]); put(b, t[1]);
-            pump(200);
-            println!("{:?} {:?}", seen_rect(a), t[0]);
-            assert!(is(a, t[0]) && is(b, t[1]));
+            assert!(until(&|| is(a, t[0]) && is(b, t[1])), "{:?} {:?}", seen_rect(a), t[0]);
             let s = stand(a).unwrap();
             assert!(!s.whole && (area_of(&s, free).w - t[0].w).abs() < 3.0);
-            whole(a); pump(150);
-            assert!(stand(a).unwrap().whole);
-            before.back(); pump(150);
-            assert!(!stand(a).unwrap().whole && is(a, was), "{:?} {was:?}", seen_rect(a));
+            whole(a);
+            assert!(until(&|| stand(a).unwrap().whole));
+            before.back();
+            assert!(until(&|| !stand(a).unwrap().whole && is(a, was)), "{:?} {was:?}", seen_rect(a));
             let r = rect(free.x + 200.0, free.y + 6.0, 900.0, 500.0);
-            slide_in(b, r); pump(500);
-            assert!(is(b, r) && is_on_top(b), "{:?}", seen_rect(b));
-            slide_out(b); pump(500);
-            assert!(IsIconic(h(b)).as_bool() && !is_on_top(b));
-            slide_in(b, r); pump(500);
-            assert!(is(b, r) && !IsIconic(h(b)).as_bool(), "{:?}", seen_rect(b));
+            slide_in(b, r);
+            assert!(until(&|| is(b, r) && is_on_top(b)), "{:?}", seen_rect(b));
+            pump(300); // the glide is over before the next one begins
+            slide_out(b);
+            assert!(until(&|| IsIconic(h(b)).as_bool() && !is_on_top(b)));
+            slide_in(b, r);
+            assert!(until(&|| is(b, r) && !IsIconic(h(b)).as_bool()), "{:?}", seen_rect(b));
             let _ = (DestroyWindow(h(a)), DestroyWindow(h(b)));
             assert!(!exists(a));
         }).join().unwrap();

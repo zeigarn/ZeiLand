@@ -8,6 +8,7 @@ mod aod;
 mod app;
 mod bar;
 mod centre;
+mod claude;
 mod clip_text;
 mod clipboard;
 mod combos;

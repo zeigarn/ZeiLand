@@ -476,6 +476,16 @@ fn limits(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
     }
     if plans_all.is_empty() && !cx.services.plans.looked && !cx.services.stage { return hint(ui, r, icon::ROBOT, rgb(0xD97757), tr("Kayıtlar okunuyor…", "Reading what is kept…")); }
     if plans_all.is_empty() { return hint(ui, r, icon::ROBOT, rgb(0xD97757), tr("Claude Code'u ya da Codex'i bağlamak için tıkla", "Click to connect Claude Code or Codex")); }
+    // One plan alone has room for its words, and beside them for what was used.
+    if let [p] = &plans_all[..] {
+        let mut r = r;
+        if size != CardSize::Small && let Some(s) = cx.services.plans.spent.filter(|_| p.name == "Claude") {
+            let left = r.cut_left(r.w * 0.36);
+            spent(ui, left, &s);
+            r.cut_left(24.0);
+        }
+        return plan(ui, r, p, size != CardSize::Small);
+    }
     let (ink, soft, now) = (ui.ink(), ui.soft(), crate::said::unix());
     let all: Vec<_> = plans_all.iter().flat_map(|p| p.limits.iter().map(move |l| (p, l))).collect();
     let small = size == CardSize::Small;
@@ -495,6 +505,24 @@ fn limits(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
             ui.text(&p.name, rect(c.x, at.y + big + 9.0, c.w, 16.0), &TextStyle::new(12.0, 680).center().color(ink));
             ui.text(&plans::name(l), rect(c.x, at.y + big + 26.0, c.w, 15.0), &TextStyle::new(11.5, 560).center().color(soft));
         }
+    }
+}
+
+/// The first two limits of a plan, each with a bar and the time until it starts over.
+fn plan(ui: &mut Ui, r: Rect, p: &zei_brain::limits::Plan, roomy: bool) {
+    use crate::plans;
+    let (ink, soft, back, now) = (ui.ink(), ui.soft(), ui.fill_soft(), crate::said::unix());
+    let h = r.h / 2.0;
+    for (i, l) in p.limits.iter().take(2).enumerate() {
+        let (c, left) = (rect(r.x, r.y + i as f32 * h + if i == 0 { -2.0 } else { 6.0 }, r.w, h), l.left(now));
+        let head = rect(c.x, c.y, c.w, 18.0);
+        ui.text(&if roomy { format!("{} · {}", p.name, plans::name(l)) } else { plans::name(l) }, head, &TextStyle::new(12.5, 620).color(ink));
+        ui.text(&format!("{} {}", percent(left * 100.0), tr("kaldı", "left")), head, &TextStyle::new(12.5, 680).tabular().color(ink).right());
+        let bar = rect(c.x, c.y + 22.0, c.w, 7.0);
+        ui.round(bar, 3.5, back);
+        let v = ui.spring(id(("limit", i)), left, Feel::new(0.6, 1.0)).clamp(0.0, 1.0);
+        if v > 0.003 { ui.round(rect(bar.x, bar.y, (bar.w * v).max(7.0), 7.0), 3.5, plans::colour(left)); }
+        if let Some(t) = if roomy { plans::again(l, now) } else { plans::soon(l, now) } { ui.text(&t, rect(c.x, c.y + 32.0, c.w, 16.0), &TextStyle::new(11.5, 520).tabular().color(soft)); }
     }
 }
 

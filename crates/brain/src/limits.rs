@@ -91,6 +91,30 @@ pub fn of_claude(text: &str, now: i64) -> Option<Plan> {
     (!limits.is_empty()).then(|| Plan { name: "Claude".into(), limits, at: now })
 }
 
+/// `free`: no model had to answer, so it cost nothing.
+#[derive(Debug)]
+pub struct Usage { pub plan: Option<Plan>, pub free: bool }
+
+/// What Claude Code answers to /usage, one thing on each line. The week of a single model counts once it is used.
+pub fn of_usage(text: &str, now: i64) -> Usage {
+    let mut u = Usage { plan: None, free: true };
+    for v in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        if v["type"] == "result" && ["num_turns", "total_cost_usd"].iter().any(|k| number(&v[*k]).is_some_and(|n| n > 0.0)) { u.free = false; }
+        let limits: Vec<Limit> = v["usage_report"]["rate_limits"]["limits"].as_array().into_iter().flatten().take(12).filter_map(|l| {
+            let used = (number(&l["percent"])? / 100.0).clamp(0.0, 10.0) as f32;
+            let (label, minutes) = match l["kind"].as_str()? {
+                "session" => (String::new(), 300),
+                "weekly_all" => (String::new(), 10_080),
+                "weekly_scoped" if used > 0.0 => (l["scope"]["model"]["display_name"].as_str()?.chars().take(40).collect(), 10_080),
+                _ => return None,
+            };
+            Some(Limit { label, used, resets: moment(&l["resets_at"]), minutes: Some(minutes) })
+        }).collect();
+        if !limits.is_empty() { u.plan = Some(Plan { name: "Claude".into(), limits, at: now }); }
+    }
+    u
+}
+
 /// The last word about the limits in what Codex wrote down of a session. A cut first line does no harm.
 pub fn of_codex(text: &str) -> Option<Plan> {
     text.lines().rev().filter(|l| l.contains("\"rate_limits\":{")).find_map(|l| {
@@ -108,6 +132,21 @@ pub fn of_codex(text: &str) -> Option<Plan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_claude_answers() {
+        let said = |cost: &str, fable: u32| format!("{{\"type\":\"system\"}}\nnot json\n{{\"type\":\"assistant\",\"usage_report\":{{\"rate_limits\":{{\"limits\":[{{\"kind\":\"session\",\"percent\":7,\"resets_at\":\"2026-12-27T17:40:00+00:00\"}},{{\"kind\":\"weekly_all\",\"percent\":90,\"resets_at\":null}},{{\"kind\":\"weekly_scoped\",\"percent\":{fable},\"scope\":{{\"model\":{{\"display_name\":\"Fable\"}}}}}},{{\"kind\":\"new\",\"percent\":1}}]}}}}}}\n{{\"type\":\"result\",{cost}}}\n");
+        let u = of_usage(&said("\"num_turns\":0,\"total_cost_usd\":0", 0), 5);
+        let p = u.plan.unwrap();
+        assert!(u.free && p.at == 5 && p.name == "Claude");
+        assert_eq!(p.limits.iter().map(|l| (l.used, l.resets, l.minutes)).collect::<Vec<_>>(), [(0.07, Some(1_798_393_200), Some(300)), (0.9, None, Some(10_080))]);
+        assert_eq!(of_any(&p.text(), 0).unwrap(), p);
+        assert_eq!(of_usage(&said("\"num_turns\":0", 3), 5).plan.unwrap().limits[2].label, "Fable");
+        // It went to a model instead.
+        let u = of_usage("{\"type\":\"result\",\"num_turns\":1,\"total_cost_usd\":0.06,\"result\":\"…\"}", 5);
+        assert!(!u.free && u.plan.is_none());
+        assert!(of_usage("", 5).free);
+    }
 
     #[test]
     fn moments() {

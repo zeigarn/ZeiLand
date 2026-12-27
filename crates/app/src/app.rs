@@ -679,6 +679,7 @@ impl Program {
             "said" => { crate::said::heard(&mut self.cx, crate::said::Said { title: crate::tr("Claude bitirdi · Dükkân", "Claude is done · Shop").into(), text: crate::tr("Bütün testler geçti, sayfa hazır.", "All tests pass, the page is ready.").into(), kind: "done".into(), through: vec![] }); self.redraw(); }
             // Something fills the screen, and does so no longer.
             "spent" => { self.cx.services.plans = crate::plans::pretend_spent(); self.redraw(); }
+            "one-plan" => { self.cx.services.plans = crate::plans::pretend_one(); self.redraw(); }
             // "beside:limits": a widget next to the notifications.
             b if b.starts_with("beside:") => { if let Some(k) = crate::cards::BESIDE.iter().find(|k| format!("{k:?}").to_lowercase().starts_with(&b[7..])) { crate::cards::put_beside(&mut self.cx.settings, *k, true); } self.redraw(); }
             "full" => { self.filled = vec![self.cx.screens[0].info.handle]; self.make_way(false); }

@@ -691,7 +691,7 @@ impl SettingsView {
         let agents = f.cx.services.agents.unwrap_or_default();
         if agents.there || f.cx.services.stage {
             let mut on = agents.limits;
-            if f.toggle("Claude Code", tr("Harcanan token'ı bu bilgisayardaki kayıtlardan sayar, yazılanlara bakmaz. Terminalde kalan yüzdeyi de öğrenir: ayar dosyasına bir satır ekler, kapatınca geri alır.", "Counts the tokens from what is kept on this PC and reads no words. In a terminal it learns what is left too: one line in its settings, taken out again when off."), &mut on) { ask_agents(f.cx, Some(on), None); }
+            if f.toggle("Claude Code", tr("5 saatlik ve haftalık sınırı bu bilgisayardaki claude komutuna sorar; bu bir şey harcamaz. Token'ları kayıtlardan sayar, yazılanlara bakmaz. Ayar dosyasına bir satır ekler, kapatınca geri alır.", "Asks the claude command on this PC for the 5-hour and the weekly limit, which costs nothing. Counts tokens from what is kept, and reads no words. Puts one line into its settings, taken out again when off."), &mut on) { ask_agents(f.cx, Some(on), None); }
         }
         f.toggle("Codex", tr("Codex'in bu bilgisayarda tuttuğu oturumlardan yalnızca sınır satırını okur", "Reads only the line about limits from the sessions Codex keeps on this PC"), &mut s.plans_codex);
         let mut away: Option<String> = None;

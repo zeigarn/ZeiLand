@@ -1,6 +1,7 @@
 // Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What is left of the limits of AI plans, from what other programs keep on this computer: Codex writes it into its
-//! sessions, Claude Code tells its status line, and anything else may write a file or answer at an address.
+//! sessions, Claude Code tells its status line and answers when asked, and anything else may write a file or answer at an
+//! address.
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime}};
 
 use zei_brain::{limits::{self, Limit, Pace, Plan}, spent::Sums};
@@ -18,7 +19,10 @@ pub fn codex() -> PathBuf { std::env::var_os("CODEX_HOME").map(PathBuf::from).un
 const WEB: Duration = Duration::from_secs(5 * 60);
 
 /// Whoever shows them asks; twice a minute it is looked for news.
-pub fn want(cx: &mut Cx) {
+pub fn want(cx: &mut Cx) { look(cx, crate::claude::OFTEN); }
+/// Somebody looks at nothing else.
+pub fn want_closely(cx: &mut Cx) { look(cx, crate::claude::CLOSELY); }
+fn look(cx: &mut Cx, old: i64) {
     if cx.services.stage { return; }
     let (own, sources, post) = (cx.settings.plans_codex, cx.settings.plans_from.clone(), cx.services.mail());
     let p = &mut cx.services.plans;
@@ -31,18 +35,23 @@ pub fn want(cx: &mut Cx) {
         zei_machine::http::fetch(zei_machine::http::Request { limit: 256 << 10, ..zei_machine::http::Request::new(&u) }, move |r| post(News::Plan(u, r.ok().and_then(|b| limits::of_any(&String::from_utf8_lossy(&b), unix())))));
     }
     zei_shell::util::worker("plans", move || {
-        let mut all: Vec<Plan> = files_of(&folder());
-        if own && let Some(c) = newest_codex(&codex()) { all.push(c); }
-        all.extend(sources.iter().filter(|s| !s.starts_with("https://")).filter_map(|s| of_file(Path::new(s))));
-        post(News::Plans(all));
-        // How much is left Claude Code only tells in a terminal. What was used it writes down everywhere.
+        let gather = || {
+            let mut all: Vec<Plan> = files_of(&folder());
+            if own && let Some(c) = newest_codex(&codex()) { all.push(c); }
+            all.extend(sources.iter().filter(|s| !s.starts_with("https://")).filter_map(|s| of_file(Path::new(s))));
+            all
+        };
+        post(News::Plans(gather()));
         let sums = crate::agents::state().limits.then(|| {
             let (now, wall) = (unix(), crate::agenda::now());
             // To the quarter of an hour, as the clocks of the world are.
             let ahead = ((wall.date.days() * 86_400 + wall.seconds() as i64 - now) as f64 / 900.0).round() as i64 * 900;
             crate::spent::look(&crate::agents::folder().join("projects"), &crate::start::data().join("claude-spent.bin"), now, ahead)
         });
+        let wanted = sums.is_some();
         post(News::Spent(sums));
+        // This takes some seconds, so it comes last.
+        if wanted && crate::claude::ask(old) { post(News::Plans(gather())); }
     });
 }
 
@@ -103,7 +112,8 @@ pub fn heard_one(cx: &mut Cx, from: String, p: Option<Plan>) {
 fn warn(cx: &mut Cx) {
     let now = unix();
     for p in cx.services.plans.list.clone().iter() { for l in &p.limits {
-        let key = (format!("{} {}", p.name, name(l)), l.resets);
+        // The same moment is told a second earlier or later.
+        let key = (format!("{} {}", p.name, name(l)), l.resets.map(|r| (r + 300) / 600));
         if l.left(now) > 0.1 || cx.services.plans.warned.contains(&key) { continue; }
         cx.services.plans.warned.push(key);
         // What was low before we looked is no news.
@@ -127,6 +137,8 @@ fn span(s: i64) -> String {
 }
 /// When it starts over.
 pub fn again(l: &Limit, now: i64) -> Option<String> { let s = l.resets? - now; Some(if s <= 0 { tr("yenilendi", "started over").into() } else if crate::english() { format!("starts over in {}", span(s)) } else { format!("{} sonra yenilenir", span(s)) }) }
+/// The same in few letters.
+pub fn soon(l: &Limit, now: i64) -> Option<String> { let s = l.resets? - now; Some(if s <= 0 { tr("yenilendi", "started over").into() } else if crate::english() { format!("in {}", span(s)) } else { format!("{} sonra", span(s)) }) }
 /// Whether it lasts.
 pub fn outlook(p: &Plan, l: &Limit, now: i64) -> Option<(String, bool)> {
     Some(match l.pace(p.at, now)? {
@@ -141,6 +153,8 @@ pub fn pretend() -> Plans {
     let l = |used, minutes: u32, gone: f64| Limit { label: String::new(), used, resets: Some(now + (minutes as f64 * 60.0 * (1.0 - gone)) as i64), minutes: Some(minutes) };
     Plans { list: Arc::new([Plan { name: "Claude".into(), limits: vec![l(0.34, 300, 0.62), l(0.71, 10_080, 0.55)], at: now }, Plan { name: "Codex".into(), limits: vec![l(0.08, 300, 0.3), l(0.35, 10_080, 0.4)], at: now }]), ..Default::default() }
 }
+/// Claude alone, with what is left and what was used.
+pub fn pretend_one() -> Plans { Plans { list: pretend().list.iter().take(1).cloned().collect(), spent: pretend_spent().spent, ..Default::default() } }
 
 /// As it is for whoever works with Claude's own app: no word of what is left, only what was used.
 pub fn pretend_spent() -> Plans { Plans { spent: Some(Sums { five_hours: 412_300, days: [820_000, 1_310_000, 260_000, 0, 1_740_000, 930_000, 1_240_000], answers: 186 }), ..Default::default() } }
