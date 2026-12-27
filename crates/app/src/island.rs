@@ -509,7 +509,7 @@ impl View for Island {
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let set = &cx.settings;
-        let on_bar = set.bar;
+        let on_bar = cx.has_bar();
         let scale = set.island_scale;
         let bar_h = if on_bar { bar::HEIGHT } else { 32.0 };
         let (top, small) = if on_bar { (2.0, bar_h - 4.0) } else { (6.0, 30.0) };

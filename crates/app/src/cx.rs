@@ -115,6 +115,8 @@ pub struct Cx {
     pub elevated: bool,
     /// Runs beside Windows' taskbar and changes nothing.
     pub trying: bool,
+    /// We stand in for Windows' taskbar now.
+    pub standing: bool,
     /// The window that had the keyboard before one of ours took it.
     pub before: isize,
     /// Where our files are kept.
@@ -204,7 +206,7 @@ impl Cx {
         let mut agenda = crate::agenda::Agenda::new(&data, move |n| mail(Event::Agenda(n)));
         if crate::host::on_stage() { crate::script::pretend_agenda(&mut agenda); agenda.next = crate::script::pretend_next(); } else { agenda.apply(&settings); }
         let mut cx = Cx {
-            gpu, settings, lead: None, usage: Default::default(), dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
+            gpu, settings, lead: None, usage: Default::default(), dark: true, elevated: zei_machine::elevation::is_elevated(), trying, standing: false, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
             launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), keep: Default::default(), offered: None, settings_page: None, settings_program: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
             icons: HashMap::new(), asked: HashSet::new(), icon_thread, dress: None, again: None,
         };
@@ -376,6 +378,11 @@ impl Cx {
         if rebuild { self.act(Action::Rebuild); }
         self.save();
     }
+
+    /// Bar and dock are there only in the taskbar's place: beside it the dock would lie under it, and the bar over the windows.
+    /// Without them ZeiLand is the island alone.
+    pub fn has_bars(&self) -> bool { self.standing || self.trying }
+    pub fn has_bar(&self) -> bool { self.settings.bar && self.has_bars() }
 
     /// How dock and bar keep out of the way, scenes included.
     pub fn dock_hides(&self) -> zei_core::settings::Hide { if crate::scenes::aside(self) { zei_core::settings::Hide::Always } else { self.settings.dock_hide } }

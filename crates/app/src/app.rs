@@ -351,6 +351,7 @@ impl Program {
         if !same { self.cx.open.clear(); }
         self.seeing.clear();
         self.cx.screens.clear();
+        self.cx.standing = self.taken.is_some();
         for (i, info) in screens::all().into_iter().enumerate() {
             let wall = Rc::new(Backdrop::new(&self.cx.gpu, info.area.w as u32, info.area.h as u32)?);
             wall.paint(|p| p.fill(rect(0.0, 0.0, 1e5, 1e5), rgb(0x1C1C22)))?;
@@ -367,12 +368,12 @@ impl Program {
                 Ok(())
             };
             let s = &self.cx.settings;
-            if s.bar && (i == 0 || s.bar_all_screens) {
+            if self.cx.has_bar() && (i == 0 || s.bar_all_screens) {
                 let area = rect(info.area.x, info.area.y, info.area.w, ((bar::HEIGHT + 14.0) * k).round());
                 let strip = (self.cx.bar_hides() == settings::Hide::Never).then_some((true, bar::HEIGHT));
                 add(&mut self.slots, Role::Bar, "ZeiLand Bar", area, Box::new(Bar::default()), strip)?;
             }
-            if i == 0 || s.dock_all_screens {
+            if self.cx.has_bars() && (i == 0 || s.dock_all_screens) {
                 let h = ((s.dock_size * 2.6 + 90.0) * k).round();
                 let bottom = if self.cx.trying && !standing && !host::on_stage() { info.work.bottom() } else { info.area.bottom() };
                 let strip = (self.cx.dock_hides() == settings::Hide::Never).then_some((false, s.dock_size * 1.34 + 12.0));

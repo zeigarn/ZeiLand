@@ -426,7 +426,7 @@ impl View for Control {
         let k = screen.scale;
         let (w, h) = ((WIDE + SIDE * 2.0) * k, (720.0f32.min(screen.area.h / k - 60.0) + SIDE * 2.0) * k);
         let x = within(at.x - w + (SIDE + 6.0) * k, screen.area.x, screen.area.right() - w + (SIDE - 10.0) * k);
-        let y = screen.area.y + (if cx.settings.bar { bar::HEIGHT } else { 0.0 } + 10.0 - SIDE) * k;
+        let y = screen.area.y + (if cx.has_bar() { bar::HEIGHT } else { 0.0 } + 10.0 - SIDE) * k;
         rect(x.round(), y.round(), w.round(), h.round())
     }
 

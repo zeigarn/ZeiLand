@@ -99,7 +99,7 @@ pub fn area(c: &Card, screen: Rect, scale: f32) -> Rect {
     rect((screen.x + (x - SIDE) * scale).round(), (screen.y + (y - SIDE) * scale).round(), ((s.x + SIDE * 2.0) * scale).round(), ((s.y + SIDE * 2.0) * scale).round())
 }
 
-fn top(cx: &Cx) -> f32 { if cx.settings.bar { crate::bar::HEIGHT } else { 0.0 } }
+fn top(cx: &Cx) -> f32 { if cx.has_bar() { crate::bar::HEIGHT } else { 0.0 } }
 
 pub fn add(cx: &mut Cx, kind: CardKind) {
     let screen = cx.screen_in_use();
