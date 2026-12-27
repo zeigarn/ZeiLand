@@ -8,6 +8,8 @@
 mod api;
 mod profile;
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::{
     sync::{
         Arc, Mutex,
@@ -32,7 +34,7 @@ use zei_core::Sink;
 pub use crate::{net::Wired, radio::Power};
 pub use profile::Lock;
 use crate::{
-    net,
+    card, net,
     radio::{self, Switch},
     sys::{Arrivals, lock, thread, until},
 };
@@ -107,6 +109,9 @@ pub enum Event {
     Failed(String, Failure),
     /// Windows doesn't let us turn the radio on or off.
     Refused,
+    /// Its driver hangs and doesn't switch the radio off, so the card was stopped: until it is turned on or Windows
+    /// starts again.
+    Stopped,
 }
 
 pub struct Wifi { orders: Sender<Msg>, state: Arc<Mutex<State>> }
@@ -117,7 +122,7 @@ impl Wifi {
         let state = Arc::new(Mutex::default());
         let worker = Worker {
             outbox: orders.clone(), state: state.clone(), sink, wlan: None, switch: None, consent: None, adapter: None, all_news: false, seen: Vec::new(),
-            current: None, refused: false, interest: None, scan_ends: None, join: None, look_at: None,
+            current: None, refused: false, tries: 0, interest: None, scan_ends: None, join: None, look_at: None,
         };
         thread("wifi", move || worker.run(&inbox));
         Wifi { orders, state }
@@ -179,6 +184,8 @@ struct Worker {
     current: Option<(GUID, Current)>,
     /// Windows refused although the consent looked given.
     refused: bool,
+    /// How often it is still looked for the radio of a card that has just come.
+    tries: u8,
     /// Somebody is looking at the list, until then.
     interest: Option<Instant>,
     scan_ends: Option<Instant>,
@@ -224,7 +231,7 @@ impl Worker {
             Msg::Quit => return false,
             Msg::Look => { self.current = None; self.soon(150); }
             Msg::Cable => self.soon(150),
-            Msg::Adapters => { self.open(); self.current = None; self.soon(500); }
+            Msg::Adapters => { self.open(); (self.current, self.tries) = (None, 8); self.soon(500); }
             Msg::Consent => { (self.refused, self.current) = (false, None); if self.interested() { self.scan(); } self.soon(0); }
             Msg::Signal(adapter, percent) => if let Some((on, current)) = &mut self.current && *on == adapter && current.signal.is_some() {
                 current.signal = Some(percent);
@@ -276,7 +283,44 @@ impl Worker {
         }
     }
 
-    fn set_power(&self, on: bool) -> bool { self.switch.as_ref().is_some_and(|s| s.set(on).is_ok()) }
+    fn set_power(&mut self, on: bool) -> bool {
+        if on {
+            if self.adapter.is_none() { return self.run_cards(true) && self.comes_back(); }
+            return self.switch.as_ref().is_some_and(|s| s.set(true, Duration::from_secs(12)).is_ok());
+        }
+        if self.radio_off() { return true; }
+        // The driver said yes and stayed on: it hangs. The card is stopped, and obeys again once it was started anew.
+        if radio::power(&self.switch) == Power::On && self.run_cards(false) {
+            self.switch = None;
+            (self.sink)(Event::Stopped);
+            return true;
+        }
+        // A part of the card did go off, and would stay so.
+        if let Some((wlan, id)) = self.on() { wlan.whole(id); }
+        false
+    }
+
+    fn radio_off(&self) -> bool {
+        #[cfg(test)]
+        if tests::HANGS.load(Relaxed) > 0 { tests::HANGS.fetch_sub(1, Relaxed); return false; }
+        self.switch.as_ref().is_some_and(|s| s.set(false, Duration::from_secs(3)).is_ok())
+    }
+
+    /// Needs administrator rights.
+    fn run_cards(&self, on: bool) -> bool {
+        let cards: Vec<_> = card::wifi().into_iter().filter(|c| c.stopped == on).collect();
+        !cards.is_empty() && cards.iter().all(|c| c.run(on).is_ok())
+    }
+
+    /// A card that was started needs a few seconds until its radio is there, and nobody says when it is.
+    fn comes_back(&mut self) -> bool {
+        for _ in 0..40 {
+            self.open();
+            if radio::power(&self.switch) == Power::On { return true; }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        self.switch.as_ref().is_some_and(|s| s.set(true, Duration::from_secs(5)).is_ok())
+    }
 
     /// This may be the call Windows asks the user about; the answer comes as news of the consent.
     fn scan(&mut self) {
@@ -341,10 +385,14 @@ impl Worker {
         self.adapter = adapters.iter().find(|a| a.connected).or(adapters.first()).cloned();
         state.access = self.access();
         state.power = radio::power(&self.switch);
+        let mut late = false;
         if let (Some(wlan), Some(adapter)) = (&self.wlan, &self.adapter) {
             let id = adapter.id;
             state.adapter = Some(adapter.name.clone());
-            if state.power == Power::Absent { state.power = wlan.power(id).unwrap_or(Power::Off); }
+            if state.power == Power::Absent {
+                state.power = wlan.power(id).unwrap_or(Power::Off);
+                if self.tries > 0 { late = true; }
+            }
             let allowed = state.access == Access::Allowed;
             if allowed != self.all_news && (!allowed || wlan.listen(true).is_ok()) { self.all_news = allowed; }
             if !adapter.connected { self.current = None; }
@@ -360,7 +408,12 @@ impl Worker {
             // Only read while somebody looks at it, and not before Windows may ask.
             if state.power != Power::On || state.access == Access::Denied { self.seen.clear(); }
             else if allowed && self.interest.is_some_and(|t| t > Instant::now()) && let Ok(seen) = wlan.seen(id) { self.seen = seen; }
-        } else { self.seen.clear(); }
+        } else {
+            self.seen.clear();
+            // Not there, but in the PC: it was stopped, and can be started.
+            if let Some(c) = card::wifi().into_iter().find(|c| c.stopped) { (state.adapter, state.power) = (Some(c.name), Power::Off); }
+        }
+        if late { self.tries -= 1; self.open(); self.soon(700); }
         state.networks = networks(&self.seen, state.current.as_ref());
         let news = { let mut old = lock(&self.state); let news = *old != state; *old = state; news };
         if news { (self.sink)(Event::Changed); }
@@ -392,8 +445,38 @@ mod tests {
     use super::*;
     use windows::Win32::NetworkManagement::WiFi::*;
 
+    /// So many times the driver is taken to hang.
+    pub static HANGS: AtomicU8 = AtomicU8::new(0);
+
     fn seen(ssid: &str, signal: u8, profile: Option<&str>) -> Seen {
         Seen { ssid: ssid.into(), signal, secured: true, connected: false, auth: DOT11_AUTH_ALGO_RSNA_PSK, cipher: DOT11_CIPHER_ALGO_CCMP, profile: profile.map(Into::into) }
+    }
+
+    /// Off and on as the user does it, with the card of this PC: as it is, then with a driver that hangs, which needs
+    /// administrator rights.
+    #[test]
+    #[ignore]
+    fn off_and_on() {
+        let (tx, news) = channel();
+        let tx = Mutex::new(tx);
+        let wifi = Wifi::start(Arc::new(move |e| { let _ = lock(&tx).send(e); }));
+        let hear = |ms: u64, enough: &dyn Fn(&Event, Power) -> bool| {
+            let t = Instant::now();
+            while let Ok(e) = news.recv_timeout(Duration::from_millis(ms).saturating_sub(t.elapsed())) {
+                let p = wifi.state().power;
+                println!("  {:>5} ms: {}, power {p:?}", t.elapsed().as_millis(), match &e { Event::Changed => "changed", Event::Refused => "REFUSED", Event::Stopped => "card stopped", _ => "other" });
+                if enough(&e, p) { return; }
+            }
+        };
+        hear(3000, &|_, p| p == Power::On);
+        for (on, hangs) in [(false, 0), (true, 0), (false, 1), (true, 0), (false, 0), (true, 0)] {
+            println!("to be on: {on}, hangs {hangs}");
+            HANGS.store(hangs, Relaxed);
+            wifi.set_power(on);
+            if (wifi.state().power == Power::On) != on { hear(20_000, &|e, p| matches!(e, Event::Refused) || (p == Power::On) == on); }
+            std::thread::sleep(Duration::from_millis(1500));
+            println!("  then: {:?}{}", wifi.state().power, if (wifi.state().power == Power::On) == on { "" } else { "  NOT AS ASKED" });
+        }
     }
 
     #[test]

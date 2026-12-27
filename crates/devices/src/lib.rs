@@ -6,6 +6,7 @@
 //! which gets no broadcasts), forwarded as they come.
 pub mod bluetooth;
 pub mod brightness;
+mod card;
 pub mod downloads;
 pub mod drives;
 mod hid;

@@ -234,7 +234,7 @@ impl Default for Settings {
             plans_codex: true, plans_from: vec![], plans_warn: true, programs_speak: true, github: String::new(), screen_time: false, break_after: 0, animations: true, speed: 1.0,
             dock_size: 52.0, dock_magnify: 0.45, dock_hide: Hide::Never, dock_pins: None, dock_all_screens: false,
             icon_dress: Dress::Own, dock_badges: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true, middle_closes: false, start_pins: vec![],
-            bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true, bar_graphics: false, bar_memory: false, bar_disk: false, bar_speed: false, bar_next: true, bar_limits: true, bar_github: false, bar_desktop: false, bar_order: vec![],
+            bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true, bar_graphics: false, bar_memory: false, bar_disk: false, bar_speed: false, bar_next: true, bar_limits: true, bar_github: false, bar_desktop: true, bar_order: vec![],
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
             take_volume_keys: true, keys_in_games: false, win_drag: true, quick_look: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],

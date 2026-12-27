@@ -972,7 +972,9 @@ impl Program {
         let room = Room { w: area.w / scale, h: area.h / scale, screen: s.screen, area, scale, open: s.open.value, hwnd };
         let (mut again, mut region) = (false, None);
         cx.drawing = (s.screen, area);
-        let old = cx.tip.as_ref().filter(|_| cx.tip_from == hwnd && s.role != Role::Tip).map(|_| std::mem::take(&mut cx.tip_new));
+        // Words that another view has put there are none of ours, however new they are.
+        let old = cx.tip.is_some() && cx.tip_from == hwnd && s.role != Role::Tip;
+        cx.tip_new = false;
         let (view, state) = (&mut s.view, &mut s.window.ui);
         let surface = other.unwrap_or(&mut s.window.surface);
         state.listen = crate::speak::listening();
@@ -989,7 +991,7 @@ impl Program {
         }
         if let Err(e) = drawn { eprintln!("frame: {e:?}"); if cx.gpu.is_lost() { cx.act(Action::Renew); } }
         // What it explained is no longer under the pointer.
-        if cx.tip_new { cx.tip_from = hwnd; } else if old.is_some() { cx.tip = None; }
+        if std::mem::take(&mut cx.tip_new) { cx.tip_from = hwnd; } else if old { cx.tip = None; }
         (region, again)
     }
 

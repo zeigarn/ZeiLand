@@ -84,6 +84,16 @@ impl Wlan {
             else { Power::Off })
     }
 
+    /// All radios of one card on again, past Windows' own switch: that one takes a card that is half on for one that is on.
+    pub fn whole(&self, adapter: GUID) {
+        let Ok(s) = self.query::<WLAN_RADIO_STATE>(adapter, wlan_intf_opcode_radio_state) else { return };
+        let s = unsafe { &*s.0 };
+        for r in &s.PhyRadioState[..(s.dwNumberOfPhys as usize).min(64)] {
+            let on = WLAN_PHY_RADIO_STATE { dwPhyIndex: r.dwPhyIndex, dot11SoftwareRadioState: dot11_radio_state_on, ..Default::default() };
+            unsafe { WlanSetInterface(self.handle, &adapter, wlan_intf_opcode_radio_state, size_of_val(&on) as u32, (&raw const on).cast(), None) };
+        }
+    }
+
     /// Needs the consent, as `scan` does.
     pub fn seen(&self, adapter: GUID) -> Code<Vec<Seen>> {
         let mut list = Given(std::ptr::null_mut());

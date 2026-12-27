@@ -233,7 +233,7 @@ impl Worker {
             for msg in first.into_iter().chain(inbox.try_iter()) {
                 match msg {
                     Msg::Quit => return,
-                    Msg::Power(on) => if self.switch.as_ref().is_some_and(|s| s.set(on).is_err()) { (self.sink)(Event::Refused); },
+                    Msg::Power(on) => if self.switch.as_ref().is_some_and(|s| s.set(on, Duration::from_secs(12)).is_err()) { (self.sink)(Event::Refused); },
                     Msg::Want(id, on) => self.want(id, on),
                     Msg::Switched => {}
                     Msg::Untaken(id) => { self.wanted.retain(|w| w.0 != id); (self.sink)(Event::Failed(id)); }

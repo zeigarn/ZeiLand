@@ -349,6 +349,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             match e {
                 wifi::Event::Changed => {}
                 wifi::Event::Refused => radio_refused(cx, "wifi", icon::WIFI_X, "Wi‑Fi"),
+                wifi::Event::Stopped => cx.island.tell(Notice::long("wifi", Face::Glyph(icon::WIFI_X, ORANGE), tr("Wi‑Fi kapatıldı", "Wi‑Fi is off")).sub(tr("Yeniden başlatınca kendiliğinden açılır", "Restarting the PC turns it on again"))),
                 wifi::Event::Joined(_) => cx.services.password = None,
                 wifi::Event::Failed(name, wifi::Failure::NeedsPassword) => cx.services.password = Some((name, false)),
                 wifi::Event::Failed(name, wifi::Failure::WrongPassword) => cx.services.password = Some((name, true)),
@@ -707,7 +708,7 @@ pub fn set_quiet(cx: &mut Cx, on: bool) {
 }
 /// The switch jumps back by itself; this says why.
 fn radio_refused(cx: &mut Cx, kind: &'static str, glyph: char, name: &str) {
-    let why = tr("Kartın sürücüsü bu isteği uygulamadı", "The driver of the card did not do it");
+    let why = tr("Bilgisayarı yeniden başlatmak çözebilir", "Restarting the PC may help");
     cx.island.tell(Notice::long(kind, Face::Glyph(glyph, ORANGE), if crate::english() { format!("{name} stayed as it was") } else { format!("{name} değiştirilemedi") }).sub(why));
 }
 

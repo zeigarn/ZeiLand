@@ -98,6 +98,8 @@ impl View for Bar {
         if cx.settings.bar_desktop {
             let r = line(room.w - 12.0, 12.0);
             let t = spot(ui, "desktop", r, false);
+            ui.call(id(("bar", "desktop")), tr("Masaüstünü göster", "Show desktop"));
+            if t.hot { cx.tip(tr("Masaüstünü göster", "Show desktop"), room.desktop(vec2(r.right() - 60.0, HEIGHT))); }
             ui.fill(rect(r.x, 8.0, 1.0, HEIGHT - 16.0), ink.main.fade(0.45));
             if t.click { crate::services::command(cx, "desktop"); }
             x -= 6.0;
