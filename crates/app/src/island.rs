@@ -2,7 +2,7 @@
 use std::{collections::VecDeque, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
 use zei_audio::{LevelMeter, Player, PlayerCommand};
-use zei_core::{Color, Pixels, Rect, Vec2, lerp, motion::Feel, rect, rgb, vec2, WHITE, settings::ShortcutKind};
+use zei_core::{Color, Pixels, Rect, Vec2, lerp, motion::Feel, rect, rgb, vec2, CREAM, MIST, settings::ShortcutKind};
 use zei_gfx::{Face as Letters, Glass, Image, Shape, TextStyle, icon};
 use zei_machine::assistant;
 
@@ -87,14 +87,14 @@ pub fn zei(cx: &mut Cx, e: assistant::Event) {
     let say = |glyph, c, title: String| Notice { lines: (title.chars().count().div_ceil(46)).clamp(1, 3) as u8, ..Notice::long("zei", Face::Glyph(glyph, c), title) };
     let n = match (m.what.as_str(), text) {
         ("assistant", _) => match m.state.as_deref() {
-            Some("listening") => Notice { alive: true, seconds: 10.0, ..Notice::short("zei", Face::Glyph(icon::MICROPHONE, WHITE), tr("Dinliyorum…", "Listening…")) },
+            Some("listening") => Notice { alive: true, seconds: 10.0, ..Notice::short("zei", Face::Glyph(icon::MICROPHONE, CREAM), tr("Dinliyorum…", "Listening…")) },
             Some("thinking") => Notice { alive: true, seconds: 12.0, sub: recent(cx), ..Notice::long("zei", Face::Glyph(icon::SPARKLE, ORANGE), tr("Düşünüyorum…", "Thinking…")) },
             _ => { if cx.island.notice.as_ref().is_some_and(|n| n.kind == "zei" && n.alive) { cx.island.end("zei"); } return; }
         },
-        ("heard", Some(t)) => { cx.island.heard = Some((t.clone(), Instant::now())); say(icon::MICROPHONE, WHITE, format!("“{t}”")).seconds(5.0) }
+        ("heard", Some(t)) => { cx.island.heard = Some((t.clone(), Instant::now())); say(icon::MICROPHONE, CREAM, format!("“{t}”")).seconds(5.0) }
         ("reply", Some(t)) => match m.kind.as_deref() {
             Some("error") => { let r = recent(cx); say(icon::WARNING_CIRCLE, RED, t).sub(r) }
-            Some("info") => say(icon::INFO, WHITE, t), _ => say(icon::CHECK_CIRCLE, GREEN, t),
+            Some("info") => say(icon::INFO, CREAM, t), _ => say(icon::CHECK_CIRCLE, GREEN, t),
         }.seconds(seconds(3.0)),
         ("confirm", Some(t)) => say(icon::QUESTION, ORANGE, t).sub(tr("“Evet” de ya da tıkla", "Say “yes” or click")).seconds(seconds(12.0))
             .button(tr("Evet", "Yes"), |cx| { cx.services.answer_zei(assistant::Reply::Confirm); cx.island.end("zei"); }).button(tr("Vazgeç", "Cancel"), |cx| { cx.services.answer_zei(assistant::Reply::Cancel); cx.island.end("zei"); }),
@@ -133,9 +133,9 @@ impl Default for Island {
     fn default() -> Island { Island { meter: LevelMeter::new([0.55, 1.0, 0.7, 0.35]), last: None, hover: None, away: None, open: false, heavy: false, seeking: None, size: Vec2::ZERO, heard: None } }
 }
 
-const INK: Color = WHITE;
-const SOFT: Color = WHITE.alpha(0.62);
-const FAINT: Color = WHITE.alpha(0.36);
+const INK: Color = CREAM;
+const SOFT: Color = MIST.alpha(0.70);
+const FAINT: Color = MIST.alpha(0.42);
 
 impl Island {
     /// Four bars in the colour of the cover.
@@ -157,7 +157,7 @@ impl Island {
     fn art(&self, ui: &mut Ui, cx: &mut Cx, p: &Player, r: Rect, radius: f32) -> Color {
         match cover(cx, p) {
             Some((img, c)) => { ui.image_cover(&img, r, 1.0, radius); light(c) }
-            None => { ui.round(r, radius, WHITE.alpha(0.14)); ui.icon(icon::MUSIC_NOTE, r.center(), r.w * 0.5, SOFT, Letters::IconFill); rgb(0xD0D0D8) }
+            None => { ui.round(r, radius, CREAM.alpha(0.14)); ui.icon(icon::MUSIC_NOTE, r.center(), r.w * 0.5, SOFT, Letters::IconFill); rgb(0xD0D0D8) }
         }
     }
 
@@ -203,7 +203,7 @@ impl Island {
             self.face(ui, cx, &n.face, vec2(r.x + 21.0, r.cy()), 17.0, false);
             let bar = rect(r.x + 40.0, r.cy() - 3.0, r.w - 92.0, 6.0);
             let v = ui.spring(id("level"), v, Feel::new(0.16, 1.0)).clamp(0.0, 1.0);
-            ui.round(bar, 3.0, WHITE.alpha(0.2));
+            ui.round(bar, 3.0, CREAM.alpha(0.2));
             if v > 0.005 { ui.round(rect(bar.x, bar.y, (bar.w * v).max(6.0), bar.h), 3.0, INK); }
             ui.text(&format!("%{:.0}", v * 100.0), rect(r.right() - 52.0, r.y, 40.0, r.h), &TextStyle::new(12.5, 640).tabular().right());
             return;
@@ -317,7 +317,7 @@ impl Island {
             else if let Some(to) = self.seeking.take() { cx.services.play(PlayerCommand::Seek(all.mul_f32(to))); at = to; }
             let thick = ui.glow_of(id("seek"), t.hot || t.held);
             let l = line.inset_xy(0.0, -1.5 * thick);
-            ui.round(l, l.h / 2.0, WHITE.alpha(0.18));
+            ui.round(l, l.h / 2.0, CREAM.alpha(0.18));
             ui.round(rect(l.x, l.y, (l.w * at).max(l.h), l.h), l.h / 2.0, c);
             let st = TextStyle::new(11.0, 540).tabular().color(FAINT);
             ui.text(&span((all.as_secs_f32() * at) as u64), rect(line.x, line.y + 9.0, 60.0, 14.0), &st);
@@ -347,15 +347,15 @@ impl Island {
     fn home(&mut self, ui: &mut Ui, cx: &mut Cx, r: &mut Rect) {
         let top = r.cut_top(92.0);
         let now = time::now();
-        ui.text(&now.clock(false), rect(top.x + 24.0, top.y + 14.0, 220.0, 56.0), &TextStyle::new(50.0, 640).tabular());
+        ui.rolling(id("home clock"), &now.clock(false), rect(top.x + 24.0, top.y + 14.0, 220.0, 56.0), &TextStyle::new(56.0, 300).own().tabular());
         ui.text(&now.date_long(), rect(top.x + 26.0, top.y + 68.0, 260.0, 18.0), &TextStyle::new(13.0, 540).color(SOFT));
         cx.redraw_in(now.ms_to_next(false));
         let mut x = top.right() - 24.0;
         if let Some((glyph, text, sub)) = sv::weather(cx) {
-            let w = ui.measure(&text, &TextStyle::new(24.0, 620)).x.max(ui.measure(&sub, &TextStyle::new(12.0, 500)).x);
-            ui.text(&text, rect(x - w, top.y + 22.0, w, 30.0), &TextStyle::new(24.0, 620).right());
+            let w = ui.measure(&text, &TextStyle::new(26.0, 300).own()).x.max(ui.measure(&sub, &TextStyle::new(12.0, 500)).x);
+            ui.text(&text, rect(x - w, top.y + 22.0, w, 30.0), &TextStyle::new(26.0, 300).own().right());
             ui.text(&sub, rect(x - w, top.y + 54.0, w, 16.0), &TextStyle::new(12.0, 500).right().color(SOFT));
-            ui.icon(glyph, vec2(x - w - 26.0, top.y + 38.0), 30.0, WHITE, Letters::IconFill);
+            ui.icon(glyph, vec2(x - w - 26.0, top.y + 38.0), 30.0, CREAM, Letters::IconFill);
             x -= w + 60.0;
         }
         let p = cx.services.power;
@@ -367,7 +367,7 @@ impl Island {
             let l = r.cut_top(44.0).inset_xy(16.0, 3.0);
             ui.round(l, 14.0, ORANGE.alpha(0.16));
             ui.icon(icon::TIMER, vec2(l.x + 20.0, l.cy()), 17.0, ORANGE, Letters::IconFill);
-            ui.text(&t.text(), rect(l.x + 38.0, l.y, 120.0, l.h), &TextStyle::new(17.0, 640).tabular().color(ORANGE));
+            ui.rolling(id("timer below"), &t.text(), rect(l.x + 38.0, l.y, 120.0, l.h), &TextStyle::new(18.0, 700).own().tabular().color(ORANGE));
             let mut x = l.right() - 20.0;
             if plain_button(ui, id("t stop"), vec2(x, l.cy()), 15.0, icon::X, Letters::IconBold).click { cx.services.timer = None; }
             x -= 34.0;
@@ -376,7 +376,7 @@ impl Island {
             if !t.paused { cx.redraw_in(200); }
         }
         let c = r.cut_top(1.0);
-        ui.fill(c.inset_xy(18.0, 0.0), WHITE.alpha(0.10));
+        ui.fill(c.inset_xy(18.0, 0.0), CREAM.alpha(0.10));
 
         // Quick buttons, shortcuts, and how busy the machine is.
         let line = r.cut_top(74.0);
@@ -398,7 +398,7 @@ impl Island {
             let grow = ui.glow_of(id(("shortcut", i)), t.hot);
             let r = r.scaled(1.0 + 0.08 * grow);
             let img = match s.kind { ShortcutKind::App => cx.icon(&s.target), ShortcutKind::Website => None, _ => cx.file_icon(&s.target) };
-            match img { Some(i) => ui.image(&i, r, 1.0, 0.0), None => { ui.squircle(r, 8.0, accent()); ui.icon(if s.kind == ShortcutKind::Website { icon::GLOBE } else { icon::FILE }, r.center(), 19.0, WHITE, Letters::IconFill); } }
+            match img { Some(i) => ui.image(&i, r, 1.0, 0.0), None => { ui.squircle(r, 8.0, accent()); ui.icon(if s.kind == ShortcutKind::Website { icon::GLOBE } else { icon::FILE }, r.center(), 19.0, ink_on(accent()), Letters::IconFill); } }
             if t.hot { cx.tip(&s.name, room.desktop(vec2(x, line.bottom()))); }
             if t.click { if s.kind == ShortcutKind::App { cx.launch(&s.target); } else { cx.act(Action::Open(s.target.clone())); } }
             x += 40.0;
@@ -410,7 +410,7 @@ impl Island {
             let (st, set) = (cx.services.stats, cx.settings.clone());
             let t = ui.touch(id("busy"), rect(line.right() - 168.0, line.y + 4.0, 160.0, line.h - 8.0));
             let hot = ui.glow_of(id("busy"), t.hot);
-            if hot > 0.01 { ui.round(rect(line.right() - 172.0, line.y + 5.0, 162.0, line.h - 10.0), 18.0, WHITE.alpha(0.08 * hot)); }
+            if hot > 0.01 { ui.round(rect(line.right() - 172.0, line.y + 5.0, 162.0, line.h - 10.0), 18.0, CREAM.alpha(0.08 * hot)); }
             if t.click { self.heavy = true; }
             let load = |v: f32| if v > 0.9 { RED } else if v > 0.7 { ORANGE } else { GREEN };
             let degrees = |v: Option<f32>| v.map(|v| format!("{v:.0}°"));
@@ -436,7 +436,7 @@ impl Island {
             let mut x = line.x + 36.0;
             for d in air.iter().take(4) {
                 let b = d.battery.unwrap_or(0);
-                ui.arc(vec2(x, line.cy() - 4.0), 16.0, 3.0, 0.0, 1.0, WHITE.alpha(0.15));
+                ui.arc(vec2(x, line.cy() - 4.0), 16.0, 3.0, 0.0, 1.0, CREAM.alpha(0.15));
                 ui.arc(vec2(x, line.cy() - 4.0), 16.0, 3.0, 0.0, b as f32 / 100.0, power_color(b, d.charging));
                 ui.icon(sv::air_icon(d.kind), vec2(x, line.cy() - 4.0), 15.0, INK, Letters::IconFill);
                 let name = if d.name.is_empty() { sv::air_name(d.kind) } else { &d.name };
@@ -484,22 +484,22 @@ impl Island {
 }
 
 fn light(c: Color) -> Color { let m = c.r.max(c.g).max(c.b).max(0.01); if m < 0.75 { Color { r: c.r * 0.75 / m, g: c.g * 0.75 / m, b: c.b * 0.75 / m, a: 1.0 } } else { c } }
-fn power_color(percent: u8, mains: bool) -> Color { if mains { GREEN } else if percent <= 20 { RED } else { WHITE } }
+fn power_color(percent: u8, mains: bool) -> Color { if mains { GREEN } else if percent <= 20 { RED } else { CREAM } }
 fn timer_text(ui: &mut Ui, cx: &mut Cx, t: &sv::Timer, r: Rect) {
     ui.text(&t.text(), r, &TextStyle::new(13.0, 640).tabular().right().color(if t.paused { ORANGE.fade(0.6) } else { ORANGE }));
     if !t.paused { cx.redraw_in(200); }
 }
 fn ring_of(ui: &mut Ui, at: Vec2, radius: f32, v: f32, c: Color, text: &str) {
-    ui.arc(at, radius, 3.4, 0.0, 1.0, WHITE.alpha(0.15));
+    ui.arc(at, radius, 3.4, 0.0, 1.0, CREAM.alpha(0.15));
     ui.arc(at, radius, 3.4, 0.0, v.clamp(0.0, 1.0), c);
     ui.text(text, Rect::centered(at, radius * 2.0, radius * 1.4), &TextStyle::new(radius * 0.66, 680).tabular().center());
 }
 fn battery(ui: &mut Ui, r: Rect, percent: u8, mains: bool) {
     let b = Rect::centered(r.center(), r.w, r.w * 0.5);
-    ui.round_line(b, b.h * 0.3, 1.4, WHITE.alpha(0.6));
+    ui.round_line(b, b.h * 0.3, 1.4, CREAM.alpha(0.6));
     let i = b.inset(2.6);
     ui.round(rect(i.x, i.y, (i.w * percent as f32 / 100.0).max(2.0), i.h), i.h * 0.25, power_color(percent, mains));
-    ui.round(rect(b.right() + 1.5, b.cy() - b.h * 0.16, 1.8, b.h * 0.32), 0.9, WHITE.alpha(0.6));
+    ui.round(rect(b.right() + 1.5, b.cy() - b.h * 0.16, 1.8, b.h * 0.32), 0.9, CREAM.alpha(0.6));
 }
 
 impl View for Island {
@@ -543,7 +543,7 @@ impl View for Island {
         if let Some(n) = &cx.island.notice { self.last = Some(n.clone()); }
         // Makes room for a window that reaches under it: only a line in the colour of what is going on stays.
         let thin = set.yield_to_top_windows && !on_bar && cx.topped == Some(room.screen) && matches!(look, Look::Media | Look::Timer | Look::Call);
-        let line = thin.then(|| match look { Look::Timer => ORANGE, Look::Call => GREEN, _ => cx.services.player.clone().and_then(|p| cover(cx, &p)).map_or(WHITE, |c| light(c.1)) });
+        let line = thin.then(|| match look { Look::Timer => ORANGE, Look::Call => GREEN, _ => cx.services.player.clone().and_then(|p| cover(cx, &p)).map_or(CREAM, |c| light(c.1)) });
         let look = if thin { Look::Idle } else { look };
         let set = &cx.settings;
 
@@ -571,7 +571,7 @@ impl View for Island {
         // ---- The glass, always dark, so that it reads on anything ----
         let tall = ((h - 30.0) / 60.0).clamp(0.0, 1.0);
         let mut g = Glass::panel(Shape::new(body, radius), true);
-        g.tint = rgb(0x060608).alpha(lerp(0.92, 0.80, tall));
+        g.tint = rgb(0x080412).alpha(lerp(0.92, 0.80, tall));
         g.shadow = 0.34 * tall;
         g.rim = lerp(0.18, 0.42, tall);
         if look == Look::Idle && extra == 0.0 {

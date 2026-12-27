@@ -34,13 +34,13 @@ impl View for Aod {
         let k = (room.h / 1080.0).clamp(0.6, 1.6);
         let mid = room.w / 2.0;
         let mut y = room.h * 0.30;
-        let ink = WHITE.alpha(0.86);
-        let soft = WHITE.alpha(0.5);
-        if set.aod_clock { ui.text(&now.clock(false), rect(0.0, y, room.w, 220.0 * k), &TextStyle::new(196.0 * k, 560).tabular().center().color(ink)); y += 224.0 * k; }
-        if set.aod_date { ui.text(&now.date_long(), rect(0.0, y, room.w, 36.0 * k), &TextStyle::new(25.0 * k, 500).center().color(soft)); y += 72.0 * k; }
+        let ink = CREAM.alpha(0.86);
+        let soft = CREAM.alpha(0.5);
+        if set.aod_clock { ui.rolling(id("aod clock"), &now.clock(false), rect(0.0, y, room.w, 220.0 * k), &TextStyle::new(210.0 * k, 300).own().tabular().center().color(ink)); y += 224.0 * k; }
+        if set.aod_date { ui.text(&now.date_long(), rect(0.0, y, room.w, 36.0 * k), &TextStyle::new(24.0 * k, 500).center().color(soft)); y += 72.0 * k; }
         if set.aod_timer && let Some(t) = cx.services.timer {
             ui.icon(icon::TIMER, vec2(mid - 54.0 * k, y + 20.0 * k), 28.0 * k, ORANGE.fade(0.9), Face::IconFill);
-            ui.text(&t.text(), rect(mid - 30.0 * k, y, 200.0, 40.0 * k), &TextStyle::new(28.0 * k, 600).tabular().color(ORANGE.fade(0.9)));
+            ui.text(&t.text(), rect(mid - 30.0 * k, y, 200.0, 40.0 * k), &TextStyle::new(29.0 * k, 700).own().tabular().color(ORANGE.fade(0.9)));
             if !t.paused { cx.redraw_in(1000); }
             y += 66.0 * k;
         }
@@ -48,7 +48,7 @@ impl View for Aod {
             let w = ui.measure(&p.title, &TextStyle::new(19.0 * k, 620)).x.max(ui.measure(&p.artist, &TextStyle::new(15.0 * k, 480)).x).min(380.0 * k);
             let (art, all) = (68.0 * k, 68.0 * k + 18.0 * k + w + 64.0 * k);
             let x = mid - all / 2.0;
-            if let Some((img, _)) = crate::island::cover(cx, &p) { ui.image_cover(&img, rect(x, y, art, art), 0.8, 15.0 * k); } else { ui.round(rect(x, y, art, art), 15.0 * k, WHITE.alpha(0.1)); }
+            if let Some((img, _)) = crate::island::cover(cx, &p) { ui.image_cover(&img, rect(x, y, art, art), 0.8, 15.0 * k); } else { ui.round(rect(x, y, art, art), 15.0 * k, CREAM.alpha(0.1)); }
             ui.text(&p.title, rect(x + art + 18.0 * k, y + 10.0 * k, w + 4.0, 24.0 * k), &TextStyle::new(19.0 * k, 620).color(ink));
             ui.text(&p.artist, rect(x + art + 18.0 * k, y + 36.0 * k, w + 4.0, 20.0 * k), &TextStyle::new(15.0 * k, 480).color(soft));
             let dark = std::mem::replace(&mut ui.dark, true);
@@ -73,7 +73,7 @@ impl View for Aod {
         let since = self.born.elapsed().as_secs_f32();
         if since < 5.0 {
             ui.fade((5.0 - since).min(1.0));
-            ui.text(if self.ends_by_input { tr("Fareyi oynatınca kapanır", "Move the mouse to close") } else { tr("Kapatmak için çift tıkla", "Double-click to close") }, rect(0.0, room.h - 90.0 * k, room.w, 24.0), &TextStyle::new(14.0 * k, 480).center().color(WHITE.alpha(0.4)));
+            ui.text(if self.ends_by_input { tr("Fareyi oynatınca kapanır", "Move the mouse to close") } else { tr("Kapatmak için çift tıkla", "Double-click to close") }, rect(0.0, room.h - 90.0 * k, room.w, 24.0), &TextStyle::new(14.0 * k, 480).center().color(CREAM.alpha(0.4)));
             cx.redraw_in(if since < 4.0 { ((4.0 - since) * 1000.0) as u64 } else { 40 });
         }
         None

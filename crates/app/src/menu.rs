@@ -90,7 +90,7 @@ impl View for MenuView {
                     let on = ui.spring(key, (self.chosen == Some(i)) as u8 as f32, Feel::new(0.10, 1.0));
                     if on > 0.01 { ui.round(r, 10.0, if *red { RED } else { accent() }.alpha(0.92 * on)); }
                     let base = if *red { RED } else { ui.ink() };
-                    let ink = base.mix(WHITE, on);
+                    let ink = base.mix(ink_on(if *red { RED } else { accent() }), on);
                     let glyph = if *checked { Some(zei_gfx::icon::CHECK) } else { *icon };
                     if let Some(g) = glyph { ui.icon(g, vec2(r.x + 18.0, r.cy()), 15.0, ink, if *checked { Face::IconBold } else { Face::Icon }); }
                     if let Some(img) = file.as_ref().and_then(|f| match f.split_once(':') { Some(("app", a)) => cx.icon(a), Some(("tray", _)) => cx.picture(f, || None), _ => cx.file_icon(f) }) { ui.image(&img, Rect::centered(vec2(r.x + 18.0, r.cy()), 18.0, 18.0), 1.0, 0.0); }

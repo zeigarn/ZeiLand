@@ -70,6 +70,16 @@ pub const fn rgb(hex: u32) -> Color {
 }
 pub const WHITE: Color = rgb(0xFFFFFF);
 pub const BLACK: Color = rgb(0x000000);
+/// ZEIGARN's colours: cream for letters on dark, mist for the quiet ones, amber for the one thing that matters, night
+/// and ink for the grounds.
+pub const CREAM: Color = rgb(0xF5EBD2);
+pub const MIST: Color = rgb(0xDCD0F5);
+pub const AMBER: Color = rgb(0xF2A14A);
+pub const VIOLET: Color = rgb(0x4B1E9B);
+pub const NIGHT: Color = rgb(0x1B0B38);
+pub const INK: Color = rgb(0x0C0624);
+/// Between night and ink: what dark glass is tinted with.
+pub const DUSK: Color = rgb(0x150A2C);
 pub const CLEAR: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
 impl Color {

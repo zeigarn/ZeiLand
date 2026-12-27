@@ -127,12 +127,15 @@ pub fn decode_bytes(bytes: &[u8], max: u32) -> Result<Pixels> {
     }
 }
 
-pub fn save_png(px: &Pixels, path: &Path) -> Result<()> {
+pub fn save_png(px: &Pixels, path: &Path) -> Result<()> { save(px, path, &GUID_ContainerFormatPng) }
+/// For pictures without holes; much smaller.
+pub fn save_jpg(px: &Pixels, path: &Path) -> Result<()> { save(px, path, &GUID_ContainerFormatJpeg) }
+fn save(px: &Pixels, path: &Path, kind: &windows::core::GUID) -> Result<()> {
     unsafe {
         let wic = wic()?;
         let stream = wic.CreateStream()?;
         stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
-        let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        let encoder = wic.CreateEncoder(kind, std::ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
         let mut frame = None;
         encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;

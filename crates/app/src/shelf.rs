@@ -56,17 +56,17 @@ pub fn row(ui: &mut Ui, cx: &mut Cx, r: &mut Rect, room: Room) {
     let all = cx.settings.shelf.clone();
     if all.is_empty() { return; }
     let c = r.cut_top(1.0);
-    ui.fill(c.inset_xy(18.0, 0.0), WHITE.alpha(0.10));
+    ui.fill(c.inset_xy(18.0, 0.0), CREAM.alpha(0.10));
     let line = r.cut_top(ROW);
-    let soft = WHITE.alpha(0.62);
+    let soft = CREAM.alpha(0.62);
     let cell = |i: usize| rect(line.x + 14.0 + i as f32 * CELL, line.y + 6.0, CELL, line.h - 12.0);
 
     let whole = cell(0);
     let t = ui.touch(id("shelf all"), whole);
     let hot = ui.glow_of(id("shelf all"), t.hot || t.held);
-    if hot > 0.01 { ui.round(whole.inset(1.0), 13.0, WHITE.alpha(0.09 * hot)); }
+    if hot > 0.01 { ui.round(whole.inset(1.0), 13.0, CREAM.alpha(0.09 * hot)); }
     ui.squircle(Rect::centered(vec2(whole.cx(), whole.y + 26.0), 38.0, 38.0), 9.0, accent());
-    ui.text(&all.len().to_string(), Rect::centered(vec2(whole.cx(), whole.y + 26.0), 38.0, 24.0), &TextStyle::new(18.0, 720).tabular().center().color(WHITE));
+    ui.text(&all.len().to_string(), Rect::centered(vec2(whole.cx(), whole.y + 26.0), 38.0, 24.0), &TextStyle::new(18.0, 720).tabular().center().color(CREAM));
     ui.text(tr("Hepsi", "All"), rect(whole.x, whole.bottom() - 21.0, whole.w, 15.0), &TextStyle::new(10.5, 600).center().color(soft));
     if t.hot { cx.tip(tr("Buradan sürükleyince hepsi birlikte gider", "Drag from here to take them all"), room.desktop(vec2(whole.cx(), line.bottom()))); }
     if t.drag.is_some() { carry(cx, room.hwnd, all.clone()); }
@@ -81,7 +81,7 @@ pub fn row(ui: &mut Ui, cx: &mut Cx, r: &mut Rect, room: Room) {
         let key = id(("shelf", f));
         let t = ui.touch(key, c);
         let hot = ui.glow_of(key, t.hot || t.held);
-        if hot > 0.01 { ui.round(c.inset(1.0), 13.0, WHITE.alpha(0.09 * hot)); }
+        if hot > 0.01 { ui.round(c.inset(1.0), 13.0, CREAM.alpha(0.09 * hot)); }
         let at = Rect::centered(vec2(c.cx(), c.y + 26.0), 38.0, 38.0);
         match picture(cx, f) { Some(p) => ui.image_cover(&p, at, 1.0, 8.0), None => match cx.file_icon(f) { Some(p) => ui.image(&p, at, 1.0, 0.0), None => ui.icon(icon::FILE, at.center(), 30.0, soft, Face::IconFill) } }
         let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
@@ -95,7 +95,7 @@ pub fn row(ui: &mut Ui, cx: &mut Cx, r: &mut Rect, room: Room) {
                 .item(icon::TRAY, tr("Raftan çıkar", "Take from the shelf"), move |cx| { cx.settings.shelf.retain(|f| *f != b); cx.save(); }).open(cx, at);
         }
     }
-    if all.len() > fit { let c = cell(fit); ui.round(Rect::centered(vec2(c.right() - 13.0, c.y + 10.0), 26.0, 16.0), 8.0, rgb(0x3A3A40)); ui.text(&format!("+{}", all.len() - fit), Rect::centered(vec2(c.right() - 13.0, c.y + 10.0), 26.0, 16.0), &TextStyle::new(10.0, 700).center().color(WHITE)); }
+    if all.len() > fit { let c = cell(fit); ui.round(Rect::centered(vec2(c.right() - 13.0, c.y + 10.0), 26.0, 16.0), 8.0, rgb(0x3A3A40)); ui.text(&format!("+{}", all.len() - fit), Rect::centered(vec2(c.right() - 13.0, c.y + 10.0), 26.0, 16.0), &TextStyle::new(10.0, 700).center().color(CREAM)); }
 }
 
 // ---- What was just copied ----

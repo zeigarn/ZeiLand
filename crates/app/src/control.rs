@@ -21,11 +21,12 @@ const fn span(n: usize) -> f32 { U * n as f32 + G * (n as f32 - 1.0) }
 pub struct Control { page: Page, last: Page, from: Rect, field: Field, joined: String, content: f32 }
 
 impl Control {
-    fn tile(&self, ui: &mut Ui, cx: &Cx, r: Rect, radius: f32) { let g = tile_glass(ui, cx, r, radius); ui.glass(&g); }
+    /// All tiles have the same corners, half of a small one, so that circles, bars and boxes are of one kind.
+    fn tile(&self, ui: &mut Ui, cx: &Cx, r: Rect) { let g = tile_glass(ui, cx, r, U / 2.0); ui.glass(&g); }
 
     /// A wide button: its round part switches, the rest opens the page behind it.
     fn wide(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect, page: Page, glyph: char, on: bool, title: &str, sub: &str) -> bool {
-        self.tile(ui, cx, r, r.h / 2.0);
+        self.tile(ui, cx, r);
         let key = id(("wide", title.len(), page));
         let whole = ui.touch(key, r);
         let hot = ui.glow_of(key, whole.hot);
@@ -43,16 +44,16 @@ impl Control {
     }
 
     fn small(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect, name: &str, glyph: char, on: Option<Color>, room: Room) -> bool {
-        self.tile(ui, cx, r, r.h / 2.0);
+        self.tile(ui, cx, r);
         let key = id(("small", name));
         let t = ui.touch(key, r);
         ui.call(key, name);
         let hot = ui.glow_of(key, t.hot || t.held);
         let lit = ui.spring(key, on.is_some() as u8 as f32, Feel::new(0.2, 1.0));
         let press = ui.spring(key ^ 1, t.held as u8 as f32, Feel::QUICK);
-        if lit > 0.01 { ui.circle(r.center(), r.w / 2.0, WHITE.alpha(0.94 * lit)); }
+        if lit > 0.01 { let c = on.unwrap_or(accent()); ui.circle(r.center(), r.w / 2.0, c.alpha(0.96 * lit)); }
         if hot > 0.01 { let c = ui.fill_soft(); ui.circle(r.center(), r.w / 2.0, c.fade(hot * 0.6)); }
-        let ink = ui.ink().mix(on.unwrap_or(accent()), lit);
+        let ink = ui.ink().mix(ink_on(on.unwrap_or(accent())), lit);
         ui.icon(glyph, r.center(), 27.0 * (1.0 - 0.1 * press), ink, Face::IconFill);
         if t.hot { cx.tip(name, room.desktop(vec2(r.cx(), r.bottom() + 6.0))); }
         t.click
@@ -63,9 +64,9 @@ impl Control {
     /// A slider with a title on its own glass; the button at its end opens the page.
     #[allow(clippy::too_many_arguments)]
     fn level(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect, title: &str, glyph: char, v: f32, more: Option<(char, Page)>) -> Option<f32> {
-        self.tile(ui, cx, r, 26.0);
+        self.tile(ui, cx, r);
         let c = ui.soft();
-        ui.text(title, rect(r.x + 18.0, r.y + 10.0, r.w - 60.0, 16.0), &TextStyle::new(12.0, 600).color(c));
+        ui.text(title, rect(r.x + 22.0, r.y + 10.0, r.w - 60.0, 16.0), &TextStyle::new(12.0, 600).color(c));
         let bar = rect(r.x + 14.0, r.y + 32.0, r.w - 28.0 - if more.is_some() { 44.0 } else { 0.0 }, 30.0);
         let new = slider(ui, cx, id(("level", title)), bar, v, glyph, false);
         ui.call(id(("level", title)), title);
@@ -75,7 +76,7 @@ impl Control {
     }
 
     fn media(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect) {
-        self.tile(ui, cx, r, 30.0);
+        self.tile(ui, cx, r);
         let (ink, soft) = (ui.ink(), ui.soft());
         let Some(p) = cx.services.player.clone() else {
             let faint = ui.faint();
@@ -83,12 +84,12 @@ impl Control {
             ui.text(tr("Çalan bir şey yok", "Nothing playing"), rect(r.x, r.cy() + 14.0, r.w, 18.0), &TextStyle::new(12.0, 520).color(soft).center());
             return;
         };
-        let art = rect(r.x + 14.0, r.y + 14.0, 46.0, 46.0);
-        match crate::island::cover(cx, &p) { Some((img, _)) => ui.image_cover(&img, art, 1.0, 11.0), None => { let c = ui.fill_soft(); ui.round(art, 11.0, c); ui.icon(icon::MUSIC_NOTE, art.center(), 22.0, soft, Face::IconFill); } }
-        ui.text(&p.title, rect(art.right() + 10.0, r.y + 18.0, r.right() - art.right() - 20.0, 18.0), &TextStyle::new(13.0, 640).color(ink));
-        ui.text(&p.artist, rect(art.right() + 10.0, r.y + 36.0, r.right() - art.right() - 20.0, 16.0), &TextStyle::new(11.5, 480).color(soft));
+        let art = rect(r.x + 16.0, r.y + 16.0, 46.0, 46.0);
+        match crate::island::cover(cx, &p) { Some((img, _)) => ui.image_cover(&img, art, 1.0, 14.0), None => { let c = ui.fill_soft(); ui.round(art, 14.0, c); ui.icon(icon::MUSIC_NOTE, art.center(), 22.0, soft, Face::IconFill); } }
+        ui.text(&p.title, rect(art.right() + 10.0, r.y + 20.0, r.right() - art.right() - 24.0, 18.0), &TextStyle::new(13.0, 640).color(ink));
+        ui.text(&p.artist, rect(art.right() + 10.0, r.y + 38.0, r.right() - art.right() - 24.0, 16.0), &TextStyle::new(11.5, 480).color(soft));
         if let Some((now, all)) = p.position() && all.as_secs() > 0 {
-            let line = rect(r.x + 14.0, r.y + 76.0, r.w - 28.0, 4.0);
+            let line = rect(r.x + 20.0, r.y + 78.0, r.w - 40.0, 4.0);
             let c = ui.fill_soft();
             ui.round(line, 2.0, c);
             ui.round(rect(line.x, line.y, line.w * (now.as_secs_f32() / all.as_secs_f32()).min(1.0), line.h), 2.0, ink.alpha(0.8));
@@ -105,44 +106,46 @@ impl Control {
 
     fn main(&mut self, ui: &mut Ui, cx: &mut Cx, o: Vec2, room: Room) -> f32 {
         let col = |n: usize| o.x + (U + G) * n as f32;
+        // Each comes in its turn; the brackets belong to `arrive`.
+        macro_rules! comes { ($n:expr, $r:expr, $what:expr) => {{ ui.arrive($n, $r, room.open); let hit = $what; ui.restore(); hit }} }
         let mut y = o.y;
 
         let (glyph, name, on) = sv::network(cx);
         let wired = cx.services.net.wired.as_ref().is_some_and(|w| w.connected);
-        if self.wide(ui, cx, rect(col(0), y, span(2), U), Page::Network, glyph, on, if wired { tr("Ağ", "Network") } else { "Wi-Fi" }, &name) && !wired { cx.services.set_wifi(!on); }
+        if comes!(0, rect(col(0), y, span(2), U), self.wide(ui, cx, rect(col(0), y, span(2), U), Page::Network, glyph, on, if wired { tr("Ağ", "Network") } else { "Wi-Fi" }, &name)) && !wired { cx.services.set_wifi(!on); }
         let power = cx.services.blue.power;
         let with: Vec<&str> = cx.services.blue.devices.iter().filter(|d| d.connected).map(|d| d.name.as_str()).collect();
         let sub = match (power, with.as_slice()) { (bluetooth::Power::On, []) => tr("Açık", "On").into(), (bluetooth::Power::On, [one]) => one.to_string(), (bluetooth::Power::On, many) => format!("{} {}", many.len(), tr("aygıt", "devices")), (bluetooth::Power::Absent, _) => tr("Yok", "Not available").to_owned(), _ => tr("Kapalı", "Off").into() };
-        if self.wide(ui, cx, rect(col(0), y + U + G, span(2), U), Page::Bluetooth, icon::BLUETOOTH, power == bluetooth::Power::On, "Bluetooth", &sub) { cx.services.set_bluetooth(power != bluetooth::Power::On); }
-        self.media(ui, cx, rect(col(2), y, span(2), span(2)));
+        if comes!(1, rect(col(0), y + U + G, span(2), U), self.wide(ui, cx, rect(col(0), y + U + G, span(2), U), Page::Bluetooth, icon::BLUETOOTH, power == bluetooth::Power::On, "Bluetooth", &sub)) { cx.services.set_bluetooth(power != bluetooth::Power::On); }
+        comes!(1, rect(col(2), y, span(2), span(2)), self.media(ui, cx, rect(col(2), y, span(2), span(2))));
         y += span(2) + G;
 
         let quiet = cx.services.quiet;
         let scene = scenes::active(cx).map(|s| s.kind);
         let (glyph, sub) = match scene { Some(k) => (scenes::glyph(k), scenes::name(k)), None => (icon::MOON, if quiet == Some(true) { tr("Rahatsız etme", "Do not disturb") } else { tr("Kapalı", "Off") }) };
-        if self.wide(ui, cx, rect(col(0), y, span(2), U), Page::Scenes, glyph, quiet == Some(true) || scene.is_some(), tr("Odak", "Focus"), sub) { match scene { Some(k) => scenes::toggle(cx, k), None => sv::toggle_quiet(cx) } }
+        if comes!(2, rect(col(0), y, span(2), U), self.wide(ui, cx, rect(col(0), y, span(2), U), Page::Scenes, glyph, quiet == Some(true) || scene.is_some(), tr("Odak", "Focus"), sub)) { match scene { Some(k) => scenes::toggle(cx, k), None => sv::toggle_quiet(cx) } }
         let dark = cx.dark;
-        if self.small(ui, cx, rect(col(2), y, U, U), tr("Koyu görünüm", "Dark mode"), icon::CIRCLE_HALF, dark.then_some(rgb(0x3A3A40)), room) { sv::toggle_dark(cx); }
+        if comes!(3, rect(col(2), y, U, U), self.small(ui, cx, rect(col(2), y, U, U), tr("Koyu görünüm", "Dark mode"), icon::CIRCLE_HALF, dark.then_some(CREAM), room)) { sv::toggle_dark(cx); }
         let night = cx.services.night == Some(true);
-        if self.small(ui, cx, rect(col(3), y, U, U), tr("Gece ışığı", "Night light"), icon::SUN_HORIZON, night.then_some(ORANGE), room) { sv::toggle_night(cx); }
+        if comes!(3, rect(col(3), y, U, U), self.small(ui, cx, rect(col(3), y, U, U), tr("Gece ışığı", "Night light"), icon::SUN_HORIZON, night.then_some(ORANGE), room)) { sv::toggle_night(cx); }
         y += U + G;
 
         if let Some(m) = cx.services.monitors.first().cloned() {
             let more = (cx.services.monitors.len() > 1).then_some((icon::MONITOR, Page::Display));
-            if let Some(v) = self.level(ui, cx, rect(o.x, y, WIDE, 76.0), tr("Ekran parlaklığı", "Display"), icon::SUN, m.percent as f32 / 100.0, more) { cx.services.set_brightness(&m.id, (v * 100.0).round() as u8); }
+            if let Some(v) = comes!(4, rect(o.x, y, WIDE, 76.0), self.level(ui, cx, rect(o.x, y, WIDE, 76.0), tr("Ekran parlaklığı", "Display"), icon::SUN, m.percent as f32 / 100.0, more)) { cx.services.set_brightness(&m.id, (v * 100.0).round() as u8); }
             y += 76.0 + G;
         }
         let v = cx.services.volume;
         let phones = cx.services.output().is_some_and(|d| d.headphones);
-        if let Some(n) = self.level(ui, cx, rect(o.x, y, WIDE, 76.0), tr("Ses", "Sound"), sv::sound_icon(v.level, v.muted), if v.muted { 0.0 } else { v.level }, Some((if phones { icon::HEADPHONES } else { icon::SPEAKER_HIGH }, Page::Sound))) { cx.services.set_volume(n); }
+        if let Some(n) = comes!(5, rect(o.x, y, WIDE, 76.0), self.level(ui, cx, rect(o.x, y, WIDE, 76.0), tr("Ses", "Sound"), sv::sound_icon(v.level, v.muted), if v.muted { 0.0 } else { v.level }, Some((if phones { icon::HEADPHONES } else { icon::SPEAKER_HIGH }, Page::Sound)))) { cx.services.set_volume(n); }
         y += 76.0 + G;
 
         let off = cx.services.mic.muted;
-        if self.small(ui, cx, rect(col(0), y, U, U), if off { tr("Mikrofonu aç", "Unmute microphone") } else { tr("Mikrofonu kapat", "Mute microphone") }, if off { icon::MICROPHONE_SLASH } else { icon::MICROPHONE }, off.then_some(RED), room) { cx.services.toggle_mic(); }
-        if self.small(ui, cx, rect(col(1), y, U, U), tr("Ekran görüntüsü", "Screenshot"), icon::CAMERA, None, room) { cx.act(Action::HideAll); sv::command(cx, "screenshot"); }
+        if comes!(6, rect(col(0), y, U, U), self.small(ui, cx, rect(col(0), y, U, U), if off { tr("Mikrofonu aç", "Unmute microphone") } else { tr("Mikrofonu kapat", "Mute microphone") }, if off { icon::MICROPHONE_SLASH } else { icon::MICROPHONE }, off.then_some(RED), room)) { cx.services.toggle_mic(); }
+        if comes!(6, rect(col(1), y, U, U), self.small(ui, cx, rect(col(1), y, U, U), tr("Ekran görüntüsü", "Screenshot"), icon::CAMERA, None, room)) { cx.act(Action::HideAll); sv::command(cx, "screenshot"); }
         let running = cx.services.timer.is_some();
-        if self.small(ui, cx, rect(col(2), y, U, U), tr("Zamanlayıcı", "Timer"), icon::TIMER, running.then_some(ORANGE), room) { self.open(Page::Timer, rect(col(2), y, U, U)); }
-        if self.small(ui, cx, rect(col(3), y, U, U), tr("Güç", "Power"), icon::POWER, None, room) { self.open(Page::Power, rect(col(3), y, U, U)); }
+        if comes!(7, rect(col(2), y, U, U), self.small(ui, cx, rect(col(2), y, U, U), tr("Zamanlayıcı", "Timer"), icon::TIMER, running.then_some(ORANGE), room)) { self.open(Page::Timer, rect(col(2), y, U, U)); }
+        if comes!(7, rect(col(3), y, U, U), self.small(ui, cx, rect(col(3), y, U, U), tr("Güç", "Power"), icon::POWER, None, room)) { self.open(Page::Power, rect(col(3), y, U, U)); }
         y += U;
         y - o.y
     }
@@ -152,7 +155,7 @@ impl Control {
         let line = r.cut_top(44.0);
         if plain_button(ui, id("back"), vec2(line.x + 18.0, line.cy()), 17.0, icon::CARET_LEFT, Face::IconBold).click { self.page = Page::None; }
         let ink = ui.ink();
-        ui.text(title, rect(line.x + 38.0, line.y, line.w - 100.0, line.h), &TextStyle::new(16.0, 680).color(ink));
+        ui.text(title, rect(line.x + 38.0, line.y, line.w - 100.0, line.h), &TextStyle::new(17.0, 700).own().color(ink));
         on.is_some_and(|on| switch(ui, id(("page switch", title)), vec2(line.right() - 34.0, line.cy()), on))
     }
 
@@ -164,7 +167,7 @@ impl Control {
         let back = if on { accent() } else { ui.fill_soft() };
         ui.circle(at, 15.0, back);
         let ink = ui.ink();
-        ui.icon(glyph, at, 16.5, if on { WHITE } else { ink }, Face::IconFill);
+        ui.icon(glyph, at, 16.5, if on { ink_on(accent()) } else { ink }, Face::IconFill);
         let mut w = line.w - 60.0;
         let mut x = line.right() - 18.0;
         for (g, size) in end { let c = ui.soft(); ui.icon(*g, vec2(x, line.cy()), *size, c, Face::IconFill); x -= 20.0; w -= 20.0; }
@@ -367,7 +370,7 @@ impl Control {
         if let Some(t) = cx.services.timer {
             let l = r.cut_top(76.0);
             let ink = ui.ink();
-            ui.text(&t.text(), rect(l.x + 18.0, l.y, 170.0, l.h), &TextStyle::new(38.0, 600).tabular().color(ink));
+            ui.rolling(id("timer page"), &t.text(), rect(l.x + 18.0, l.y, 170.0, l.h), &TextStyle::new(42.0, 300).own().tabular().color(ink));
             if round_button(ui, id("timer pause"), vec2(l.right() - 86.0, l.cy()), 21.0, if t.paused { icon::PLAY } else { icon::PAUSE }, Face::IconFill, Some(ORANGE)).click && let Some(t) = &mut cx.services.timer { t.pause(); }
             if round_button(ui, id("timer stop"), vec2(l.right() - 36.0, l.cy()), 21.0, icon::X, Face::IconBold, None).click { cx.services.timer = None; }
             if !t.paused { cx.redraw_in(200); }
@@ -382,7 +385,7 @@ impl Control {
             let back = ui.fill_soft();
             ui.circle(c.center(), 31.0, back.fade(1.0 + hot));
             let (ink, soft) = (ui.ink(), ui.soft());
-            ui.text(&m.to_string(), rect(c.x, c.y + 12.0, c.w, 24.0), &TextStyle::new(20.0, 640).color(ink).center());
+            ui.text(&m.to_string(), rect(c.x, c.y + 12.0, c.w, 24.0), &TextStyle::new(21.0, 700).own().color(ink).center());
             ui.text(tr("dk", "min"), rect(c.x, c.y + 35.0, c.w, 14.0), &TextStyle::new(10.5, 520).color(soft).center());
             if t.click { sv::start_timer(cx, m * 60); }
         }
@@ -439,7 +442,7 @@ impl View for Control {
             let k = grow.clamp(0.0, 1.06);
             let f = self.from;
             let r = rect(lerp(f.x, to.x, k), lerp(f.y, to.y, k), lerp(f.w, to.w, k), lerp(f.h, to.h, k));
-            let radius = lerp(f.h.min(f.w) / 2.0, 30.0, k.min(1.0));
+            let radius = lerp(f.h.min(f.w).min(U) / 2.0, U / 2.0, k.min(1.0));
             let g = Glass { shapes: vec![Shape::new(r, radius)], ..panel_glass(ui, cx, r, radius) };
             ui.glass(&g);
             ui.save();

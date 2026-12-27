@@ -2,6 +2,7 @@
 //! dates and sums. Everything here can be tested on its own.
 pub mod geom;
 pub mod motion;
+pub mod paper;
 pub mod pixels;
 pub mod settings;
 pub mod text;

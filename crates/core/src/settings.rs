@@ -67,7 +67,19 @@ pub enum CardSize { #[default] Small, Wide, Large }
 pub struct Card { pub id: u32, pub kind: CardKind, pub size: CardSize, pub screen: u32, pub x: i32, pub y: i32, pub text: String }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum Accent { #[default] Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal, Graphite, /** As Windows has it. */ Windows, /** Out of the wallpaper. */ Picture }
+pub enum Accent { /** ZEIGARN's amber. */ #[default] Zeigarn, Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal, Graphite, /** As Windows has it. */ Windows, /** Out of the wallpaper. */ Picture }
+
+/// How the icons of programs look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Dress { /** On a dark ground of their own colour. */ #[default] Own, /** On white plates. */ White, /** All in the accent colour. */ One, /** As Windows gives them. */ Plain }
+
+/// Which of our own wallpapers is on the screens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OwnWall { #[default] None, Night, Day, /** The day while the sun is up. */ Sun }
+
+/// The letters of the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Letters { #[default] Zeigarn, Plain }
 
 /// Where a program's new windows go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -122,7 +134,7 @@ pub struct Settings {
     // The shell, since 1.0
     /// Stand in for Windows' taskbar, Start and Alt+Tab. Off until the user says yes.
     pub shell: bool,
-    pub look: Look, pub accent: Accent,
+    pub look: Look, pub accent: Accent, pub letters: Letters,
     /// 0 clear … 1 nearly solid.
     pub glass_strength: f32,
     // What is used up
@@ -138,12 +150,14 @@ pub struct Settings {
     pub break_after: u32,
     /// A folder of wallpapers, whether another one comes every day, and the day it last did.
     pub wall_folder: Option<String>, pub wall_daily: bool, pub wall_day: i64,
+    /// Ours, and what was on each screen before it.
+    pub own_wall: OwnWall, pub walls_before: Vec<String>,
     pub animations: bool,
     /// 1 normal; larger is faster.
     pub speed: f32,
 
     pub dock_size: f32, pub dock_magnify: f32, pub dock_hide: Hide, pub dock_pins: Option<Vec<String>>, pub dock_all_screens: bool,
-    pub dock_tiles: bool, pub dock_badges: bool, pub dock_previews: bool, pub dock_bounce: bool, pub dock_downloads: bool, pub dock_bin: bool,
+    pub icon_dress: Dress, pub dock_badges: bool, pub dock_previews: bool, pub dock_bounce: bool, pub dock_downloads: bool, pub dock_bin: bool,
     /// The middle button closes a program's windows instead of opening another one.
     pub middle_closes: bool,
     /// Shown first in the list of programs, in this order.
@@ -215,10 +229,10 @@ impl Default for Settings {
             aod_date: true, aod_media: true, aod_battery: true, aod_timer: true, aod_privacy: true,
             shortcuts: vec![], auto_update: true, welcome_shown: false, last_run_version: None,
 
-            shell: false, look: Look::System, accent: Accent::Blue, glass_strength: 0.4, wall_folder: None, wall_daily: false, wall_day: 0,
+            shell: false, look: Look::System, accent: Accent::Zeigarn, letters: Letters::Zeigarn, glass_strength: 0.4, wall_folder: None, wall_daily: false, wall_day: 0, own_wall: OwnWall::None, walls_before: vec![],
             plans_codex: true, plans_from: vec![], plans_warn: true, programs_speak: true, github: String::new(), screen_time: false, break_after: 0, animations: true, speed: 1.0,
             dock_size: 52.0, dock_magnify: 0.45, dock_hide: Hide::Never, dock_pins: None, dock_all_screens: false,
-            dock_tiles: true, dock_badges: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true, middle_closes: false, start_pins: vec![],
+            icon_dress: Dress::Own, dock_badges: true, dock_previews: true, dock_bounce: true, dock_downloads: true, dock_bin: true, middle_closes: false, start_pins: vec![],
             bar: true, bar_all_screens: true, bar_hide: Hide::Never, bar_app_name: true, bar_stats: false, bar_weather: true, bar_graphics: false, bar_memory: false, bar_disk: false, bar_speed: false, bar_next: true, bar_limits: true, bar_github: false, bar_desktop: false, bar_order: vec![],
             bar_language: true, bar_seconds: false, bar_date: true, bar_glass: false, tray_pinned: vec![],
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
@@ -251,6 +265,9 @@ impl Settings {
         self.programs.retain(|_, p| *p != Program::default());
         self.scenes = [SceneKind::Work, SceneKind::Game, SceneKind::Evening].into_iter().map(|k| self.scenes.iter().find(|s| s.kind == k).cloned().unwrap_or_else(|| Scene::usual(k))).collect();
         for s in &mut self.scenes { (s.from, s.to) = (s.from % 1440, s.to % 1440); }
+        // Until 1.2 there was one question about icons, and blue was the colour nobody had chosen.
+        if self.other.remove("DockTiles") == Some(Value::Bool(false)) { self.icon_dress = Dress::Plain; }
+        if self.accent == Accent::Blue && self.last_run_version.as_deref().is_some_and(|v| v.starts_with("0.") || v.starts_with("1.0.") || v.starts_with("1.1.")) { self.accent = Accent::Zeigarn; }
         // Since 1.1 these are three among many.
         for (on, name) in [(&mut self.take_win_v, "clipboard"), (&mut self.take_win_a, "control"), (&mut self.take_win_n, "centre")] {
             if !std::mem::replace(on, true) { self.keys.entry(name.to_owned()).or_default(); }

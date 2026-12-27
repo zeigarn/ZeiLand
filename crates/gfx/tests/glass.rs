@@ -2,7 +2,7 @@ use zei_core::*;
 use zei_gfx::*;
 
 fn plain(shape: Shape) -> Glass {
-    Glass { tint: CLEAR, saturation: 1.0, brightness: 1.0, blur: 0.0, thickness: 0.0, dispersion: 0.0, rim: 0.0, shadow: 0.0, inner: 0.0, ..Glass::bar(shape, true) }
+    Glass { tint: CLEAR, saturation: 1.0, brightness: 1.0, blur: 0.0, thickness: 0.0, dispersion: 0.0, rim: 0.0, shadow: 0.0, inner: 0.0, adapt: 0.0, ..Glass::bar(shape, true) }
 }
 
 /// Glass without any effect must show exactly what is behind it, wherever it stands.

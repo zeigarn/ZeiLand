@@ -122,19 +122,19 @@ impl Overview {
             let t = ui.touch(key, r);
             let hot = ui.glow_of(key, t.hot);
             let r = r.scaled(1.0 + 0.03 * hot);
-            match &wall { Some(w) => ui.image_cover(w, r, 1.0, 9.0), None => ui.round(r, 9.0, WHITE.alpha(0.14)) }
+            match &wall { Some(w) => ui.image_cover(w, r, 1.0, 9.0), None => ui.round(r, 9.0, CREAM.alpha(0.14)) }
             spots.push(r);
-            let c = if i == now { WHITE.alpha(0.95) } else { WHITE.alpha(0.22 + 0.4 * hot) };
+            let c = if i == now { CREAM.alpha(0.95) } else { CREAM.alpha(0.22 + 0.4 * hot) };
             ui.round_line(r.inset(if i == now { -2.5 } else { 0.0 }), if i == now { 11.0 } else { 9.0 }, if i == now { 2.0 } else { 1.0 }, c);
-            ui.text(&Self::desk_name(d, i), rect(r.x - 6.0, r.bottom() + 6.0, r.w + 12.0, 18.0), &TextStyle::new(12.0, if i == now { 650 } else { 520 }).color(WHITE.alpha(if i == now { 1.0 } else { 0.75 })).center());
+            ui.text(&Self::desk_name(d, i), rect(r.x - 6.0, r.bottom() + 6.0, r.w + 12.0, 18.0), &TextStyle::new(12.0, if i == now { 650 } else { 520 }).color(CREAM.alpha(if i == now { 1.0 } else { 0.75 })).center());
             if i == now && n > 1 && t.hot || i == now && n > 1 && ui.s.hot == Some(id("desk close")) {
                 let at = vec2(r.right() - 4.0, r.y + 4.0);
-                if round_button(ui, id("desk close"), at, 10.0, icon::X, Face::IconBold, Some(rgb(0x3A3A40))).click { go = Some(None); }
+                if round_button(ui, id("desk close"), at, 10.0, icon::X, Face::IconBold, Some(rgb(0x3A2E58))).click { go = Some(None); }
             }
             if t.click && go.is_none() { go = Some(Some(i as i32 - now as i32)); }
         }
         let plus = rect(x, y + DESK.y / 2.0 - 20.0, 40.0, 40.0);
-        if round_button(ui, id("desk add"), plus.center(), 20.0, icon::PLUS, Face::IconBold, Some(WHITE.alpha(0.18))).click {
+        if round_button(ui, id("desk add"), plus.center(), 20.0, icon::PLUS, Face::IconBold, Some(CREAM.alpha(0.18))).click {
             cx.act(Action::Hide(Panel::Overview));
             if !crate::host::on_stage() { cx.act(Action::Do(Box::new(|_| desktops::add()))); }
         }
@@ -198,7 +198,7 @@ impl View for Overview {
         let fade = open.clamp(0.0, 1.0);
         let whole = room.all();
         let back = ui.back(id("overview"), whole);
-        ui.glass(&Glass { rim: 0.0, thickness: 0.0, shadow: 0.0, inner: 0.0, blur: 4.6, brightness: 0.82, tint: rgb(0x0C0C12).alpha(0.44), ..Glass::panel(Shape { rect: whole.inset(-60.0), radius: 1.0, exponent: 2.0 }, true) });
+        ui.glass(&Glass { rim: 0.0, thickness: 0.0, shadow: 0.0, inner: 0.0, blur: 4.6, brightness: 0.82, tint: rgb(0x0C0624).alpha(0.46), ..Glass::panel(Shape { rect: whole.inset(-60.0), radius: 1.0, exponent: 2.0 }, true) });
 
         let dock = cx.settings.dock_size * 1.34 + 24.0;
         let typing = !self.field.is_empty();
@@ -251,15 +251,15 @@ impl View for Overview {
                     p.place(ui.to_px(shown), if from.is_some() { 1.0 } else { fade });
                 }
                 None => {
-                    ui.round(shown, radius, rgb(0x2A2A32).alpha(0.9));
+                    ui.round(shown, radius, rgb(0x241A3C).alpha(0.9));
                     if let Some(img) = cx.icon(&w.app) { ui.image(&img, Rect::centered(shown.center(), 64.0, 64.0), 1.0, 0.0); }
                 }
             }
-            ui.round_line(shown, radius, 1.0, WHITE.alpha(0.16));
-            if on > 0.01 { ui.round_line(shown.inset(-5.0), radius + 5.0, 2.5, WHITE.alpha(0.9 * on)); }
+            ui.round_line(shown, radius, 1.0, CREAM.alpha(0.16));
+            if on > 0.01 { ui.round_line(shown.inset(-5.0), radius + 5.0, 2.5, CREAM.alpha(0.9 * on)); }
 
             // Its name under it, no wider than it has room for.
-            let st = TextStyle::new(13.0, 580).color(WHITE.alpha(0.94));
+            let st = TextStyle::new(13.0, 580).color(CREAM.alpha(0.94));
             let most = (cell.w.max(130.0) - 34.0).max(60.0);
             let tw = ui.measure(&w.title, &st).x.min(most);
             let left = shown.cx() - (tw + 28.0) / 2.0;
@@ -269,7 +269,7 @@ impl View for Overview {
 
             let shut = id(("ov x", h));
             if (t.hot || ui.s.hot == Some(shut)) && open > 0.9 {
-                let r = round_button(ui, shut, vec2(shown.right() - 3.0, shown.y + 3.0), 13.0, icon::X, Face::IconBold, Some(rgb(0x3A3A40)));
+                let r = round_button(ui, shut, vec2(shown.right() - 3.0, shown.y + 3.0), 13.0, icon::X, Face::IconBold, Some(rgb(0x3A2E58)));
                 if r.click { cx.act(Action::Close(h)); continue; }
             }
             if t.click { taken = Some(h); }
@@ -289,7 +289,7 @@ impl View for Overview {
         }
         if self.list.is_empty() {
             let text = if typing { tr("Böyle bir pencere yok. Enter her yerde arar.", "No such window. Enter searches everywhere.") } else { tr("Açık pencere yok", "No open windows") };
-            ui.text(text, rect(0.0, whole.h * 0.45, whole.w, 40.0), &TextStyle::new(18.0, 560).color(WHITE.alpha(0.8)).center());
+            ui.text(text, rect(0.0, whole.h * 0.45, whole.w, 40.0), &TextStyle::new(18.0, 560).color(CREAM.alpha(0.8)).center());
         }
         Some(whole)
     }

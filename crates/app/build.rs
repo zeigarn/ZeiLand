@@ -23,7 +23,7 @@ FILETYPE 1
     VALUE "FileDescription", "ZeiLand"
     VALUE "FileVersion", "{version}"
     VALUE "InternalName", "ZeiLand"
-    VALUE "LegalCopyright", "MIT License"
+    VALUE "LegalCopyright", "(c) 2026 ZEIGARN, PolyForm Noncommercial 1.0.0"
     VALUE "OriginalFilename", "ZeiLand.exe"
     VALUE "ProductName", "ZeiLand"
     VALUE "ProductVersion", "{version}"

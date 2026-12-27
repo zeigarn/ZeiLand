@@ -20,5 +20,6 @@ pub use brightness::Brightness;
 pub use downloads::Downloads;
 pub use drives::Drives;
 pub use lock_keys::LockKeys;
+pub use sys::keep_com;
 pub use wifi::Wifi;
 pub use wireless::Wireless;

@@ -197,7 +197,7 @@ fn here(cx: &Cx) -> Vec<isize> {
 // ---- Closed, put off ----
 
 pub fn reopen(cx: &mut Cx) {
-    let Some(c) = cx.keep.closed.pop() else { return cx.island.tell(Notice::short("closed", Face::Glyph(icon::CLOCK_COUNTER_CLOCKWISE, zei_core::WHITE.alpha(0.6)), tr("Kapanan pencere yok", "Nothing was closed"))) };
+    let Some(c) = cx.keep.closed.pop() else { return cx.island.tell(Notice::short("closed", Face::Glyph(icon::CLOCK_COUNTER_CLOCKWISE, zei_core::CREAM.alpha(0.6)), tr("Kapanan pencere yok", "Nothing was closed"))) };
     wait_for(cx, &c.app, c.stand.unwrap_or(Stand { part: [0.15, 0.09, 0.7, 0.82], ..Default::default() }), cx.screen_in_use());
     cx.launch(&c.app);
 }

@@ -2,7 +2,7 @@ use windows::{
     Win32::Graphics::{Direct3D::*, Direct3D11::*},
     core::Result,
 };
-use zei_core::{BLACK, Color, Rect, Vec2, WHITE};
+use zei_core::{BLACK, CREAM, Color, Rect, Vec2};
 
 use crate::{Backdrop, Gpu};
 
@@ -44,6 +44,8 @@ pub struct Glass {
     pub shadow_down: f32,
     pub inner: f32,
     pub glow: Option<(Vec2, f32, f32)>,
+    /// How much further the tint goes where the ground behind is as bright as the glass is dark, or the other way.
+    pub adapt: f32,
     /// Not glass at all: takes away what was drawn before, so that what lies under our window shows (live previews).
     pub cut: bool,
     /// Nothing of it shows outside, in pixels; the painter sets this from its clips.
@@ -55,32 +57,32 @@ impl Glass {
     pub fn bar(shape: Shape, dark: bool) -> Glass {
         Glass {
             shapes: vec![shape], blend: 0.0,
-            tint: if dark { zei_core::rgb(0x16161A).alpha(0.30) } else { WHITE.alpha(0.30) },
+            tint: if dark { zei_core::DUSK.alpha(0.30) } else { CREAM.alpha(0.34) },
             saturation: 1.45, brightness: if dark { 0.94 } else { 1.08 }, blur: 1.6, opacity: 1.0,
             bezel: 18.0, thickness: 26.0, dispersion: 0.10, rim: if dark { 0.62 } else { 0.85 }, rim_width: 1.5,
-            shadow: 0.30, shadow_soft: 26.0, shadow_down: 7.0, inner: 0.05, glow: None, cut: false, clip: None,
+            shadow: 0.30, shadow_soft: 26.0, shadow_down: 7.0, inner: 0.05, adapt: 0.62, glow: None, cut: false, clip: None,
         }
     }
     /// Panels with text on them: softer behind, so everything stays easy to read.
     pub fn panel(shape: Shape, dark: bool) -> Glass {
         Glass {
-            tint: if dark { zei_core::rgb(0x1A1A1F).alpha(0.46) } else { zei_core::rgb(0xF6F6FA).alpha(0.52) },
-            blur: 3.2, bezel: 22.0, thickness: 34.0, shadow: 0.36, shadow_soft: 44.0, shadow_down: 14.0, rim: if dark { 0.5 } else { 0.8 },
+            tint: if dark { zei_core::DUSK.alpha(0.46) } else { zei_core::rgb(0xFBF5E8).alpha(0.52) },
+            blur: 3.2, bezel: 22.0, thickness: 34.0, adapt: 0.55, shadow: 0.36, shadow_soft: 44.0, shadow_down: 14.0, rim: if dark { 0.5 } else { 0.8 },
             ..Glass::bar(shape, dark)
         }
     }
     /// Small pieces lying on other glass or directly on the desktop: buttons, tiles.
     pub fn tile(shape: Shape, dark: bool) -> Glass {
         Glass {
-            tint: if dark { zei_core::rgb(0x2B2B33).alpha(0.56) } else { WHITE.alpha(0.64) },
+            tint: if dark { zei_core::rgb(0x2A1C46).alpha(0.56) } else { zei_core::rgb(0xFFFBF2).alpha(0.64) },
             blur: 3.4, bezel: 10.0, thickness: 12.0, dispersion: 0.06, shadow: 0.14, shadow_soft: 12.0, shadow_down: 3.0,
-            rim: if dark { 0.40 } else { 0.7 }, rim_width: 1.2, inner: 0.03, ..Glass::bar(shape, dark)
+            rim: if dark { 0.10 } else { 0.25 }, rim_width: 1.0, inner: 0.0, adapt: 0.45, ..Glass::bar(shape, dark)
         }
     }
     /// A little smaller than what is seen through it: nothing behind may show at the edges.
     pub fn hole(mut shape: Shape) -> Glass {
         (shape.rect, shape.radius) = (shape.rect.inset(1.0), (shape.radius - 1.0).max(0.0));
-        Glass { cut: true, tint: BLACK, blur: 0.0, thickness: 0.0, dispersion: 0.0, rim: 0.0, shadow: 0.0, inner: 0.0, ..Glass::bar(shape, true) }
+        Glass { cut: true, tint: BLACK, blur: 0.0, thickness: 0.0, dispersion: 0.0, rim: 0.0, shadow: 0.0, inner: 0.0, adapt: 0.0, ..Glass::bar(shape, true) }
     }
     pub fn with(mut self, shape: Shape) -> Glass { self.shapes.push(shape); self }
     pub fn blend(self, blend: f32) -> Glass { Glass { blend, ..self } }
@@ -96,7 +98,7 @@ impl Glass {
 struct GlassBuffer {
     surface: [f32; 2], origin: [f32; 2],
     backdrop: [f32; 2], count: f32, blend: f32,
-    bounds: [f32; 4], tint: [f32; 4], look: [f32; 4], lens: [f32; 4], rim: [f32; 4], shadow: [f32; 4], glow: [f32; 4],
+    bounds: [f32; 4], tint: [f32; 4], look: [f32; 4], lens: [f32; 4], rim: [f32; 4], shadow: [f32; 4], glow: [f32; 4], more: [f32; 4],
     shapes: [[f32; 4]; MAX_SHAPES * 2],
 }
 
@@ -221,6 +223,7 @@ impl GlassPipeline {
             rim: [g.rim, g.rim_width, light.x, light.y],
             shadow: [g.shadow, g.shadow_soft.max(0.5), g.shadow_down, g.inner],
             glow: [glow.x, glow.y, radius, strength],
+            more: [g.adapt, (backdrop.levels() - 1) as f32, 0.0, 0.0],
             shapes,
         };
         let ctx = &gpu.0.ctx;

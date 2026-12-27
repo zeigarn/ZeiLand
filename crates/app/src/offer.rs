@@ -23,8 +23,8 @@ impl View for Offer {
         let (x, y, w, h) = (side("x", small.x, to.x), side("y", small.y, to.y), side("w", small.w, to.w), side("h", small.h, to.h));
         let r = rect(x, y, w.max(4.0), h.max(4.0));
         let on = on.clamp(0.0, 1.0);
-        ui.round(r, 16.0, accent().mix(WHITE, 0.25).alpha(0.22 * on));
-        ui.round_line(r, 16.0, 1.5, WHITE.alpha(0.55 * on));
+        ui.round(r, 16.0, accent().mix(CREAM, 0.25).alpha(0.22 * on));
+        ui.round_line(r, 16.0, 1.5, CREAM.alpha(0.55 * on));
         Some(room.all())
     }
 }

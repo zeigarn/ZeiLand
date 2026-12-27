@@ -1,6 +1,6 @@
 // Liquid glass. A group of rounded shapes that melt into each other is treated as one slab of glass with a curved
 // edge: what is behind it is bent by Snell's law along that edge, slightly split into colours, softened, tinted, and
-// lit along the rim from the upper left. Outside, the slab casts a soft shadow.
+// lit along the rim by one light from the upper left. Outside, the slab casts a soft shadow.
 cbuffer G : register(b0)
 {
     float2 surface;      // size of the surface, px
@@ -15,6 +15,7 @@ cbuffer G : register(b0)
     float4 rim;          // strength, width, light direction xy
     float4 shadow;       // opacity, softness, offset down, inner shade
     float4 glow;         // pointer light: x y radius strength
+    float4 more;         // how much further the tint goes over a ground that fights with it
     float4 shapes[32];   // two each: centre and half size; radius, corner exponent
 }
 Texture2D behind : register(t0);     // its mips are the blurred levels
@@ -116,16 +117,22 @@ float4 ps(V v) : SV_Target
     else c = seen(p + shift, level);
 
     float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
-    c = max(lerp(grey.xxx, c, look.x), 0) * look.y;
-    c = lerp(c, tint.rgb, tint.a);
+    // Dark glass on a bright picture turns muddy, light glass on a dark one grey: there the tint takes over, and the
+    // colours of the ground go back. Seen from far off, so that no edge of the picture shows in it.
+    float around = dot(behind.SampleLevel(smp, (p + origin) / backdrop, min(level + 2.5, more.y)).rgb, float3(0.2126, 0.7152, 0.0722));
+    float own = dot(tint.rgb, float3(0.2126, 0.7152, 0.0722));
+    float fight = own < 0.5 ? smoothstep(0.28, 0.80, around) : smoothstep(0.62, 0.12, around);
+    c = max(lerp(grey.xxx, c, lerp(look.x, 1, fight * saturate(more.x * 1.5))), 0) * look.y;
+    c = lerp(c, tint.rgb, tint.a + (1 - tint.a) * more.x * fight);
 
     // Light: a fine bright line along the rim, strongest where it faces the light and on the side opposite, a soft
     // sheen inside it, a little shade at the bottom. On dark pictures it is what makes the glass visible.
     float facing = dot(n, rim.zw);
     float edge = saturate(1 + d / rim.y);
-    float bright = 0.22 + 0.95 * pow(saturate(facing), 1.6) + 0.55 * pow(saturate(-facing), 2.4);
-    c = lerp(c, 1, saturate(rim.x * bright * edge * edge));
-    c += rim.x * 0.20 * u4 * (0.35 + 0.65 * abs(facing));
+    float bright = 0.09 + 1.05 * pow(saturate(facing), 1.5) + 0.12 * pow(saturate(-facing), 3);
+    const float3 lamp = float3(1, 0.965, 0.90);
+    c = lerp(c, lamp, saturate(rim.x * bright * edge * edge));
+    c += rim.x * 0.17 * u4 * (0.12 + 0.88 * saturate(facing)) * lamp;
     c -= shadow.w * u4 * saturate(n.y);
 
     float2 g = (p - glow.xy) / max(glow.z, 1);

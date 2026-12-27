@@ -126,6 +126,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     }
+    zei_devices::keep_com();
     host::register()?;
     // `--real`: the same play, but on the real screen, beside what is there.
     let stage = args.iter().any(|a| a.starts_with("--do=")) && !args.iter().any(|a| a == "--real");
@@ -688,7 +689,7 @@ impl Program {
         if self.look_at.is_some_and(|t| t <= now) { self.look_at = None; if self.cx.open.contains(&Panel::Look) { self.cx.look_into(None); } }
         if self.held.is_some_and(|t| t.elapsed() >= HELD) {
             self.held = None;
-            if self.cx.settings.hold_win && self.full.is_none() && !self.cx.open.contains(&Panel::Guide) { keys::use_up(); let at = self.cx.middle_of(self.cx.screen_in_use()); self.act(Action::Show(Panel::Guide, at)); }
+            if self.cx.settings.hold_win && self.full.is_none() && (keys::win_down() || host::on_stage()) && !self.cx.open.contains(&Panel::Guide) { keys::use_up(); let at = self.cx.middle_of(self.cx.screen_in_use()); self.act(Action::Show(Panel::Guide, at)); }
         }
         self.expose();
         if let Some((c, t)) = self.corner && t.elapsed() >= CORNER {

@@ -185,6 +185,9 @@ pub fn at_once() -> bool { !HOTKEY.load(Relaxed) }
 /// The held Windows key has done something: letting go of it opens nothing.
 pub fn use_up() { WIN_USED.store(true, Relaxed); SHOWN.store(true, Relaxed); }
 
+/// Whether a Windows key is down as Windows sees it: news of its release may be kept back by another program.
+pub fn win_down() -> bool { unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0 } }
+
 /// For the stage: as if it had been pressed.
 pub fn pretend(k: Key) { note(k); }
 

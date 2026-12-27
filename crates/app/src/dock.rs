@@ -276,7 +276,7 @@ impl View for Dock {
 fn badge(ui: &mut Ui, at: Vec2, icon: f32, n: usize, on: f32) {
     let text = if n > 99 { "99+".to_owned() } else { n.max(1).to_string() };
     let h = (icon * 0.36).max(15.0) * on;
-    let style = TextStyle::new(h * 0.66, 700).color(WHITE).center();
+    let style = TextStyle::new(h * 0.66, 700).color(CREAM).center();
     let r = Rect::centered(at, (ui.measure(&text, &style).x + h * 0.52).max(h), h);
     ui.round(r.inset(-1.0), h / 2.0 + 1.0, BLACK.alpha(0.16));
     ui.round(r, h / 2.0, crate::widgets::RED);
@@ -288,7 +288,7 @@ fn draw_item(ui: &mut Ui, cx: &mut Cx, item: &Item, r: Rect, light: f32) {
         Item::Own(name) => { crate::icons::draw_own(ui, name, r); }
         Item::App(app) => match cx.icon(app) {
             Some(image) => ui.image(&image, r, 1.0, 0.0),
-            None => ui.squircle(r, r.w * 0.225, WHITE.alpha(0.14)),
+            None => ui.squircle(r, r.w * 0.225, CREAM.alpha(0.14)),
         },
         Item::Line(_) => {}
     }

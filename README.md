@@ -5,13 +5,13 @@
 
 <p align="center"><img src="docs/images/en/desk.jpg" alt="The desktop with ZeiLand: menu bar with the island on top, the dock at the bottom"></p>
 
-ZeiLand stands in for Windows' taskbar, Start, Alt+Tab, Win+V, Win+A and Win+N, and brings its own in the look of Apple's Liquid Glass: panels bend and blur what is really behind them, drawn on the graphics card, at the full rate of your screen. When nothing moves, nothing is drawn.
+ZeiLand stands in for Windows' taskbar, Start, Alt+Tab, Win+V, Win+A and Win+N, and brings its own: panels of glass that bend and blur what is really behind them, lit by one light, drawn on the graphics card, at the full rate of your screen. When nothing moves, nothing is drawn.
 
 It never leaves you without a taskbar. Turning it off, closing it, updating it, even killing it in the task manager brings Windows' own straight back. Taking the taskbar's place is a switch in the settings; without it ZeiLand is just the island at the top of the screen.
 
 ## What it does
 
-**Dock** — your apps, magnified under the pointer, with live previews of their windows. Drag to arrange, drag away to remove, drop files onto it, middle-click for another window; the menu of an app has its recent files. Counts of new notifications, windows pulled straight out of their preview. Can hide by itself, always or under windows. The recycle bin and your downloads sit at the end.
+**Dock** — your apps, magnified under the pointer, with live previews of their windows. Drag to arrange, drag away to remove, drop files onto it, middle-click for another window; the menu of an app has its recent files. Counts of new notifications, windows pulled straight out of their preview. Can hide by itself, always or under windows. The recycle bin and your downloads sit at the end. Every icon, whatever program it comes from, gets a ground of its own colour, so that they look like one family; or a white one, one colour for all, or none.
 
 **Menu bar** — the app in front and its window, the icons other programs keep beside the clock, weather, keyboard language, sound, network, battery, your next appointment, what the PC is doing, clock. Drag the signs into the order you like.
 
@@ -45,7 +45,7 @@ It never leaves you without a taskbar. Turning it off, closing it, updating it, 
 
 <p align="center"><img width="640" src="docs/images/en/usage.png" alt="The page with screen time and limits"></p>
 
-**And** — Alt+Tab with live windows, an always-on display with a large clock, emoji by typing `:` in the search, a wallpaper folder with a new picture every day, batteries of wireless mice, keyboards and headsets, the processor's temperature, light and dark, Turkish and English. Every panel can be used from the keyboard and read by a screen reader. Hold Win to see all keys.
+**And** — Alt+Tab with live windows, an always-on display with a large clock, emoji by typing `:` in the search, two wallpapers of its own that follow the sun if you like, or a folder with a new picture every day, batteries of wireless mice, keyboards and headsets, the processor's temperature, light and dark, Turkish and English. Every panel can be used from the keyboard and read by a screen reader. Hold Win to see all keys.
 
 <p align="center"><img width="640" src="docs/images/en/settings.png" alt="The settings in the light look"></p>
 
@@ -87,4 +87,6 @@ cargo test --workspace
 
 ## License
 
-[MIT](LICENSE). What it is built with is listed in [THIRD-PARTY-NOTICES](installer/THIRD-PARTY-NOTICES.txt).
+The code is free to use, change and share for anything that is not business, and not to be sold: [PolyForm Noncommercial 1.0.0](LICENSE). The Zeigarn typefaces, the name and the icon are not under it: see [assets/fonts/Zeigarn-FONT-LICENSE.txt](assets/fonts/Zeigarn-FONT-LICENSE.txt). A changed ZeiLand has to leave the four Zeigarn font files out; it then builds with Inter. Versions up to 1.1.0 were published under MIT.
+
+What ZeiLand is built with is listed in [THIRD-PARTY-NOTICES](installer/THIRD-PARTY-NOTICES.txt).

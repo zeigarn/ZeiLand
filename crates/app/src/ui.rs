@@ -255,15 +255,18 @@ impl<'a, 'b> Ui<'a, 'b> {
         let [x, y, right, bottom] = std::array::from_fn(|i| self.spring(id(("focus", i)), to[i], Feel::new(0.2, 0.9)));
         let r = rect(x, y, (right - x).max(4.0), (bottom - y).max(4.0));
         let radius = if r.h <= 60.0 { r.h.min(r.w) / 2.0 } else { 24.0f32.min(r.w / 2.0) };
-        self.p.round_line(r, radius, 2.5, crate::widgets::accent().mix(WHITE, 0.25));
+        self.p.round_line(r, radius, 2.5, crate::widgets::accent().mix(CREAM, 0.25));
     }
 
     /// Main text, softer text, lines and quiet fills in this theme.
-    pub fn ink(&self) -> Color { if self.dark { WHITE } else { rgb(0x101013) } }
-    pub fn soft(&self) -> Color { if self.dark { WHITE.alpha(0.62) } else { rgb(0x101013).alpha(0.62) } }
-    pub fn faint(&self) -> Color { if self.dark { WHITE.alpha(0.38) } else { rgb(0x101013).alpha(0.40) } }
-    pub fn fill_soft(&self) -> Color { if self.dark { WHITE.alpha(0.11) } else { BLACK.alpha(0.07) } }
-    pub fn line_soft(&self) -> Color { if self.dark { WHITE.alpha(0.13) } else { BLACK.alpha(0.10) } }
+    pub fn ink(&self) -> Color { if self.dark { CREAM } else { INK } }
+    /// The accent colour for letters and signs that stand on the ground itself. On cream amber cannot be read: there it is
+    /// ZEIGARN's violet.
+    pub fn mark(&self) -> Color { let c = crate::widgets::accent(); if !self.dark && c.luminance() > 0.45 { VIOLET } else { c } }
+    pub fn soft(&self) -> Color { if self.dark { MIST.alpha(0.72) } else { INK.alpha(0.64) } }
+    pub fn faint(&self) -> Color { if self.dark { MIST.alpha(0.44) } else { INK.alpha(0.42) } }
+    pub fn fill_soft(&self) -> Color { if self.dark { MIST.alpha(0.105) } else { INK.alpha(0.07) } }
+    pub fn line_soft(&self) -> Color { if self.dark { MIST.alpha(0.12) } else { INK.alpha(0.10) } }
 
     pub fn mouse(&self) -> Vec2 { self.p.from_px(self.s.mouse) }
     /// Where the button went down last.
@@ -340,6 +343,50 @@ impl<'a, 'b> Ui<'a, 'b> {
     pub fn place(&mut self, id: Id, at: f32) { let frame = self.s.frame; self.s.springs.insert(id, (Spring::at(at), frame)); }
     pub fn value(&self, id: Id) -> f32 { self.s.springs.get(&id).map_or(0.0, |e| e.0.value) }
     pub fn kick(&mut self, id: Id, velocity: f32) { if let Some(e) = self.s.springs.get_mut(&id) { e.0.velocity += velocity; self.moving = true; } }
+
+    /// As a panel opens its parts come one after the other: the `n`th a little later, from below and a little smaller. As
+    /// it closes they go in the other order. Ends with `restore`.
+    pub fn arrive(&mut self, n: usize, r: Rect, open: f32) {
+        self.p.save();
+        if self.still || open >= 0.998 { return; }
+        let late = 0.07 * n.min(8) as f32;
+        let k = ((open - late) / (1.0 - late)).clamp(0.0, 1.0);
+        self.p.fade(k);
+        self.p.translate(0.0, (1.0 - k) * 16.0);
+        self.p.zoom(r.center(), 0.93 + 0.07 * k);
+    }
+
+    /// A time or a count whose figures roll on to the next one, each in its own place counted from the end.
+    pub fn rolling(&mut self, key: Id, text: &str, r: Rect, style: &zei_gfx::TextStyle) {
+        let n = text.chars().count();
+        let mut rolls = false;
+        let at: Vec<Option<f32>> = text.chars().enumerate().map(|(i, c)| {
+            let d = c.to_digit(10)? as f32;
+            let k = id((key, n - i));
+            // The short way round: from nine to nought it is one step.
+            let to = self.s.springs.get(&k).map_or(d, |s| { let now = s.0.value; now + (d - now + 5.0).rem_euclid(10.0) - 5.0 });
+            let v = self.spring_from(k, d, to, Feel::new(0.42, 1.0));
+            rolls |= (v - v.round()).abs() > 0.01;
+            Some(v)
+        }).collect();
+        if !rolls { return self.text(text, r, style); }
+        if self.s.listen { let at = self.p.to_px(r).center(); self.words.push((at, text.to_owned())); }
+        let gpu = self.p.gpu().clone();
+        let wide = gpu.caret(text, style, 4000.0, n as u32).0.x;
+        let left = match style.align { zei_gfx::Align::Left => r.x, zei_gfx::Align::Center => r.cx() - wide / 2.0, zei_gfx::Align::Right => r.right() - wide };
+        let one = zei_gfx::TextStyle { align: zei_gfx::Align::Left, ..*style };
+        let step = style.size * 0.86;
+        for (i, (c, v)) in text.chars().zip(at).enumerate() {
+            let cell = rect(left + gpu.caret(text, style, 4000.0, i as u32).0.x, r.y, style.size * 2.0, r.h);
+            let mut b = [0; 4];
+            let Some(v) = v else { self.p.text(c.encode_utf8(&mut b), cell, &one); continue };
+            let (low, part) = (v.floor(), v - v.floor());
+            for (d, up, seen) in [(low, -part, 1.0 - part), (low + 1.0, 1.0 - part, part)] {
+                let c = char::from(b'0' + d.rem_euclid(10.0) as u8 % 10);
+                self.p.text(c.encode_utf8(&mut b), cell.offset(0.0, up * step), &zei_gfx::TextStyle { color: style.color.fade(seen * seen * (3.0 - 2.0 * seen)), ..one });
+            }
+        }
+    }
 
     /// 0..1 for hover and press looks.
     pub fn glow_of(&mut self, id: Id, on: bool) -> f32 { self.spring(id ^ 0x5bd1e995, on as u8 as f32, Feel::QUICK) }

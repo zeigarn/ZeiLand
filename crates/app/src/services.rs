@@ -20,7 +20,7 @@ pub enum News {
     Clip(ClipboardEvent), Shot(ScreenshotEvent), Note(NotificationEvent), File(FilesEvent), Bin(BinState),
     Update(update::Status), Zei(assistant::Event), Night(bool), Quiet(bool), Words(Option<String>),
     /// The pictures in the folder of wallpapers; the folder the user chose, and whether to show the first at once.
-    Walls(String, Arc<[PathBuf]>), WallFolder(PathBuf, bool),
+    Walls(String, Arc<[PathBuf]>), WallFolder(PathBuf, bool), /** What was on the screens before ours; none: somebody chose another picture since. */ WallsBefore(Option<Vec<String>>),
     /// The limits of AI plans in files of this computer; those of one address; what was done on GitHub; what another program says.
     Plans(Vec<zei_brain::limits::Plan>), Plan(String, Option<zei_brain::limits::Plan>), Work(String, Vec<zei_brain::github::Day>), Said(crate::said::Said), Agents(crate::agents::State, bool),
 }
@@ -109,7 +109,7 @@ pub struct Services {
     data: std::path::PathBuf,
     zei: Option<assistant::Link>,
     pub updater: Option<update::Updater>,
-    pub walls: (String, Arc<[PathBuf]>), pub plans: crate::plans::Plans, pub work: crate::github::Work, /** Whether Claude Code tells us something, once asked. */ pub agents: Option<crate::agents::State>,
+    pub walls: (String, Arc<[PathBuf]>), /** Which of ours was put up last: the day? */ pub own_day: Option<bool>, pub plans: crate::plans::Plans, pub work: crate::github::Work, /** Whether Claude Code tells us something, once asked. */ pub agents: Option<crate::agents::State>,
     pub timer: Option<Timer>, /** As it stands on the disk. */ timer_kept: Option<Timer>, pub rung: Option<Instant>,
     /// The microphone key as registered now.
     mic_key: String,
@@ -126,7 +126,7 @@ impl Services {
             power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
             heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
             downloads: None, clipboard: None, clips: Arc::new([]), shots: None, shot: None, planned: None, notes: None, notifications: Arc::new([]), notes_access: Access::Unknown,
-            files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, walls: (String::new(), Arc::new([])), plans: Default::default(), work: Default::default(), agents: None, timer: None, timer_kept: None, rung: None, mic_key: String::new(), password: None,
+            files: None, looking: (String::new(), 0), found: Arc::new([]), news: false, bin: None, bin_state: BinState::default(), data, zei: None, updater: None, own_day: None, walls: (String::new(), Arc::new([])), plans: Default::default(), work: Default::default(), agents: None, timer: None, timer_kept: None, rung: None, mic_key: String::new(), password: None,
         };
         if stage { crate::script::pretend_services(&mut s); return s; }
         s.audio = Some(Audio::start(s.sink(News::Sound)));
@@ -325,6 +325,8 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             if !ok { cx.island.tell(Notice::long("agents", Face::Glyph(icon::WARNING_CIRCLE, ORANGE), tr("Ayar dosyası anlaşılamadı", "The settings file makes no sense to us")).sub(tr("Claude Code'un dosyasına dokunulmadı", "The file of Claude Code was left alone")).seconds(6.0)); }
         }
         News::Walls(f, all) => crate::walls::heard(cx, f, all),
+        News::WallsBefore(Some(b)) => { cx.settings.walls_before = b; cx.save(); }
+        News::WallsBefore(None) => { cx.settings.own_wall = Default::default(); cx.save(); }
         News::WallFolder(f, then_next) => { cx.settings.wall_folder = Some(f.to_string_lossy().into_owned()); cx.save(); if then_next { crate::walls::next(cx); } else { crate::walls::want(cx); } }
         News::Night(ok) => if !ok { cx.services.night = None; },
         News::Quiet(ok) => if !ok { cx.services.quiet = None; },

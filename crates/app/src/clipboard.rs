@@ -164,8 +164,9 @@ impl View for Shelf {
             let r = r.scaled(1.0 - 0.03 * press);
             let dark = ui.dark;
             let mut g = Glass::tile(Shape::new(r, 20.0), dark);
-            if on > 0.01 { g.tint = g.tint.mix(accent().alpha(0.55), on); }
+            if on > 0.01 { let bright = if dark { MIST } else { WHITE }; g.tint = g.tint.mix(bright.alpha(g.tint.a), 0.16 * on); }
             ui.glass(&g);
+            if on > 0.01 { ui.round_line(r.inset(1.0), 19.0, 2.0, accent().alpha(on)); }
             self.card(ui, cx, &item, r, i);
             ui.restore();
             if t.click { self.paste(cx, i, false); }
@@ -180,7 +181,7 @@ impl View for Shelf {
 
 impl Shelf {
     fn card(&self, ui: &mut Ui, cx: &mut Cx, item: &Item, r: Rect, i: usize) {
-        let link = if ui.dark { accent().mix(WHITE, 0.35) } else { rgb(0x0060DF) };
+        let link = if ui.dark { accent().mix(CREAM, 0.35) } else { rgb(0x4B1E9B) };
         let (ink, soft) = (ui.ink(), ui.soft());
         let head = rect(r.x + 12.0, r.y + 9.0, r.w - 24.0, 24.0);
         if let Some(p) = &item.program && let Some(img) = cx.file_icon(&p.to_string_lossy()) { ui.image(&img, Rect::centered(vec2(head.x + 9.0, head.cy()), 18.0, 18.0), 1.0, 0.0); } else { ui.icon(icon::CLIPBOARD_TEXT, vec2(head.x + 9.0, head.cy()), 15.0, soft, Face::IconFill); }
@@ -193,7 +194,7 @@ impl Shelf {
             Kind::Text { text, styled } => {
                 if let Some(c) = colour(text) {
                     ui.round(body, 12.0, c);
-                    ui.text(text.trim(), body, &TextStyle::new(17.0, 640).center().color(if c.luminance() > 0.5 { BLACK } else { WHITE }));
+                    ui.text(text.trim(), body, &TextStyle::new(17.0, 640).center().color(if c.luminance() > 0.5 { BLACK } else { CREAM }));
                     tr("Renk", "Colour").to_owned()
                 } else {
                     let shown: String = text.trim().chars().take(360).collect();

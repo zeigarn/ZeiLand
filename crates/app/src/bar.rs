@@ -18,7 +18,7 @@ fn spot(ui: &mut Ui, key: &str, r: Rect, open: bool) -> Touch {
     let k = id(("bar", key));
     let t = ui.touch(k, rect(r.x, 0.0, r.w, HEIGHT));
     let on = ui.spring(k, if open { 1.0 } else if t.held { 0.8 } else if t.hot { 0.55 } else { 0.0 }, Feel::new(0.18, 1.0));
-    if on > 0.01 { ui.round(rect(r.x, 3.0, r.w, HEIGHT - 6.0), (HEIGHT - 6.0) / 2.0, WHITE.alpha(0.22 * on)); }
+    if on > 0.01 { ui.round(rect(r.x, 3.0, r.w, HEIGHT - 6.0), (HEIGHT - 6.0) / 2.0, CREAM.alpha(0.22 * on)); }
     t
 }
 
@@ -41,7 +41,7 @@ impl View for Bar {
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !cx.settings.bar_glass;
-        let ink = if bright { Ink { main: rgb(0x17171B), shade: WHITE.alpha(0.25) } } else { Ink { main: WHITE, shade: BLACK.alpha(0.38) } };
+        let ink = if bright { Ink { main: INK, shade: CREAM.alpha(0.25) } } else { Ink { main: CREAM, shade: BLACK.alpha(0.38) } };
         // Out of the way when the user wants it so; the highest line of the screen brings it back.
         let busy = ui.inside() || [Panel::Menu, Panel::Control, Panel::Centre].iter().any(|p| cx.open.contains(p));
         if busy || cx.bar_hides() == settings::Hide::Never { self.rest = None; }

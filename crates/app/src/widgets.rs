@@ -4,16 +4,19 @@ use zei_gfx::{Face, Glass, Shape, TextStyle};
 
 use crate::{cx::Cx, host::KeyPress, ui::{Id, Touch, Ui}};
 
-pub const BLUE: Color = rgb(0x0A84FF);
-thread_local! { static ACCENT: std::cell::Cell<Color> = const { std::cell::Cell::new(BLUE) }; }
+/// Blue, green, orange and red stand only where they say something.
+pub const BLUE: Color = rgb(0x4FB4F5);
+thread_local! { static ACCENT: std::cell::Cell<Color> = const { std::cell::Cell::new(AMBER) }; }
 /// The colour of what is chosen, of buttons and of the cursor: the user's own choice.
 pub fn accent() -> Color { ACCENT.get() }
 pub fn set_accent(c: Color) { ACCENT.set(c); }
-pub const ACCENTS: [(Accent, u32); 9] = [(Accent::Blue, 0x0A84FF), (Accent::Purple, 0x9D5CF0), (Accent::Pink, 0xF2468A), (Accent::Red, 0xF24A3D), (Accent::Orange, 0xEE7F16), (Accent::Yellow, 0xCF9A00), (Accent::Green, 0x23A94B), (Accent::Teal, 0x149FB2), (Accent::Graphite, 0x7C7C86)];
+pub const ACCENTS: [(Accent, u32); 10] = [(Accent::Zeigarn, 0xF2A14A), (Accent::Blue, 0x0A84FF), (Accent::Purple, 0x9D5CF0), (Accent::Pink, 0xF2468A), (Accent::Red, 0xF24A3D), (Accent::Orange, 0xEE7F16), (Accent::Yellow, 0xCF9A00), (Accent::Green, 0x23A94B), (Accent::Teal, 0x149FB2), (Accent::Graphite, 0x7C7C86)];
 
-pub const GREEN: Color = rgb(0x30D158);
-pub const ORANGE: Color = rgb(0xFF9F0A);
-pub const RED: Color = rgb(0xFF453A);
+pub const GREEN: Color = rgb(0x33CC7D);
+pub const ORANGE: Color = AMBER;
+pub const RED: Color = rgb(0xFF4B3E);
+/// What is written on a colour: cream on deep ones, ink on bright ones.
+pub fn ink_on(c: Color) -> Color { if c.a > 0.5 && c.luminance() > 0.40 { INK } else { CREAM } }
 
 /// A piece of glass on the desktop that others stand on. `strength` is the user's choice of how much it covers.
 pub fn panel_glass(ui: &Ui, cx: &Cx, r: Rect, radius: f32) -> Glass {
@@ -39,8 +42,8 @@ pub fn round_button(ui: &mut Ui, key: Id, at: Vec2, radius: f32, glyph: char, fa
     let k = 1.0 - 0.08 * press;
     let back = on.unwrap_or(ui.fill_soft().fade(1.0 + 0.8 * hot));
     ui.circle(at, radius * k, back);
-    if on.is_some() && hot > 0.0 { ui.circle(at, radius * k, WHITE.alpha(0.10 * hot)); }
-    let ink = if on.is_some() { WHITE } else { ui.ink() };
+    if on.is_some() && hot > 0.0 { ui.circle(at, radius * k, CREAM.alpha(0.14 * hot)); }
+    let ink = on.map_or(ui.ink(), ink_on);
     ui.icon(glyph, at, radius * 1.02 * k, ink, face);
     t
 }
@@ -60,9 +63,9 @@ pub fn text_button(ui: &mut Ui, key: Id, r: Rect, text: &str, color: Option<Colo
     let hot = ui.glow_of(key, t.hot || t.held);
     let press = ui.spring(key ^ 1, t.held as u8 as f32, Feel::QUICK);
     let r2 = r.scaled(1.0 - 0.03 * press);
-    let back = match color { Some(c) => c.mix(WHITE, 0.10 * hot), None => ui.fill_soft().fade(1.0 + 0.9 * hot) };
+    let back = match color { Some(c) => c.mix(CREAM, 0.14 * hot), None => ui.fill_soft().fade(1.0 + 0.9 * hot) };
     ui.round(r2, r2.h / 2.0, back);
-    let ink = if color.is_some() { WHITE } else { ui.ink() };
+    let ink = color.map_or(ui.ink(), ink_on);
     ui.text(text, r2.inset_xy(8.0, 0.0), &TextStyle::new(13.0, 600).color(ink).center());
     t
 }
@@ -74,9 +77,9 @@ pub fn switch(ui: &mut Ui, key: Id, at: Vec2, on: bool) -> bool {
     let k = ui.spring(key, on as u8 as f32, Feel::new(0.26, 0.85));
     let press = ui.spring(key ^ 1, t.held as u8 as f32, Feel::QUICK);
     let off = ui.fill_soft().fade(1.9);
-    ui.round(r, 13.0, off.mix(GREEN, k.clamp(0.0, 1.0)));
+    ui.round(r, 13.0, off.mix(accent(), k.clamp(0.0, 1.0)));
     let w = 22.0 + 4.0 * press;
-    ui.round(rect(lerp(r.x + 2.0, r.right() - 2.0 - w, k), r.y + 2.0, w, 22.0), 11.0, WHITE);
+    ui.round(rect(lerp(r.x + 2.0, r.right() - 2.0 - w, k), r.y + 2.0, w, 22.0), 11.0, CREAM);
     t.click
 }
 
@@ -90,11 +93,13 @@ pub fn slider(ui: &mut Ui, cx: &Cx, key: Id, r: Rect, value: f32, glyph: char, o
     let r = r.inset_xy(-2.0 * grow, -1.5 * grow);
     if own_glass { let g = tile_glass(ui, cx, r, r.h / 2.0); ui.glass(&g); } else { let c = ui.fill_soft(); ui.round(r, r.h / 2.0, c); }
     ui.clip_round(r, r.h / 2.0);
-    let fill = if ui.dark { WHITE.alpha(0.92) } else { WHITE.alpha(0.95) };
-    ui.fill(rect(r.x, r.y, r.w * shown, r.h), fill);
+    let fill = if ui.dark { CREAM.alpha(0.94) } else { WHITE.alpha(0.95) };
+    // It ends round, as the bar does; near nothing it goes out to the left.
+    let w = r.w * shown;
+    if w > 0.5 { ui.round(rect(r.x + (w - r.h).min(0.0), r.y, w.max(r.h), r.h), r.h / 2.0, fill); }
     ui.unclip_round();
     let at = vec2(r.x + r.h / 2.0 + 2.0, r.cy());
-    let ink = if shown * r.w > r.h * 0.62 { rgb(0x3A3A40) } else { ui.ink() };
+    let ink = if shown * r.w > r.h * 0.62 { INK.mix(VIOLET, 0.35) } else { ui.ink() };
     ui.icon(glyph, at, r.h * 0.46, ink, Face::IconFill);
     let to = ui.slides(key, value);
     if t.held { return Some(now); }
@@ -221,7 +226,7 @@ impl Field {
         ui.text(&text, rect(r.x, r.y - self.scroll, r.w, 4000.0), style);
         if focused {
             let ms = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() % 1060;
-            if ms < 530 { ui.round(rect(r.x + at.x - 0.9, r.y + at.y - self.scroll + 1.0, 1.8, tall - 2.0), 0.9, accent()); }
+            if ms < 530 { let c = ui.mark(); ui.round(rect(r.x + at.x - 0.9, r.y + at.y - self.scroll + 1.0, 1.8, tall - 2.0), 0.9, c); }
             cx.redraw_in((530 - ms % 530) as u64);
         }
         ui.unclip();
@@ -251,7 +256,7 @@ impl Field {
         if focused {
             let x = ui.spring(key ^ 7, caret, Feel::new(0.08, 1.0));
             let ms = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() % 1060;
-            if ms < 530 || ui.moving { ui.round(rect(r.x + x - self.scroll, r.cy() - line / 2.0, 1.8, line), 0.9, accent()); }
+            if ms < 530 || ui.moving { let c = ui.mark(); ui.round(rect(r.x + x - self.scroll, r.cy() - line / 2.0, 1.8, line), 0.9, c); }
             cx.redraw_in((530 - ms % 530) as u64);
         }
         ui.unclip();

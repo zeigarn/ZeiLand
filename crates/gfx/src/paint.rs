@@ -360,6 +360,8 @@ impl Painter<'_> {
 }
 
 impl Gpu {
+    /// One plain face for everything, or our own letters.
+    pub fn plain_letters(&self, plain: bool) { self.0.fonts.borrow_mut().set_plain(plain); }
     /// Where the cursor stands before the letter `at` (counted as Windows counts, in UTF-16): its top and its height.
     pub fn caret(&self, text: &str, style: &TextStyle, width: f32, at: u32) -> (Vec2, f32) {
         let style = TextStyle { align: Align::Left, ..*style };

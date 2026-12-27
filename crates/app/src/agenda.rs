@@ -225,7 +225,7 @@ pub fn add_line(cx: &mut Cx, line: &str) {
     cx.island.tell(Notice::long("added", Face::Glyph(icon::CHECK_CIRCLE, GREEN), title).sub(format!("{} {when}", tr("Eklendi ·", "Added ·"))));
 }
 
-pub fn colour(from: usize) -> zei_core::Color { [ORANGE, BLUE, zei_core::rgb(0xBF5AF2), GREEN, zei_core::rgb(0xFF375F), zei_core::rgb(0x64D2FF)][from % 6] }
+pub fn colour(from: usize) -> zei_core::Color { [ORANGE, BLUE, zei_core::rgb(0xA98BE0), GREEN, zei_core::rgb(0xFE809B), zei_core::rgb(0x17C7C2)][from % 6] }
 
 pub fn sky(code: u8, day: bool) -> char {
     match weather::icon(code, day) {

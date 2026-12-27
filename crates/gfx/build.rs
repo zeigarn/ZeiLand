@@ -33,12 +33,18 @@ fn bytes(blob: *mut *mut Blob) -> Vec<u8> {
 fn main() {
     println!("cargo:rerun-if-changed=shaders");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../assets/fonts");
     let compile: Compile = unsafe {
         let module = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
         assert!(!module.is_null(), "d3dcompiler_47.dll is missing");
         std::mem::transmute(GetProcAddress(module, c"D3DCompile".as_ptr()))
     };
     let out = env::var("OUT_DIR").unwrap();
+    // All four of our own letters or none: in this order, which `font.rs` counts on.
+    let fonts = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../assets/fonts");
+    let own = ["Zeigarn-Light", "Zeigarn-Bold", "ZeigarnText-Regular", "ZeigarnText-Semibold"].map(|n| fonts.join(n).with_extension("ttf"));
+    let list: String = if own.iter().all(|p| p.exists()) { own.iter().map(|p| format!("include_bytes!({:?}), ", p.display().to_string())).collect() } else { String::new() };
+    fs::write(Path::new(&out).join("own.rs"), format!("pub const FONTS: &[&[u8]] = &[{list}];\n")).unwrap();
     for (file, entry, target) in [
         ("glass.hlsl", "vs", "vs_5_0"), ("glass.hlsl", "ps", "ps_5_0"),
         ("blur.hlsl", "vs", "vs_5_0"), ("blur.hlsl", "down", "ps_5_0"), ("blur.hlsl", "gauss", "ps_5_0"),

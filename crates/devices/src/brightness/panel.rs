@@ -98,6 +98,7 @@ mod tests {
     fn asks_wmi_the_right_way() {
         // Read-only, and as far as a PC without a panel gets: the same way of reading, on a class every monitor has,
         // and a request the method's own definition accepts.
+        crate::sys::keep_com();
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let panels = Panels::open().unwrap();
         for monitor in panels.all("WmiMonitorID").unwrap_or_default() { assert!(!BSTR::try_from(&get(&monitor, "InstanceName").unwrap()).unwrap().is_empty()); }

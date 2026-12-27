@@ -52,7 +52,7 @@ impl View for Welcome {
         let at = vec2(all.cx(), all.y + 118.0);
         let dark = ui.dark;
         let black = self.page != 1;
-        ui.glass(&Glass { tint: if black { rgb(0x08080A).alpha(0.88) } else { WHITE.alpha(0.16) }, ..Glass::panel(Shape::new(Rect::centered(at, w, h), radius), dark) });
+        ui.glass(&Glass { tint: if black { rgb(0x080412).alpha(0.90) } else { CREAM.alpha(0.16) }, ..Glass::panel(Shape::new(Rect::centered(at, w, h), radius), dark) });
         for i in 0..4 {
             let a = ui.spring(id(("form", i)), (i == self.page) as u8 as f32, Feel::new(0.3, 1.0)).clamp(0.0, 1.0);
             if a < 0.01 { continue; }
@@ -86,8 +86,8 @@ impl View for Welcome {
         ui.save();
         ui.fade(come);
         ui.translate(0.0, 12.0 * (1.0 - come));
-        ui.text(title, rect(all.x, all.y + 206.0, all.w, 40.0), &TextStyle::new(28.0, 720).color(ink).center());
-        if !text.is_empty() { ui.text(text, rect(all.x + 70.0, all.y + 256.0, all.w - 140.0, 100.0), &TextStyle::new(15.0, 480).lines(4).color(soft).center()); }
+        ui.text(title, rect(all.x, all.y + 206.0, all.w, 40.0), &TextStyle::new(32.0, 700).own().color(ink).center());
+        if !text.is_empty() { ui.text(text, rect(all.x + 48.0, all.y + 256.0, all.w - 96.0, 100.0), &TextStyle::new(15.0, 480).lines(4).color(soft).center()); }
         if self.page == 3 {
             let mut r = rect(all.x + 50.0, all.y + 252.0, all.w - 100.0, 210.0);
             let old = cx.settings.clone();

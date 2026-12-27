@@ -1,0 +1,22 @@
+ZEIGARN TYPEFACES
+Zeigarn Bold, Zeigarn Light, Zeigarn Text Regular, Zeigarn Text Semibold
+Copyright (c) 2026 zeigarn (zeigarn.com). All rights reserved.
+
+These font files are NOT covered by the licence of the project they are
+shipped with, nor by the MIT or any other open source licence.
+
+You may:
+- use them as an unchanged part of the official ZeiLand app and of builds of
+  the unchanged ZeiLand source for your own use.
+
+You may not, without written permission:
+- use them in any other app, site, video, print or product;
+- sell or share them on their own or as part of another package;
+- change them, convert them or make other fonts from them;
+- ship them in a changed version (fork) of ZeiLand: take them out and use
+  another font, for example Inter.
+
+The name "zeigarn", the Z door, the glasses and the ZeiLand name and icon are
+not licensed either.
+
+The fonts are provided "as is", without warranty of any kind.

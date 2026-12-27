@@ -2,7 +2,7 @@
 use std::{
     collections::VecDeque,
     ffi::c_void,
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, Once},
     time::{Duration, Instant},
 };
 
@@ -11,6 +11,7 @@ use windows::{
         Devices::DeviceAndDriverInstallation::*,
         Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE},
         System::{
+            Com::CoIncrementMTAUsage,
             Power::{DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, POWERBROADCAST_SETTING, PowerSettingRegisterNotification, PowerSettingUnregisterNotification},
             Threading::{CreateEventW, SetEvent},
         },
@@ -19,7 +20,15 @@ use windows::{
     core::{GUID, PCWSTR},
 };
 
+/// Keeps COM's shared apartment open for as long as the program runs. Windows closes it with the last thread that asked
+/// for it by name, also under the feet of those that merely use it, as every call to WinRT does: a crash, but a rare one.
+pub fn keep_com() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| { let _ = unsafe { CoIncrementMTAUsage() }; });
+}
+
 pub fn thread(name: &str, work: impl FnOnce() + Send + 'static) {
+    keep_com();
     std::thread::Builder::new().name(format!("devices: {name}")).spawn(work).expect("no thread left");
 }
 

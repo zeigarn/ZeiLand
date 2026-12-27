@@ -226,7 +226,7 @@ impl View for LookView {
                 if list.is_empty() { ui.text(tr("Boş", "Empty"), view, &TextStyle::new(13.0, 520).color(soft).center()); }
                 for (i, e) in list.iter().enumerate().skip(first).take(n) {
                     let r = rect(view.x + 14.0, view.y + 4.0 + i as f32 * 30.0 - y, view.w - 28.0, 30.0);
-                    ui.icon(if e.folder { icon::FOLDER } else { icon::FILE }, vec2(r.x + 10.0, r.cy()), 17.0, if e.folder { accent() } else { soft }, Face::IconFill);
+                    ui.icon(if e.folder { icon::FOLDER } else { icon::FILE }, vec2(r.x + 10.0, r.cy()), 17.0, if e.folder { ui.mark() } else { soft }, Face::IconFill);
                     ui.text(&e.name, rect(r.x + 28.0, r.y, r.w - 120.0, r.h), &TextStyle::new(13.0, 500).color(ink));
                     if !e.folder { ui.text(&files::bytes(e.size, !crate::english()), rect(r.right() - 90.0, r.y, 90.0, r.h), &TextStyle::new(12.0, 480).tabular().color(soft).right()); }
                 }

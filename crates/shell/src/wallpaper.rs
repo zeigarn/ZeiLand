@@ -50,8 +50,11 @@ pub fn read(screen: &Screen) -> Result<Wallpaper> {
 pub fn set(screen: &Screen, picture: &std::path::Path) -> Result<()> {
     unsafe {
         let desktop: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
-        for i in 0..desktop.GetMonitorDevicePathCount()? {
+        // On an only screen it is set for all: then Windows keeps the name of the picture, not that of its own copy.
+        let screens = desktop.GetMonitorDevicePathCount()?;
+        for i in 0..screens {
             let id = HSTRING::from(take(desktop.GetMonitorDevicePathAt(i)?));
+            if screens == 1 { return desktop.SetWallpaper(None, &HSTRING::from(picture)); }
             if desktop.GetMonitorRECT(&id).is_ok_and(|r| to_rect(r) == screen.area) { return desktop.SetWallpaper(&id, &HSTRING::from(picture)); }
         }
         Err(::windows::core::Error::empty())

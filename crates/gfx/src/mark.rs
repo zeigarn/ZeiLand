@@ -6,6 +6,7 @@ use zei_core::*;
 
 use crate::{Painter, Seg};
 
+/// The cream of the sign, a little paler than that of the letters.
 pub const CREAM: Color = rgb(0xF3F0E8);
 pub const LIGHT: Color = rgb(0xFF9424);
 /// What the light gives to the cream beside it.
@@ -47,12 +48,21 @@ impl Painter<'_> {
         let line = (r.w / 90.0).clamp(0.5, 3.0);
         self.squircle_gradient(r.inset(line), radius - line, rgb(0x212228), rgb(0x0C0D10));
     }
+    /// The same in the violet of the night, lit from the upper left: under the signs in dock and lists.
+    pub fn night_tile(&mut self, r: Rect) {
+        let radius = r.w * 0.225;
+        self.squircle_gradient(r, radius, rgb(0x5B4B83), rgb(0x261B42));
+        let line = (r.w / 90.0).clamp(0.5, 3.0);
+        let inner = r.inset(line);
+        self.squircle_gradient(inner, radius - line, rgb(0x33244F), rgb(0x150D27));
+        self.glow(vec2(r.x + r.w * 0.16, r.y + r.h * 0.06), r.w * 0.85, rgb(0x8A6FC8).alpha(0.22), inner, radius - line);
+    }
 
     fn lamp(&mut self, at: Vec2, reach: f32, strength: f32, tile: Rect) { let line = (tile.w / 90.0).clamp(0.5, 3.0); self.glow(at, reach, LIGHT.alpha(strength), tile.inset(line), tile.w * 0.225 - line); }
 
     /// A page or a kind of thing: its sign in its own colour on the same ground.
     pub fn tile_of(&mut self, r: Rect, glyph: char, c: Color) {
-        self.dark_tile(r);
+        self.night_tile(r);
         // What is dark itself would not be seen on it, and a deep blue only just.
         let seen = 0.30 * c.r + 0.59 * c.g + 0.11 * c.b;
         let c = if c.r.max(c.g).max(c.b) < 0.4 { CREAM } else { c.mix(rgb(0xFFFFFF), ((0.55 - seen) * 1.1).clamp(0.0, 0.35)) };
@@ -62,7 +72,7 @@ impl Painter<'_> {
     /// The program's own things in the dock: apps, settings, downloads, the bin empty and full. False: not one of them.
     pub fn own_sign(&mut self, which: &str, r: Rect) -> bool {
         if !matches!(which, "apps" | "settings" | "downloads" | "bin" | "bin-full") { return false; }
-        self.dark_tile(r);
+        self.night_tile(r);
         let (c, half) = (r.center(), r.w / 2.0);
         let at = |x: f32, y: f32| vec2(c.x + x * half, c.y + y * half);
         let w = 0.165 * half;
@@ -91,7 +101,7 @@ impl Painter<'_> {
                 let low = if full { -0.06 } else { -0.20 };
                 let _ = self.path(&[Seg::Move(at(-0.33, low)), Seg::Line(at(-0.255, 0.50)), Seg::Line(at(0.255, 0.50)), Seg::Line(at(0.33, low))], true, None, CREAM);
                 let _ = self.path(&[Seg::Move(at(-0.33, low)), Seg::Line(at(-0.255, 0.50)), Seg::Line(at(0.255, 0.50)), Seg::Line(at(0.33, low))], true, Some(0.10 * half), CREAM);
-                for x in [-0.12f32, 0.12] { self.line(at(x * 1.04, low + 0.17), at(x * 0.90, 0.37), 0.062 * half, rgb(0x17181C)); }
+                for x in [-0.12f32, 0.12] { self.line(at(x * 1.04, low + 0.17), at(x * 0.90, 0.37), 0.062 * half, rgb(0x20163A)); }
                 if full { self.line(at(-0.40, -0.44), at(0.30, -0.62), 0.135 * half, CREAM); }
                 else { self.line(at(-0.42, -0.42), at(0.42, -0.42), 0.135 * half, CREAM); self.line(at(-0.10, -0.555), at(0.10, -0.555), 0.10 * half, CREAM); }
             }

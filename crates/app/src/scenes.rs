@@ -117,7 +117,7 @@ pub fn look(cx: &mut Cx, tell: bool) {
     for (i, was) in was.into_iter().enumerate().filter(|w| w.1 != cx.scenes.on[w.0]) {
         let Some(s) = cx.settings.scenes.get(i) else { continue };
         let title = if crate::english() { format!("{} {}", name(s.kind), if was { "off" } else { "on" }) } else { format!("{} modu {}", name(s.kind), if was { "kapandı" } else { "açıldı" }) };
-        let c = if was { zei_core::WHITE.alpha(0.6) } else { color(s.kind) };
+        let c = if was { zei_core::CREAM.alpha(0.6) } else { color(s.kind) };
         cx.island.tell(Notice::short("scene", Face::Glyph(glyph(s.kind), c), title).seconds(2.4));
     }
 }

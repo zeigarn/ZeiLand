@@ -147,7 +147,7 @@ impl View for Launcher {
         let mut inner = rect(field.x + 54.0, field.y, field.w - 74.0, field.h);
         if self.mode != Mode::All {
             let name = modes.iter().find(|m| m.0 == self.mode).map_or("", |m| m.2);
-            let st = TextStyle::new(13.0, 600).color(WHITE).center();
+            let st = TextStyle::new(13.0, 600).color(CREAM).center();
             let w = ui.measure(name, &st).x + 20.0;
             let chip = rect(inner.x, field.cy() - 13.0, w, 26.0);
             ui.round(chip, 13.0, accent());

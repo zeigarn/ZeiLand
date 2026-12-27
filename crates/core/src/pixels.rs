@@ -102,13 +102,29 @@ fn squircle(x: f32, y: f32, n: f32) -> (f32, f32) {
     ((0.5 - d).clamp(0.0, 1.0), -d)
 }
 
-/// Turns any program's icon into a tile of one shape, as Apple does since 2025: an icon that is a filled square already
-/// fills the tile; anything else stands, a little smaller, on a light or dark plate that suits it.
-pub fn tile(icon: &Pixels, n: u32) -> Pixels {
-    let mut out = Pixels::new(n, n);
-    let Some((x0, y0, x1, y1)) = icon.content() else { return out };
-    let (w, h) = ((x1 - x0) as f32, (y1 - y0) as f32);
+/// How the icons of programs are dressed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dress {
+    /// Each on a ground of its own colour, soft and dark: one family, whatever a program brought along.
+    Own,
+    /// On a white plate, or a dark one under a white drawing.
+    Light,
+    /// All in this one colour.
+    One(Color),
+}
 
+/// What an icon is made of.
+struct Kind {
+    /// The square its drawing takes, in its own pixels.
+    x: f32, y: f32, side: f32,
+    /// A filled square, and the colour of its edge.
+    full: Option<[f32; 3]>,
+    light: f32,
+}
+
+fn study(icon: &Pixels) -> Option<Kind> {
+    let (x0, y0, x1, y1) = icon.content()?;
+    let (w, h) = ((x1 - x0) as f32, (y1 - y0) as f32);
     // How full the drawing's own square is, corners left out, and what its edges look like.
     let side = w.max(h);
     let (ox, oy) = (x0 as f32 - (side - w) / 2.0, y0 as f32 - (side - h) / 2.0);
@@ -124,40 +140,136 @@ pub fn tile(icon: &Pixels, n: u32) -> Pixels {
         if p[3] > 200.0 { solid += 1; }
         if p[3] > 60.0 {
             let k = 255.0 / p[3];
-            light += (p[2] * 0.2126 + p[1] * 0.7152 + p[0] * 0.0722) * k / 255.0 * p[3];
+            light += luma([p[0] * k, p[1] * k, p[2] * k]) / 255.0 * p[3];
             sum += p[3];
             if depth < 4.0 && p[3] > 200.0 { for c in 0..3 { border.0[c] += p[c] * k; } border.1 += 1.0; }
         }
     } }
-    let full = solid as f32 / inside.max(1) as f32 > 0.93 && (w / h - 1.0).abs() < 0.08;
-    let light = if sum > 0.0 { light / sum } else { 0.0 };
+    let full = solid as f32 / inside.max(1) as f32 > 0.93 && (w / h - 1.0).abs() < 0.08 && border.1 > 0.0;
+    Some(Kind { x: ox, y: oy, side, full: full.then(|| border.0.map(|c| c / border.1)), light: if sum > 0.0 { light / sum } else { 0.0 } })
+}
 
-    // The plate: the icon's own edge colour under a filled square (its corners may be cut), else white or near black.
-    let (top, bottom) = if full && border.1 > 0.0 {
-        let c = [border.0[0] / border.1, border.0[1] / border.1, border.0[2] / border.1];
-        (c, c)
-    } else if light > 0.86 { ([64.0, 62.0, 61.0], [34.0, 32.0, 32.0]) } else { ([255.0, 255.0, 255.0], [238.0, 233.0, 232.0]) };
-    let scale = if full { 1.0 } else { 0.74 };
-    let k = side / (n as f32 * scale);
+/// Of blue, green, red.
+fn luma(c: [f32; 3]) -> f32 { c[2] * 0.2126 + c[1] * 0.7152 + c[0] * 0.0722 }
+fn bgr(c: Color) -> [f32; 3] { [c.b * 255.0, c.g * 255.0, c.r * 255.0] }
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) }
+
+/// Turns any program's icon into a tile of one shape. Nothing here knows a program by name: what is done follows from
+/// the picture alone, so it comes out the same on every computer.
+pub fn tile(icon: &Pixels, n: u32, dress: Dress) -> Pixels {
+    let mut out = Pixels::new(n, n);
+    let Some(kind) = study(icon) else { return out };
+    let lead = icon.lead();
+    // A square of white, grey or black is only a ground; the drawing on it can stand on ours. A coloured one is the
+    // program's own face and stays.
+    let plain = kind.full.filter(|c| { let (max, min) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2])); max - min < 26.0 && (min > 205.0 || max < 74.0) });
+    let loose = kind.full.is_none();
+    let base = bgr(NIGHT_TILE);
+    // Dark yellow is olive and looks dirty: a ground like that goes over to amber.
+    let own = bgr(lead.map_or(rgb(0x6A55A8), |c| { let (h, s, v) = c.hsv(); if (0.085..0.21).contains(&h) { Color::from_hsv(0.085 + (h - 0.085) * 0.12, s, v) } else { c } }));
+    // The ground, above and below.
+    let (top, bottom) = match (dress, kind.full) {
+        (Dress::Light, Some(c)) => (c, c),
+        (Dress::Light, None) if kind.light > 0.86 => ([64.0, 62.0, 61.0], [34.0, 32.0, 32.0]),
+        (Dress::Light, None) => ([255.0; 3], [238.0, 233.0, 232.0]),
+        (Dress::Own, Some(c)) if plain.is_none() => (mix3(c, [255.0; 3], 0.05), mix3(c, [0.0; 3], 0.22)),
+        (Dress::Own, _) => (mix3(base, own, 0.42), mix3(base, own, 0.15)),
+        (Dress::One(c), _) => (mix3(base, bgr(c), 0.26), mix3(base, bgr(c), 0.08)),
+    };
+    // Black on dark cannot be seen: a drawing without colours is turned round, a dark coloured one is lit. One with a
+    // bright edge is seen as it is.
+    let dark = !matches!(dress, Dress::Light) && (loose || plain.is_some_and(|c| c[0] > 128.0)) && { let (inside, edge) = brightness(icon, &kind, plain); inside < 0.36 && edge < 0.42 };
+    let scale = if kind.full.is_some() { 1.0 } else if matches!(dress, Dress::Light) { 0.74 } else { 0.72 };
+    let k = kind.side / (n as f32 * scale);
     let margin = n as f32 * (1.0 - scale) / 2.0;
+    let half = n as f32 / 2.0;
     for y in 0..n { for x in 0..n {
         let (cover, depth) = squircle(x as f32 + 0.5, y as f32 + 0.5, n as f32);
         if cover <= 0.0 { continue; }
         let t = y as f32 / n as f32;
-        let (sx, sy) = (ox + (x as f32 - margin) * k, oy + (y as f32 - margin) * k);
-        let p = icon.sample(sx, sy, sx + k, sy + k);
-        // A fine light line inside the rim, brighter at the top, as if the tile were a thin piece of glass.
-        let rim = (1.0 - (depth / (n as f32 * 0.016) - 0.5).abs()).clamp(0.0, 1.0) * (0.34 - 0.24 * t);
+        let (sx, sy) = (kind.x + (x as f32 - margin) * k, kind.y + (y as f32 - margin) * k);
+        let mut p = icon.sample(sx, sy, sx + k, sy + k);
+        if !matches!(dress, Dress::Light) {
+            if let Some(ground) = plain {
+                // Such squares often have a line around them; it goes with the ground.
+                let k = (depth / (n as f32 * 0.03) - 0.6).clamp(0.0, 1.0);
+                p = lift(p, ground).map(|v| v * k);
+            }
+            else if let (Dress::One(_), Some(ground)) = (dress, kind.full) { p = apart(p, ground); }
+            if let Dress::One(c) = dress {
+                // How bright it is becomes how much of the colour it takes.
+                let l = if p[3] > 1.0 { luma([p[0], p[1], p[2]]) / p[3] } else { 0.0 };
+                let l = if dark { 1.0 - l * 0.55 } else { 0.42 + 0.58 * l };
+                let ink = mix3(bgr(c), [255.0; 3], 0.10 + 0.25 * l);
+                p = [ink[0] * l * p[3] / 255.0, ink[1] * l * p[3] / 255.0, ink[2] * l * p[3] / 255.0, p[3] * (0.25 + 0.75 * l)];
+            } else if dark {
+                if lead.is_none() { for c in 0..3 { p[c] = (p[3] - p[c]) * [0.86, 0.94, 0.97][c]; } } else { for c in 0..3 { p[c] += (p[3] - p[c]) * 0.26; } }
+            }
+        }
+        // One light, from the upper left: on the ground, and as a fine line on the rim that looks at it.
+        let (dx, dy) = ((x as f32 + 0.5 - half) / half, (y as f32 + 0.5 - half) / half);
+        let long = (dx * dx + dy * dy).sqrt().max(1e-3);
+        let facing = ((-0.55 * dx - 0.835 * dy) / long).max(0.0);
+        let rim = (1.0 - (depth / (n as f32 * 0.014) - 0.5).abs()).clamp(0.0, 1.0) * if matches!(dress, Dress::Light) { 0.34 - 0.24 * t } else { 0.05 + 0.30 * facing * facing };
+        let glow = if matches!(dress, Dress::Light) { 0.0 } else { let (a, b) = (dx + 0.62, dy + 0.86); 0.16 * (-(a * a + b * b) * 1.1).exp() };
         let mut q = [0u8; 4];
         for c in 0..3 {
-            let base = top[c] + (bottom[c] - top[c]) * t;
-            let v = p[c] + base * (1.0 - p[3] / 255.0);
+            let g = top[c] + (bottom[c] - top[c]) * t;
+            let g = g + ((if loose || plain.is_some() { own[c] } else { 255.0 }) - g).max(0.0) * glow;
+            let mut v = p[c] + g * (1.0 - p[3] / 255.0);
+            // The program's own coloured square: calmer, and in the same light as the others.
+            if dress == Dress::Own && kind.full.is_some() && plain.is_none() { v *= 0.93 - 0.11 * (0.55 * dx + 0.835 * dy); }
             q[c] = ((v + (255.0 - v) * rim) * cover).clamp(0.0, 255.0) as u8;
         }
         q[3] = (cover * 255.0) as u8;
         out.set(x, y, q);
     } }
     out
+}
+
+/// The darkest of the grounds in the dock.
+const NIGHT_TILE: Color = rgb(0x120C20);
+
+/// Takes a white, grey or black ground out from under a drawing: what differs from it stays, with its edges soft.
+fn lift(p: [f32; 4], ground: [f32; 3]) -> [f32; 4] {
+    if p[3] < 1.0 { return [0.0; 4]; }
+    let c: [f32; 3] = std::array::from_fn(|i| p[i] * 255.0 / p[3]);
+    let a = (0..3).map(|i| if c[i] > ground[i] { (c[i] - ground[i]) / (255.0 - ground[i]).max(1.0) } else { (ground[i] - c[i]) / ground[i].max(1.0) }).fold(0f32, f32::max);
+    // The ground itself is never quite one colour.
+    let a = ((a - 0.05) / 0.95).clamp(0.0, 1.0) * p[3] / 255.0;
+    if a <= 0.0 { return [0.0; 4]; }
+    let k = p[3] / 255.0;
+    let v: [f32; 3] = std::array::from_fn(|i| ((c[i] * k - ground[i] * (k - a)) / a).clamp(0.0, 255.0) * a);
+    [v[0], v[1], v[2], a * 255.0]
+}
+/// The same for a coloured ground, for icons of one colour: only how far a point is from the ground counts.
+fn apart(p: [f32; 4], ground: [f32; 3]) -> [f32; 4] {
+    if p[3] < 1.0 { return [0.0; 4]; }
+    let c: [f32; 3] = std::array::from_fn(|i| p[i] * 255.0 / p[3]);
+    let far = (0..3).map(|i| (c[i] - ground[i]).abs()).fold(0f32, f32::max) / 255.0;
+    let a = ((far - 0.10) / 0.45).clamp(0.0, 1.0) * p[3];
+    [c[0] * a / 255.0, c[1] * a / 255.0, c[2] * a / 255.0, a]
+}
+/// How bright the drawing itself is, without a plain ground: all of it, and where it ends. A strong red is bright, whatever
+/// the eye makes of its weight.
+fn brightness(icon: &Pixels, kind: &Kind, plain: Option<[f32; 3]>) -> (f32, f32) {
+    const G: usize = 48;
+    let all: Vec<[f32; 4]> = (0..G * G).map(|i| {
+        let (x, y) = (kind.x + ((i % G) as f32 + 0.5) / G as f32 * kind.side, kind.y + ((i / G) as f32 + 0.5) / G as f32 * kind.side);
+        let p = icon.sample(x - 0.5, y - 0.5, x + 0.5, y + 0.5);
+        plain.map_or(p, |g| lift(p, g))
+    }).collect();
+    let there = |x: i32, y: i32| (0..G as i32).contains(&x) && (0..G as i32).contains(&y) && all[y as usize * G + x as usize][3] > 128.0;
+    let (mut inside, mut edge) = ((0f32, 0f32), (0f32, 0f32));
+    for (i, p) in all.iter().enumerate() {
+        if p[3] < 128.0 { continue; }
+        let (x, y) = ((i % G) as i32, (i / G) as i32);
+        let v = p[0].max(p[1]).max(p[2]);
+        inside = (inside.0 + v, inside.1 + p[3]);
+        if !(there(x - 1, y) && there(x + 1, y) && there(x, y - 1) && there(x, y + 1)) { edge = (edge.0 + v, edge.1 + p[3]); }
+    }
+    let of = |s: (f32, f32)| if s.1 > 0.0 { s.0 / s.1 } else { 1.0 };
+    (of(inside), of(edge))
 }
 
 #[cfg(test)]
@@ -183,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_square_icon_fills_the_tile() {
-        let t = tile(&filled(64, 64, |_, _| [200, 80, 20, 255]), 128);
+        let t = tile(&filled(64, 64, |_, _| [200, 80, 20, 255]), 128, Dress::Light);
         assert_eq!(t.at(0, 0)[3], 0, "corners are cut");
         assert_eq!(t.at(64, 64), [200, 80, 20, 255]);
         assert_eq!(t.at(8, 64), [200, 80, 20, 255]);
@@ -192,10 +304,10 @@ mod tests {
     #[test]
     fn a_loose_icon_gets_a_plate_that_shows_it() {
         let dot = |c: [u8; 4]| filled(64, 64, move |x, y| if (x as i32 - 32).pow(2) + (y as i32 - 32).pow(2) < 400 { c } else { [0; 4] });
-        assert!(tile(&dot([30, 30, 220, 255]), 128).at(8, 64)[0] > 200, "a coloured one stands on white");
-        assert!(tile(&dot([255, 255, 255, 255]), 128).at(8, 64)[0] < 80, "a white one on dark");
+        assert!(tile(&dot([30, 30, 220, 255]), 128, Dress::Light).at(8, 64)[0] > 200, "a coloured one stands on white");
+        assert!(tile(&dot([255, 255, 255, 255]), 128, Dress::Light).at(8, 64)[0] < 80, "a white one on dark");
     }
 
     #[test]
-    fn nothing_stays_nothing() { assert!(tile(&Pixels::new(16, 16), 32).data.iter().all(|v| *v == 0)); }
+    fn nothing_stays_nothing() { assert!(tile(&Pixels::new(16, 16), 32, Dress::Own).data.iter().all(|v| *v == 0)); }
 }

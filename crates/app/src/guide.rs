@@ -10,7 +10,11 @@ const COLUMN: f32 = 340.0;
 const LINE: f32 = 32.0;
 
 #[derive(Default)]
-pub struct Guide { groups: Vec<Vec<(String, &'static str)>> }
+pub struct Guide {
+    groups: Vec<Vec<(String, &'static str)>>,
+    /// Whether the key was down when it came: then it goes with the key, even if nobody tells of its release.
+    held: Option<bool>,
+}
 
 impl View for Guide {
     fn area(&mut self, cx: &mut Cx, screen: &Screen, _: At) -> Rect {
@@ -31,13 +35,16 @@ impl View for Guide {
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
         let all = room.all().inset(SIDE);
         ui.zoom(all.center(), 0.95 + 0.05 * room.open);
+        if *self.held.get_or_insert_with(zei_shell::keys::win_down) {
+            if zei_shell::keys::win_down() { cx.redraw_in(200); } else { cx.act(Action::Hide(Panel::Guide)); }
+        }
         let g = panel_glass(ui, cx, all, 30.0);
         ui.glass(&g);
         if ui.back(id("guide"), all).click { cx.act(Action::Hide(Panel::Guide)); }
         let (ink, soft) = (ui.ink(), ui.soft());
         for (i, list) in self.groups.iter().enumerate() {
             let x = all.x + 24.0 + i as f32 * COLUMN;
-            ui.text(combos::group(i), rect(x + 14.0, all.y + 20.0, COLUMN, 26.0), &TextStyle::new(16.0, 700).color(ink));
+            ui.text(combos::group(i), rect(x + 14.0, all.y + 20.0, COLUMN, 26.0), &TextStyle::new(17.0, 700).own().color(ink));
             for (j, (keys, name)) in list.iter().enumerate() {
                 let r = rect(x, all.y + 58.0 + j as f32 * LINE, COLUMN - 12.0, LINE);
                 // Each key on a cap of its own.

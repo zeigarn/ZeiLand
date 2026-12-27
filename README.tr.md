@@ -5,13 +5,13 @@
 
 <p align="center"><img src="docs/images/desk.jpg" alt="ZeiLand ile masaüstü: üstte adalı üst çubuk, altta dock"></p>
 
-ZeiLand, Windows'un görev çubuğunun, Başlat'ın, Alt+Tab'ın, Win+V, Win+A ve Win+N'nin yerine geçer. Görünümü Apple'ın Liquid Glass tarzındadır: paneller arkalarında gerçekten ne varsa onu büker ve bulanıklaştırır; ekran kartında, ekranının tam hızında çizilir. Hiçbir şey kıpırdamıyorsa hiçbir şey çizilmez.
+ZeiLand, Windows'un görev çubuğunun, Başlat'ın, Alt+Tab'ın, Win+V, Win+A ve Win+N'nin yerine geçer. Panelleri camdandır: arkalarında gerçekten ne varsa onu büker ve bulanıklaştırır, ışığı tek bir yönden alır; ekran kartında, ekranının tam hızında çizilir. Hiçbir şey kıpırdamıyorsa hiçbir şey çizilmez.
 
 Seni asla görev çubuksuz bırakmaz. Kapatınca, güncellenince, görev yöneticisinden öldürülünce bile Windows'unki hemen geri gelir. Görev çubuğunun yerini almak ayarlarda bir düğmedir; kapalıyken ZeiLand yalnızca ekranın üstündeki adadır.
 
 ## Neler yapar
 
-**Dock** — uygulamaların, imlecin altında büyüyen simgeler ve pencerelerin canlı önizlemesiyle. Sürükleyip sırala, dışarı sürükleyip çıkar, üstüne dosya bırak, orta tuşla yeni pencere aç; uygulamanın menüsünde son dosyaları durur. Yeni bildirim sayısını gösterir, pencereyi önizlemesinden tutup çıkarabilirsin. İstersen kendini gizler: her zaman ya da pencere gelince. Sonunda indirilenler ve geri dönüşüm kutusu durur.
+**Dock** — uygulamaların, imlecin altında büyüyen simgeler ve pencerelerin canlı önizlemesiyle. Sürükleyip sırala, dışarı sürükleyip çıkar, üstüne dosya bırak, orta tuşla yeni pencere aç; uygulamanın menüsünde son dosyaları durur. Yeni bildirim sayısını gösterir, pencereyi önizlemesinden tutup çıkarabilirsin. İstersen kendini gizler: her zaman ya da pencere gelince. Sonunda indirilenler ve geri dönüşüm kutusu durur. Hangi programdan gelirse gelsin her simge kendi renginden bir zemin alır, böylece hepsi tek bir aile gibi görünür; istersen beyaz, tek renk ya da zeminsiz.
 
 **Üst çubuk** — öndeki uygulama ve penceresi, öteki programların saat yanındaki simgeleri, hava, klavye dili, ses, ağ, pil, sıradaki etkinliğin, bilgisayarın durumu, saat. İşaretleri sürükleyip istediğin sıraya koy.
 
@@ -45,7 +45,7 @@ Seni asla görev çubuksuz bırakmaz. Kapatınca, güncellenince, görev yöneti
 
 <p align="center"><img width="640" src="docs/images/usage.png" alt="Ekran süresi ve sınırlar sayfası"></p>
 
-**Ayrıca** — canlı pencerelerle Alt+Tab, büyük saatli her zaman açık ekran, aramaya `:` yazarak emoji, klasöründen her gün yeni duvar kâğıdı, kablosuz fare, klavye ve kulaklıkların pili, işlemci sıcaklığı, açık ve koyu görünüm, Türkçe ve İngilizce. Her panel klavyeyle kullanılabilir ve ekran okuyucuyla okunur. Bütün tuşları görmek için Win'i basılı tut.
+**Ayrıca** — canlı pencerelerle Alt+Tab, büyük saatli her zaman açık ekran, aramaya `:` yazarak emoji, istersen güneşe uyan iki duvar kâğıdı ya da klasöründen her gün yeni bir resim, kablosuz fare, klavye ve kulaklıkların pili, işlemci sıcaklığı, açık ve koyu görünüm, Türkçe ve İngilizce. Her panel klavyeyle kullanılabilir ve ekran okuyucuyla okunur. Bütün tuşları görmek için Win'i basılı tut.
 
 <p align="center"><img width="640" src="docs/images/settings.png" alt="Açık görünümde ayarlar"></p>
 
@@ -87,4 +87,6 @@ cargo test --workspace
 
 ## Lisans
 
-[MIT](LICENSE). Kullandığı parçalar [THIRD-PARTY-NOTICES](installer/THIRD-PARTY-NOTICES.txt) dosyasında.
+Kod, ticari olmayan her iş için serbesttir: kullanabilir, değiştirebilir, paylaşabilirsin; satamazsın ([PolyForm Noncommercial 1.0.0](LICENSE)). Zeigarn yazı tipleri, adı ve simgesi bunun dışındadır: [assets/fonts/Zeigarn-FONT-LICENSE.txt](assets/fonts/Zeigarn-FONT-LICENSE.txt). Değiştirilmiş bir ZeiLand dört Zeigarn yazı tipi dosyasını içeremez; onlar olmadan Inter ile derlenir. 1.1.0'a kadarki sürümler MIT ile yayınlandı.
+
+Kullandığı parçalar [THIRD-PARTY-NOTICES](installer/THIRD-PARTY-NOTICES.txt) dosyasında.

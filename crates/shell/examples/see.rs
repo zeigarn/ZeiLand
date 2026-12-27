@@ -27,7 +27,7 @@ fn main() {
             let mut n = 0;
             for a in apps.list.iter().take(144) {
                 let Some(icon) = util::shell_icon(&a.icon_of(), 256) else { println!("no icon: {}", a.name); continue };
-                let tile = zei_core::pixels::tile(&icon, N - 12);
+                let tile = zei_core::pixels::tile(&icon, N - 12, zei_core::pixels::Dress::Own);
                 for y in 0..tile.h { for x in 0..tile.w {
                     let mut p = tile.at(x, y);
                     for c in 0..3 { p[c] = p[c].saturating_add(((255 - p[3] as u32) * [90, 60, 40][c] / 255) as u8); }

@@ -4,15 +4,19 @@ use windows::{
     Win32::Graphics::DirectWrite::*,
     core::{HSTRING, Interface, PCWSTR, Result},
 };
-use zei_core::{Color, WHITE};
+use zei_core::{CREAM, Color};
 
+/// ZEIGARN's own letters: Light for large figures, Bold for titles, Text for everything one reads.
+/// Their licence does not let a changed ZeiLand take them along: without the files it is built with Inter alone.
+mod own { include!(concat!(env!("OUT_DIR"), "/own.rs")); }
+pub const OWN_LETTERS: bool = !own::FONTS.is_empty();
 static INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
 static ICONS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor.ttf");
 static ICONS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-Bold.ttf");
 static ICONS_FILL: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-Fill.ttf");
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Face { Text, Icon, IconBold, IconFill, Mono }
+pub enum Face { Text, /** Large figures and titles. */ Own, Icon, IconBold, IconFill, Mono }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Align { Left, Center, Right }
@@ -33,7 +37,7 @@ pub struct TextStyle {
 
 impl TextStyle {
     pub const fn new(size: f32, weight: u16) -> TextStyle {
-        TextStyle { size, weight, color: WHITE, align: Align::Left, face: Face::Text, tabular: false, lines: 1 }
+        TextStyle { size, weight, color: CREAM, align: Align::Left, face: Face::Text, tabular: false, lines: 1 }
     }
     pub const fn color(self, color: Color) -> Self { TextStyle { color, ..self } }
     pub const fn center(self) -> Self { TextStyle { align: Align::Center, ..self } }
@@ -41,6 +45,7 @@ impl TextStyle {
     pub const fn tabular(self) -> Self { TextStyle { tabular: true, ..self } }
     pub const fn lines(self, lines: u8) -> Self { TextStyle { lines, ..self } }
     pub const fn face(self, face: Face) -> Self { TextStyle { face, ..self } }
+    pub const fn own(self) -> Self { self.face(Face::Own) }
 }
 
 #[derive(PartialEq, Eq, Hash, Clone)]
@@ -60,7 +65,13 @@ pub(crate) struct Fonts {
     ellipsis: HashMap<FormatKey, IDWriteInlineObject>,
     tabular: IDWriteTypography,
     clock: u64,
+    /// The user wants one plain face for everything.
+    plain: bool,
 }
+
+/// How a face is set: its place among ours, the size it needs to look as large as asked, and where its capitals end
+/// (all in parts of the size).
+struct Cut { font: usize, size: f32, cap: f32 }
 
 /// Where a sign asks to be drawn as a picture (U+FE0F after it, or several joined to one): start and length. Our own
 /// font has a plain heart too, and would be asked first.
@@ -97,7 +108,7 @@ impl Fonts {
             write.RegisterFontFileLoader(&loader)?;
             // One collection per font, asked for its own name: DirectWrite takes words like "Bold" out of family names.
             let mut ours = vec![];
-            for data in [INTER, ICONS_REGULAR, ICONS_BOLD, ICONS_FILL] {
+            for data in [INTER, ICONS_REGULAR, ICONS_BOLD, ICONS_FILL].into_iter().chain(own::FONTS.iter().copied()) {
                 let builder: IDWriteFontSetBuilder1 = write.cast::<IDWriteFactory5>()?.CreateFontSetBuilder()?;
                 let file = loader.CreateInMemoryFontFileReference(&write, data.as_ptr().cast(), data.len() as u32, None)?;
                 builder.AddFontFile(&file)?;
@@ -112,7 +123,20 @@ impl Fonts {
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             // What is on by default is off once features are listed: the colon that stands in the middle of a time.
             for tag in [DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES, DWRITE_FONT_FEATURE_TAG_KERNING] { tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: tag, parameter: 1 })?; }
-            Ok(Fonts { write, ours, system, formats: HashMap::new(), layouts: HashMap::new(), ellipsis: HashMap::new(), tabular, clock: 0 })
+            Ok(Fonts { write, ours, system, formats: HashMap::new(), layouts: HashMap::new(), ellipsis: HashMap::new(), tabular, clock: 0, plain: false })
+        }
+    }
+
+    pub fn set_plain(&mut self, plain: bool) { if std::mem::replace(&mut self.plain, plain) != plain { self.clear_cache(); } }
+
+    fn cut(&self, face: Face, weight: u16, size: f32) -> Option<Cut> {
+        // Our heavy letters close up when they are small; the ones for reading take over.
+        let face = if face == Face::Own && size < 20.0 { Face::Text } else { face };
+        let plain = self.plain || !OWN_LETTERS;
+        match face {
+            Face::Text if !plain => Some(Cut { font: if weight < 540 { 6 } else { 7 }, size: 1.05, cap: 0.70 }),
+            Face::Own if !plain => Some(Cut { font: if weight < 600 { 4 } else { 5 }, size: 1.04, cap: 0.70 }),
+            _ => None,
         }
     }
 
@@ -123,16 +147,20 @@ impl Fonts {
         let weight = axis(DWRITE_FONT_AXIS_TAG_WEIGHT, key.weight as f32);
         // Inter's own "optical size": large text gets the tighter display letters.
         let text = [weight, axis(DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, size.clamp(14.0, 32.0))];
+        let cut = self.cut(key.face, key.weight, size);
+        let set = size * cut.as_ref().map_or(1.0, |c| c.size);
         let mono = (HSTRING::from("Cascadia Mono"), self.system.clone());
         let ((family, collection), axes): (&(HSTRING, IDWriteFontCollection2), &[DWRITE_FONT_AXIS_VALUE]) = match key.face {
-            Face::Text => (&self.ours[0], &text),
+            Face::Text | Face::Own => match &cut { Some(c) => (&self.ours[c.font], &[]), None => (&self.ours[0], &text) },
             Face::Icon => (&self.ours[1], &[]),
             Face::IconBold => (&self.ours[2], &[]),
             Face::IconFill => (&self.ours[3], &[]),
             Face::Mono => (&mono, &text[..1]),
         };
         unsafe {
-            let f = self.write.CreateTextFormat(family, collection, axes, size, LOCALE)?;
+            let f = self.write.CreateTextFormat(family, collection, axes, set, LOCALE)?;
+            // Capitals stand in the middle of the line, whatever the font thinks of its own height.
+            if let Some(c) = &cut { let line = size * 1.21; f.SetLineSpacing(&DWRITE_LINE_SPACING { method: DWRITE_LINE_SPACING_METHOD_UNIFORM, height: line, baseline: line / 2.0 + set * c.cap / 2.0, ..Default::default() })?; }
             f.SetTextAlignment(match key.align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -169,7 +197,7 @@ impl Fonts {
             if key.format.tabular {
                 layout.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
             }
-            if matches!(key.format.face, Face::Text | Face::Mono) {
+            if matches!(key.format.face, Face::Text | Face::Own | Face::Mono) {
                 for (at, n) in pictures(&wide) {
                     let range = DWRITE_TEXT_RANGE { startPosition: at, length: n };
                     layout.SetFontCollection(&self.system, range)?;

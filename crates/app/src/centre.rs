@@ -69,7 +69,7 @@ impl Centre {
         let r = rect(r.x, r.y, r.w, 152.0);
         Self::tile(ui, cx, r);
         ui.icon(agenda::sky(f.now.code, f.now.day), vec2(r.x + 40.0, r.y + 42.0), 42.0, agenda::sky_colour(f.now.code, f.now.day, dark), Face::IconFill);
-        ui.text(&format!("{:.0}°", f.now.temperature), rect(r.x + 72.0, r.y + 16.0, 100.0, 50.0), &TextStyle::new(40.0, 600).color(ink));
+        ui.text(&format!("{:.0}°", f.now.temperature), rect(r.x + 72.0, r.y + 16.0, 100.0, 50.0), &TextStyle::new(46.0, 300).own().color(ink));
         let right = rect(r.x + 150.0, r.y + 14.0, r.w - 168.0, 18.0);
         ui.text(&place.name, right, &TextStyle::new(13.5, 660).color(ink).right());
         ui.text(weather::words(f.now.code, turkish()), right.offset(0.0, 18.0), &TextStyle::new(12.0, 520).color(soft).right());
@@ -123,7 +123,7 @@ impl Centre {
         let (ink, soft, faint) = (ui.ink(), ui.soft(), ui.faint());
         let title = format!("{} {}", when::month_name(month.month(), turkish()), month.year());
         let away = month != today.first_of_month();
-        ui.text(&title, rect(r.x + 18.0, r.y + 10.0, r.w - 130.0, 28.0), &TextStyle::new(15.0, 680).color(ink));
+        ui.text(&title, rect(r.x + 18.0, r.y + 10.0, r.w - 130.0, 28.0), &TextStyle::new(17.0, 700).own().color(ink));
         let mut go = 0;
         if plain_button(ui, id("month next"), vec2(r.right() - 24.0, r.y + 24.0), 14.0, icon::CARET_RIGHT, Face::IconBold).click { go = 1; }
         if plain_button(ui, id("month back"), vec2(r.right() - 54.0, r.y + 24.0), 14.0, icon::CARET_LEFT, Face::IconBold).click { go = -1; }
@@ -142,15 +142,15 @@ impl Centre {
             let at = vec2(c.cx(), c.cy() - 1.0);
             let on = ui.spring(key, (d == day) as u8 as f32, Feel::new(0.22, 0.8));
             let hot = ui.glow_of(key, t.hot);
-            if d == today { ui.circle(at, 15.5, RED.alpha(if d == day { 1.0 } else { 0.85 })); }
+            if d == today { ui.circle(at, 15.5, accent()); }
             else if on > 0.01 || hot > 0.01 { let f = ui.fill_soft(); ui.circle(at, 15.5 * (0.8 + 0.2 * on.max(hot)), f.fade((on * 2.0).max(hot))); }
-            let c_ink = if d == today { WHITE } else if d.month() != month.month() { faint.fade(0.7) } else if d.weekday() > 4 { soft } else { ink };
+            let c_ink = if d == today { ink_on(accent()) } else if d.month() != month.month() { faint.fade(0.7) } else if d.weekday() > 4 { soft } else { ink };
             ui.text(&d.day().to_string(), Rect::centered(at, cell.x, 20.0), &TextStyle::new(13.0, if d == today || d == day { 700 } else { 520 }).color(c_ink).center());
             let mut dots: Vec<usize> = agenda::on(&all, d).map(|e| e.from).collect();
             if cx.agenda.book.tasks.iter().any(|t| !t.done && t.due.is_some_and(|x| x.date == d)) { dots.push(0); }
             dots.dedup();
             dots.truncate(3);
-            for (j, from) in dots.iter().enumerate() { let x = at.x + (j as f32 - (dots.len() as f32 - 1.0) / 2.0) * 5.5; ui.circle(vec2(x, at.y + 12.0), 1.9, if d == today { WHITE } else { agenda::colour(*from) }); }
+            for (j, from) in dots.iter().enumerate() { let x = at.x + (j as f32 - (dots.len() as f32 - 1.0) / 2.0) * 5.5; ui.circle(vec2(x, at.y + 12.0), 1.9, if d == today { ink_on(accent()) } else { agenda::colour(*from) }); }
             if t.click { self.day = Some(d); if d.month() != month.month() { self.month = Some(d.first_of_month()); } }
         }
         ui.unclip();
@@ -208,7 +208,7 @@ impl Centre {
             let task = seen.as_ref().is_none_or(|s| s.1);
             let t = ui.touch(id("kind"), rect(field.x, field.y, 38.0, field.h));
             let hot = ui.glow_of(id("kind"), t.hot);
-            ui.icon(if seen.is_none() { icon::PLUS } else if task { icon::CHECK_CIRCLE } else { icon::CALENDAR_DOTS }, vec2(field.x + 20.0, field.cy()), 17.0, if seen.is_some() { accent() } else { soft.mix(ink, hot) }, if seen.is_some() { Face::IconFill } else { Face::IconBold });
+            ui.icon(if seen.is_none() { icon::PLUS } else if task { icon::CHECK_CIRCLE } else { icon::CALENDAR_DOTS }, vec2(field.x + 20.0, field.cy()), 17.0, if seen.is_some() { ui.mark() } else { soft.mix(ink, hot) }, if seen.is_some() { Face::IconFill } else { Face::IconBold });
             if t.click && seen.is_some() { self.task = Some(!task); }
             ui.call(id("kind"), tr("Yeni", "New"));
             if t.hot && seen.is_some() { cx.tip(if task { tr("Etkinlik yap", "Make it an event") } else { tr("Görev yap", "Make it a task") }, At { screen: cx.drawing.0, x: cx.drawing.1.x + t_x(ui, field.x + 20.0), y: cx.drawing.1.y + t_x(ui, field.y - 34.0) }); }
@@ -217,7 +217,7 @@ impl Centre {
                 let when = e.start.map_or(String::new(), |s| format!(" · {}{}", capital(&s.date.near(now.date, turkish())), if e.all_day { String::new() } else { format!(" {}", s.clock(true)) }));
                 let long = e.minutes.filter(|_| !task && !e.all_day).map_or(String::new(), |m| format!(" · {}", when::length(m as i64 * 60, turkish())));
                 let text = format!("{}{when}{long}", if task { tr("Görev", "Task") } else { tr("Etkinlik", "Event") });
-                ui.text(&text, rect(field.x + 16.0, field.y - 20.0, field.w - 30.0, 16.0), &TextStyle::new(11.5, 600).color(accent().mix(ink, 0.25)));
+                ui.text(&text, rect(field.x + 16.0, field.y - 20.0, field.w - 30.0, 16.0), &TextStyle::new(11.5, 600).color(ui.mark().mix(ink, 0.25)));
             }
         }
 
@@ -273,7 +273,7 @@ impl Centre {
             let on = ui.spring(key ^ 5, t.done as u8 as f32, Feel::new(0.25, 0.7));
             let at = vec2(l.x + 17.0, l.cy());
             ui.icon(icon::CIRCLE, at, 19.0, faint, Face::Icon);
-            if on > 0.02 { ui.icon(icon::CHECK_CIRCLE, at, 19.0 * (0.6 + 0.4 * on), GREEN.alpha(on.clamp(0.0, 1.0)), Face::IconFill); }
+            if on > 0.02 { ui.icon(icon::CHECK_CIRCLE, at, 19.0 * (0.6 + 0.4 * on), accent().alpha(on.clamp(0.0, 1.0)), Face::IconFill); }
             let mut w = l.w - 46.0;
             if ui.inside() && l.contains(ui.mouse()) {
                 if plain_button(ui, id(("task x", t.id)), vec2(l.right() - 18.0, l.cy()), 13.0, icon::X, Face::IconBold).click && let Some((i, t)) = cx.agenda.book.remove(t.id) { self.undo = Some((Undo::Task(i, t), Instant::now())); cx.agenda.save(); }
@@ -300,7 +300,7 @@ impl Centre {
 
     // ---- Notifications ----
 
-    fn notes(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect) -> f32 {
+    fn notes(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect, come: f32) -> f32 {
         let (ink, soft) = (ui.ink(), ui.soft());
         let head = rect(r.x, r.y, r.w, 44.0);
         let g = tile_glass(ui, cx, head, 22.0);
@@ -318,7 +318,7 @@ impl Centre {
             x -= 36.0;
         }
         if let Some(q) = quiet {
-            let t = round_button(ui, id("quiet"), vec2(x, head.cy()), 14.0, icon::MOON, Face::IconFill, q.then_some(rgb(0x5E5CE6)));
+            let t = round_button(ui, id("quiet"), vec2(x, head.cy()), 14.0, icon::MOON, Face::IconFill, q.then_some(accent()));
             ui.call(id("quiet"), tr("Rahatsız etme", "Do not disturb"));
             ui.is_on(id("quiet"), q);
             if t.hot { cx.tip(tr("Rahatsız etme", "Do not disturb"), at_of(ui, cx, vec2(x, head.bottom() + 6.0))); }
@@ -351,7 +351,8 @@ impl Centre {
         for n in list.iter() { let k = if n.app_id.is_empty() { &n.app } else { &n.app_id }; match stacks.iter_mut().find(|s| s.0 == *k) { Some(s) => s.1.push(n.clone()), None => stacks.push((k.clone(), vec![n.clone()])) } }
         let y0 = below.y - scroll_begin(ui, id("notes"), rect(below.x - 14.0, below.y - 4.0, below.w + 28.0, below.h + 8.0), self.notes_h);
         let mut y = y0;
-        for (app, notes) in &stacks {
+        for (turn, (app, notes)) in stacks.iter().enumerate() {
+            ui.arrive(turn + 1, rect(below.x, y, below.w, 80.0), come);
             let open = self.open.contains(app);
             let k = ui.spring(id(("stack", app)), open as u8 as f32, Feel::new(0.34, 0.9)).clamp(0.0, 1.0);
             // Back to front: the edges of those behind look out from under the first.
@@ -371,6 +372,7 @@ impl Centre {
             }
             if notes.len() > 1 { y += (1.0 - k) * 7.0 * (notes.len().min(3) - 1) as f32; }
             y += 4.0;
+            ui.restore();
         }
         scroll_end(ui);
         let h = y - y0 + 10.0;
@@ -460,20 +462,26 @@ impl View for Centre {
         // Beside the tiles there is nothing: a click there means away.
         if ui.back(id("nothing"), room.all()).click { cx.act(Action::Hide(Panel::Centre)); }
         cx.redraw_in(crate::time::now().ms_to_next(false));
-        let shift = |i: f32| (1.0 - room.open) * (24.0 + 22.0 * i);
+        let shift = |i: f32| (1.0 - room.open) * (20.0 + 14.0 * i);
         let all = room.all().inset(SIDE);
         ui.save();
         ui.translate(shift(0.0), 0.0);
         let mut r = rect(all.right() - DAY, all.y, DAY, all.h);
+        ui.arrive(0, rect(r.x, r.y, r.w, 150.0), room.open);
         let h = self.weather(ui, cx, r) + G; r.cut_top(h);
+        ui.restore();
+        ui.arrive(2, rect(r.x, r.y, r.w, 256.0), room.open);
         let h = self.calendar(ui, cx, r) + G; r.cut_top(h);
+        ui.restore();
         let want = within(self.day_h + 60.0, 190.0, r.h);
         let h = ui.spring(id("day height"), want, Feel::new(0.3, 0.95));
+        ui.arrive(4, rect(r.x, r.y, r.w, h.min(r.h)), room.open);
         self.today(ui, cx, rect(r.x, r.y, r.w, h.min(r.h)));
+        ui.restore();
         ui.restore();
         ui.save();
         ui.translate(shift(1.0), 0.0);
-        self.notes(ui, cx, rect(all.right() - DAY - G - NOTES, all.y, NOTES, all.h));
+        self.notes(ui, cx, rect(all.right() - DAY - G - NOTES, all.y, NOTES, all.h), room.open);
         ui.restore();
         Some(room.all())
     }

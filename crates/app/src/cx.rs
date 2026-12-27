@@ -2,7 +2,7 @@
 //! list of things to do that the parts write down for the program to carry out.
 use std::{collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, time::{Duration, Instant}};
 
-use zei_core::{Pixels, Rect, Settings, Vec2, settings::Look};
+use zei_core::{Pixels, Rect, Settings, Vec2, pixels::Dress, settings::Look};
 use zei_gfx::{Backdrop, Gpu, Image};
 use zei_shell::{App, Apps, Screen, Windows, tray::TrayIcon, wallpaper::Wallpaper};
 
@@ -180,17 +180,19 @@ pub struct Cx {
     colors: HashMap<String, zei_core::Color>,
     icons: HashMap<String, Option<Image>>,
     asked: HashSet<String>,
-    icon_thread: std::sync::mpsc::Sender<(String, String, bool)>,
+    icon_thread: std::sync::mpsc::Sender<(String, String, Option<Dress>)>,
+    /// How the icons of programs are dressed now.
+    dress: Option<Dress>,
     /// When the next frame is due even if nothing happens (a clock, a blinking cursor).
     pub again: Option<Instant>,
 }
 
 impl Cx {
     pub fn new(gpu: Gpu, settings: Settings, trying: bool, data: PathBuf, post: impl Fn(Event) + Send + Sync + Clone + 'static) -> Cx {
-        let (icon_thread, wanted) = std::sync::mpsc::channel::<(String, String, bool)>();
+        let (icon_thread, wanted) = std::sync::mpsc::channel::<(String, String, Option<Dress>)>();
         let send = post.clone();
         zei_shell::util::worker("icons", move || {
-            while let Ok((key, source, tile)) = wanted.recv() { send(Event::Icon(key, crate::icons::load(&source, tile))); }
+            while let Ok((key, source, dress)) = wanted.recv() { send(Event::Icon(key, crate::icons::load(&source, dress))); }
         });
         let mut settings = settings;
         if crate::host::on_stage() { settings.weather_place.get_or_insert(zei_core::settings::Place { name: crate::tr("İstanbul", "Istanbul").into(), latitude: 41.0, longitude: 29.0 }); }
@@ -201,7 +203,7 @@ impl Cx {
         let mut cx = Cx {
             gpu, settings, lead: None, usage: Default::default(), dark: true, elevated: zei_machine::elevation::is_elevated(), trying, before: 0, data: data.clone(), screens: vec![], apps: Apps::default(), apps_ready: false, windows: Windows::default(),
             launching: HashMap::new(), actions: vec![], open: HashSet::new(), menu: None, menu_app: None, jumps: HashMap::new(), visited: HashMap::new(), preview: None, preview_held: false, tray: vec![], tray_place: Rect::ZERO, full: false, switch: Default::default(), overview_app: None, search_for: None, shot: None, recorded: None, tip: None, tip_from: 0, tip_new: false, services, agenda, scenes: Default::default(), look: Default::default(), keep: Default::default(), offered: None, settings_page: None, settings_program: None, settings_find: None, island: Default::default(), control_page: Default::default(), show_aod: false, show_welcome: false, autostart: None, topped: None, gif: (None, vec![]), post: std::sync::Arc::new(own), drawing: (0, Rect::ZERO), colors: HashMap::new(),
-            icons: HashMap::new(), asked: HashSet::new(), icon_thread, again: None,
+            icons: HashMap::new(), asked: HashSet::new(), icon_thread, dress: None, again: None,
         };
         cx.pick_theme(false);
         if crate::host::on_stage() { crate::script::pretend_used(&mut cx); }
@@ -215,7 +217,11 @@ impl Cx {
             zei_core::settings::Accent::Picture => self.lead,
             a => crate::widgets::ACCENTS.iter().find(|x| x.0 == a).map(|x| zei_core::rgb(x.1)),
         };
-        crate::widgets::set_accent(own.unwrap_or(crate::widgets::BLUE));
+        let accent = own.unwrap_or(zei_core::AMBER);
+        crate::widgets::set_accent(accent);
+        let dress = { use zei_core::settings::Dress as D; match self.settings.icon_dress { D::Own => Some(Dress::Own), D::White => Some(Dress::Light), D::One => Some(Dress::One(accent)), D::Plain => None } };
+        if dress != self.dress { self.dress = dress; self.icons.retain(|k, _| !k.starts_with("t:")); self.asked.retain(|k| !k.starts_with("t:")); }
+        self.gpu.plain_letters(self.settings.letters == zei_core::settings::Letters::Plain);
         self.dark = match self.settings.look { Look::Dark => true, Look::Light => false, Look::System => !windows_is_light };
     }
 
@@ -231,19 +237,19 @@ impl Cx {
             Some(a) => a.icon_of(),
             None => app.strip_prefix("path:").map(str::to_owned).unwrap_or_else(|| format!(r"shell:AppsFolder\{app}")),
         };
-        self.icon_from(app, source, self.settings.dock_tiles)
+        self.icon_from(app, source, self.dress)
     }
     /// A file's or folder's icon, as it is.
     pub fn file_icon(&mut self, path: &str) -> Option<Image> {
         // One icon for all files of a kind, except those that have their own.
         let kind = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let key = if matches!(kind.as_str(), "" | "exe" | "lnk" | "ico" | "url" | "scr") { path.to_owned() } else { format!("*.{kind}") };
-        self.icon_from(&key, path.to_owned(), false)
+        self.icon_from(&key, path.to_owned(), None)
     }
-    fn icon_from(&mut self, name: &str, source: String, tile: bool) -> Option<Image> {
-        let key = format!("{}{name}", if tile { "t:" } else { "p:" });
+    fn icon_from(&mut self, name: &str, source: String, dress: Option<Dress>) -> Option<Image> {
+        let key = format!("{}{name}", if dress.is_some() { "t:" } else { "p:" });
         if let Some(i) = self.icons.get(&key) { return i.clone(); }
-        if self.asked.insert(key.clone()) { let _ = self.icon_thread.send((key, source, tile)); }
+        if self.asked.insert(key.clone()) { let _ = self.icon_thread.send((key, source, dress)); }
         None
     }
     pub fn got_icon(&mut self, key: String, px: Option<Pixels>) {
@@ -361,9 +367,8 @@ impl Cx {
         let s = &self.settings;
         let shape = |s: &Settings| (s.dock_size, s.dock_all_screens, s.dock_hide, s.bar, s.bar_all_screens, s.bar_hide, s.island_scale, s.island_position, s.shell, s.corners.clone());
         let rebuild = shape(s) != shape(old);
-        if s.dock_tiles != old.dock_tiles { self.icons.clear(); self.asked.clear(); }
         if self.settings.language != old.language { crate::set_english(match self.settings.language.as_deref() { Some(l) => l == "en", None => !crate::app::windows_speaks_turkish() }); }
-        if self.settings.look != old.look || self.settings.accent != old.accent { self.pick_theme_again(); }
+        if self.settings.look != old.look || self.settings.accent != old.accent || self.settings.icon_dress != old.icon_dress || self.settings.letters != old.letters { self.pick_theme_again(); }
         if self.settings.scenes != old.scenes || self.settings.weather_place != old.weather_place { crate::scenes::changed(self); }
         if rebuild { self.act(Action::Rebuild); }
         self.save();

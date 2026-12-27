@@ -146,8 +146,10 @@ impl View for CardView {
         let lift = ui.spring(id("lift"), held as u8 as f32, Feel::new(0.22, 0.8));
         ui.zoom(r.center(), 1.0 + 0.025 * lift);
         let mut g = panel_glass(ui, cx, r, 26.0);
-        g.shadow *= 0.55 + 0.5 * lift.clamp(0.0, 1.0);
-        if c.kind == CardKind::Note { g.tint = if ui.dark { rgb(0x4A3F14) } else { rgb(0xFFF0A8) }.alpha(0.78); }
+        // As wide as the room around the card, or it would end in a straight edge.
+        (g.shadow_soft, g.shadow_down) = (SIDE - 6.0, 4.0);
+        g.shadow *= 0.75 + 0.5 * lift.clamp(0.0, 1.0);
+        if c.kind == CardKind::Note { g.tint = if ui.dark { rgb(0x50300F).alpha(0.94) } else { rgb(0xFFF0A8).alpha(0.78) }; }
         ui.glass(&g);
 
         // ---- Taken along ----
@@ -203,7 +205,7 @@ fn clock(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize) {
     let (ink, soft) = (ui.ink(), ui.soft());
     if size == CardSize::Wide {
         cx.redraw_in(now.ms_to_next(false));
-        ui.text(&now.clock(false), rect(r.x, r.y + 6.0, r.w, 80.0), &TextStyle::new(76.0, 620).tabular().center().color(ink));
+        ui.rolling(id("card clock"), &now.clock(false), rect(r.x, r.y + 6.0, r.w, 80.0), &TextStyle::new(82.0, 300).own().tabular().center().color(ink));
         ui.text(&now.date_long(), rect(r.x, r.y + 96.0, r.w, 22.0), &TextStyle::new(15.0, 560).center().color(soft));
         return;
     }
@@ -241,7 +243,7 @@ fn sky(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
     let turkish = !crate::english();
     let w = if size == CardSize::Small { r.w } else { 134.0 };
     ui.text(&place.name, rect(r.x, r.y, w, 18.0), &TextStyle::new(14.0, 660).color(ink));
-    ui.text(&format!("{:.0}°", f.now.temperature), rect(r.x, r.y + 17.0, w, 48.0), &TextStyle::new(42.0, 480).color(ink));
+    ui.text(&format!("{:.0}°", f.now.temperature), rect(r.x, r.y + 17.0, w, 48.0), &TextStyle::new(46.0, 300).own().color(ink));
     ui.icon(agenda::sky(f.now.code, f.now.day), vec2(r.x + 11.0, r.y + 81.0), 22.0, agenda::sky_colour(f.now.code, f.now.day, dark), Face::IconFill);
     ui.text(weather::words(f.now.code, turkish), rect(r.x, r.y + 97.0, w, 17.0), &TextStyle::new(12.5, 580).color(ink));
     if let Some(d) = f.days.first() { ui.text(&format!("↑ {:.0}°  ↓ {:.0}°", d.max, d.min), rect(r.x, r.y + 115.0, w, 17.0), &TextStyle::new(12.0, 560).tabular().color(soft)); }
@@ -306,8 +308,8 @@ fn month(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool, room: &
     cx.redraw_in(60_000);
     if click { cx.act(Action::Toggle(Panel::Centre, cx.corner_of(room.screen))); }
     if size != CardSize::Large {
-        ui.text(time::day(wall.weekday), rect(r.x, r.y - 1.0, 134.0, 18.0), &TextStyle::new(13.0, 700).color(RED));
-        ui.text(&wall.day.to_string(), rect(r.x - 1.0, r.y + 14.0, 134.0, 54.0), &TextStyle::new(50.0, 440).color(ink));
+        ui.text(time::day(wall.weekday), rect(r.x, r.y - 1.0, 134.0, 18.0), &TextStyle::new(13.0, 700).color(ui.mark()));
+        ui.text(&wall.day.to_string(), rect(r.x - 1.0, r.y + 14.0, 134.0, 54.0), &TextStyle::new(56.0, 300).own().color(ink));
         if size == CardSize::Small { let next = coming(cx, 2); return events(ui, rect(r.x, r.y + 74.0, r.w, 64.0), &next); }
         ui.text(&format!("{} {}", time::month(wall.month), wall.year), rect(r.x, r.y + 72.0, 130.0, 18.0), &TextStyle::new(13.0, 560).color(soft));
         let next = coming(cx, 4);
@@ -317,17 +319,17 @@ fn month(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool, room: &
     let month = today.first_of_month();
     let start = month.plus(-(((month.weekday() + 7 - first) % 7) as i64));
     let rows = ((month.days() - start.days()) as u32 + when::month_len(month.year(), month.month())).div_ceil(7);
-    ui.text(&format!("{} {}", when::month_name(month.month(), turkish), month.year()), rect(r.x + 4.0, r.y - 2.0, r.w, 24.0), &TextStyle::new(17.0, 700).color(ink));
+    ui.text(&format!("{} {}", when::month_name(month.month(), turkish), month.year()), rect(r.x + 4.0, r.y - 2.0, r.w, 24.0), &TextStyle::new(18.0, 700).own().color(ink));
     let cell = vec2(r.w / 7.0, (r.h - 50.0) / rows as f32);
     for i in 0..7 { ui.text(when::day_short((first + i) % 7, turkish), rect(r.x + i as f32 * cell.x, r.y + 28.0, cell.x, 18.0), &TextStyle::new(11.0, 640).color(faint).center()); }
     let all = cx.agenda.between(start, start.plus(41));
     for i in 0..rows * 7 {
         let d = start.plus(i as i64);
         let at = vec2(r.x + ((i % 7) as f32 + 0.5) * cell.x, r.y + 50.0 + ((i / 7) as f32 + 0.5) * cell.y);
-        if d == today { ui.circle(at, 15.0, RED); }
-        let c = if d == today { WHITE } else if d.month() != month.month() { faint.fade(0.6) } else if d.weekday() > 4 { soft } else { ink };
+        if d == today { ui.circle(at, 15.0, accent()); }
+        let c = if d == today { ink_on(accent()) } else if d.month() != month.month() { faint.fade(0.6) } else if d.weekday() > 4 { soft } else { ink };
         ui.text(&d.day().to_string(), Rect::centered(at, cell.x, 20.0), &TextStyle::new(14.0, if d == today { 720 } else { 560 }).color(c).center());
-        if d.month() == month.month() && let Some(e) = agenda::on(&all, d).next() { ui.circle(vec2(at.x, at.y + 12.0), 1.9, if d == today { WHITE } else { agenda::colour(e.from) }); }
+        if d.month() == month.month() && let Some(e) = agenda::on(&all, d).next() { ui.circle(vec2(at.x, at.y + 12.0), 1.9, if d == today { ink_on(accent()) } else { agenda::colour(e.from) }); }
     }
 }
 
@@ -335,7 +337,7 @@ fn tasks(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize) {
     let (ink, soft, faint) = (ui.ink(), ui.soft(), ui.faint());
     let now = agenda::now();
     let list: Vec<_> = cx.agenda.book.listed(Order::Date).into_iter().filter(|t| !t.done).cloned().collect();
-    ui.text(tr("Görevler", "Tasks"), rect(r.x + 2.0, r.y - 2.0, 160.0, 20.0), &TextStyle::new(14.0, 700).color(ORANGE));
+    ui.text(tr("Görevler", "Tasks"), rect(r.x + 2.0, r.y - 2.0, 160.0, 20.0), &TextStyle::new(14.0, 700).color(ui.mark()));
     ui.text(&list.len().to_string(), rect(r.right() - 60.0, r.y - 2.0, 58.0, 20.0), &TextStyle::new(14.0, 700).tabular().right().color(ink));
     if list.is_empty() { return ui.text(tr("Yapılacak bir şey yok", "Nothing to do"), rect(r.x + 2.0, r.y + 26.0, r.w, 20.0), &TextStyle::new(13.0, 520).color(soft)); }
     let most = if size == CardSize::Large { 9 } else { 4 };
@@ -389,10 +391,10 @@ fn system(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
         dial(ui, at, big, shown, if shown > 0.9 { RED } else if shown > 0.7 { ORANGE } else { GREEN });
         let value = v.map_or("–".to_owned(), |v| format!("{:.0}", v * 100.0));
         if small {
-            ui.text(&value, Rect::centered(vec2(at.x, at.y - 4.0), 50.0, 18.0), &TextStyle::new(15.0, 680).tabular().center().color(ink));
+            ui.text(&value, Rect::centered(vec2(at.x, at.y - 4.0), 50.0, 18.0), &TextStyle::new(16.0, 700).own().tabular().center().color(ink));
             ui.text(name, Rect::centered(vec2(at.x, at.y + 9.0), 50.0, 11.0), &TextStyle::new(8.5, 700).center().color(soft));
         } else {
-            ui.text(&value, Rect::centered(at, 60.0, 22.0), &TextStyle::new(18.0, 680).tabular().center().color(ink));
+            ui.text(&value, Rect::centered(at, 60.0, 22.0), &TextStyle::new(19.0, 700).own().tabular().center().color(ink));
             ui.text(name, rect(c.x, at.y + big + 9.0, c.w, 16.0), &TextStyle::new(12.0, 680).center().color(ink));
             ui.text(&more, rect(c.x, at.y + big + 26.0, c.w, 15.0), &TextStyle::new(11.5, 560).tabular().center().color(soft));
         }
@@ -424,10 +426,10 @@ fn limits(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
         dial(ui, at, big, shown, plans::colour(left));
         let value = format!("{:.0}", left * 100.0);
         if small {
-            ui.text(&value, Rect::centered(vec2(at.x, at.y - 4.0), 50.0, 18.0), &TextStyle::new(15.0, 680).tabular().center().color(ink));
+            ui.text(&value, Rect::centered(vec2(at.x, at.y - 4.0), 50.0, 18.0), &TextStyle::new(16.0, 700).own().tabular().center().color(ink));
             ui.text(&p.name, Rect::centered(vec2(at.x, at.y + 9.0), 44.0, 11.0), &TextStyle::new(8.5, 700).center().color(soft));
         } else {
-            ui.text(&value, Rect::centered(at, 60.0, 22.0), &TextStyle::new(18.0, 680).tabular().center().color(ink));
+            ui.text(&value, Rect::centered(at, 60.0, 22.0), &TextStyle::new(19.0, 700).own().tabular().center().color(ink));
             ui.text(&p.name, rect(c.x, at.y + big + 9.0, c.w, 16.0), &TextStyle::new(12.0, 680).center().color(ink));
             ui.text(&plans::name(l), rect(c.x, at.y + big + 26.0, c.w, 15.0), &TextStyle::new(11.5, 560).center().color(soft));
         }
@@ -439,14 +441,14 @@ pub fn week(ui: &mut Ui, cx: &Cx, r: Rect) {
     let today = agenda::now().date;
     let all: Vec<u32> = (0..7).map(|i| cx.usage.all.total(today.plus(i - 6))).collect();
     let most = all.iter().copied().max().unwrap_or(0).max(3600) as f32;
-    let (soft, back) = (ui.soft(), ui.fill_soft());
+    let (soft, back, quiet) = (ui.soft(), ui.fill_soft(), ui.faint().fade(0.75));
     let w = r.w / 7.0;
     let tall = r.h - 18.0;
     for (i, s) in all.iter().enumerate() {
         let day = today.plus(i as i64 - 6);
         let h = (tall * *s as f32 / most).max(3.0);
         let bar = rect(r.x + (i as f32 + 0.5) * w - 7.0, r.y + tall - h, 14.0, h);
-        ui.round(bar, 4.0f32.min(h / 2.0), if *s == 0 { back } else if i == 6 { accent() } else { accent().alpha(0.45) });
+        ui.round(bar, 4.0f32.min(h / 2.0), if *s == 0 { back } else if i == 6 { accent() } else { quiet });
         let name = if crate::english() { ["M", "T", "W", "T", "F", "S", "S"] } else { ["P", "S", "Ç", "P", "C", "C", "P"] }[day.weekday() as usize];
         ui.text(name, rect(r.x + i as f32 * w, r.bottom() - 14.0, w, 14.0), &TextStyle::new(10.5, 600).center().color(soft));
     }
@@ -460,7 +462,7 @@ fn screen_time(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
     let today = agenda::now().date;
     let left = rect(r.x, r.y, if size == CardSize::Small { r.w } else { r.w * 0.46 }, r.h);
     ui.text(tr("Bugün", "Today"), rect(left.x, left.y - 2.0, left.w, 16.0), &TextStyle::new(12.0, 600).color(soft));
-    ui.text(&crate::usage::length(cx.usage.all.total(today)), rect(left.x, left.y + 13.0, left.w, 28.0), &TextStyle::new(21.0, 700).tabular().color(ink));
+    ui.text(&crate::usage::length(cx.usage.all.total(today)), rect(left.x, left.y + 13.0, left.w, 28.0), &TextStyle::new(23.0, 700).own().color(ink));
     let (n, line) = (3, 27.0);
     for (i, (app, s)) in cx.usage.all.programs(today, today).into_iter().take(n).enumerate() {
         let l = rect(left.x, left.bottom() - (n - i) as f32 * line + 2.0, left.w, line);
@@ -516,7 +518,7 @@ fn batteries(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize) {
         dial(ui, at, big, *b as f32 / 100.0, if *charging { GREEN } else if *b <= 10 { RED } else if *b <= 20 { ORANGE } else { GREEN });
         ui.icon(*glyph, at, big * 0.86, ink, Face::IconFill);
         if small { continue; }
-        ui.text(&format!("%{b}"), rect(c.x, at.y + big + 8.0, c.w, 18.0), &TextStyle::new(15.0, 680).tabular().center().color(ink));
+        ui.text(&format!("%{b}"), rect(c.x, at.y + big + 8.0, c.w, 18.0), &TextStyle::new(16.0, 700).own().tabular().center().color(ink));
         ui.text(name, rect(c.x - 3.0, at.y + big + 26.0, c.w + 6.0, 15.0), &TextStyle::new(11.0, 540).center().color(soft));
     }
 }
@@ -532,8 +534,8 @@ fn player(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize) {
         // The cover is the card.
         if let Some((img, _)) = &art { ui.image_cover(img, r, 1.0, 26.0); }
         ui.gradient(r, 26.0, BLACK.alpha(0.0), BLACK.alpha(0.78));
-        ui.text(&p.title, rect(r.x + 14.0, r.bottom() - 48.0, r.w - 58.0, 18.0), &TextStyle::new(13.5, 680).color(WHITE));
-        ui.text(&p.artist, rect(r.x + 14.0, r.bottom() - 30.0, r.w - 58.0, 16.0), &TextStyle::new(11.5, 540).color(WHITE.alpha(0.75)));
+        ui.text(&p.title, rect(r.x + 14.0, r.bottom() - 48.0, r.w - 58.0, 18.0), &TextStyle::new(13.5, 680).color(CREAM));
+        ui.text(&p.artist, rect(r.x + 14.0, r.bottom() - 30.0, r.w - 58.0, 16.0), &TextStyle::new(11.5, 540).color(CREAM.alpha(0.75)));
         let dark = std::mem::replace(&mut ui.dark, true);
         if round_button(ui, id("card play"), vec2(r.right() - 27.0, r.bottom() - 27.0), 16.0, if p.playing { icon::PAUSE } else { icon::PLAY }, Face::IconFill, None).click { cx.services.play(PlayerCommand::PlayPause); }
         ui.dark = dark;
@@ -568,7 +570,7 @@ fn photo(ui: &mut Ui, cx: &mut Cx, r: Rect, c: &Card, click: bool) {
         return;
     }
     if let Some(img) = cx.picture_file(&c.text, 900) { ui.image_cover(&img, r, 1.0, 26.0); }
-    ui.round_line(r.inset(0.5), 25.5, 1.0, WHITE.alpha(0.18));
+    ui.round_line(r.inset(0.5), 25.5, 1.0, CREAM.alpha(0.18));
 }
 
 fn search(ui: &mut Ui, cx: &mut Cx, r: Rect, click: bool) {

@@ -159,6 +159,7 @@ struct Watch(DeviceWatcher);
 
 impl Watch {
     fn start(source: Source, round: u32, outbox: &Sender<Msg>) -> Result<Watch> {
+        crate::sys::keep_com();
         let (selector, properties, kind) = match source {
             Source::Classic => (BluetoothDevice::GetDeviceSelectorFromPairingState(true)?, vec![AEP_CONTAINER, CONNECTED, MAJOR, MINOR], DeviceInformationKind::AssociationEndpoint),
             Source::LowEnergy => (BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?, vec![AEP_CONTAINER, CONNECTED, APPEARANCE], DeviceInformationKind::AssociationEndpoint),

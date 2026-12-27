@@ -20,7 +20,7 @@ impl View for Pin {
         // Only the shadow is taken from the glass.
         ui.glass(&Glass { tint: rgb(0x1A1A1F), blur: 0.0, thickness: 0.0, shadow: 0.4, shadow_soft: 20.0, shadow_down: 5.0, ..Glass::panel(Shape::new(r, 8.0), dark) });
         ui.image(&self.image, r, 1.0, 8.0);
-        ui.round_line(r, 8.0, 1.0, WHITE.alpha(0.22));
+        ui.round_line(r, 8.0, 1.0, CREAM.alpha(0.22));
         let t = ui.touch(id("pin"), r);
         let shut = id("pin x");
         if t.held {

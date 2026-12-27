@@ -32,7 +32,7 @@ WizardStyle=modern
 ShowLanguageDialog=no
 
 ; Turkish on a Turkish Windows, English everywhere else (the first entry is the fallback). Each comes with its
-; terms to accept (summary, MIT license, privacy note); a silent update doesn't show them again.
+; terms to accept (summary, license, privacy note); a silent update doesn't show them again.
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "license-en.txt"
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"; LicenseFile: "license-tr.txt"
@@ -59,6 +59,7 @@ Name: "autostart"; Description: "{cm:TaskAutostart}"
 Source: "out\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\assets\fonts\Zeigarn-FONT-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; out\app\BatteryHub: the unmodified official BatteryHub release (GPL-3.0), a separate program; see THIRD-PARTY-NOTICES.txt.
 ; Unmodified official PawnIO setup (GPL-2.0); run from the temp folder, never installed into {app}.
 Source: "vendor\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: pawnio

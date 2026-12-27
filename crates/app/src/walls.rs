@@ -1,6 +1,8 @@
-//! The user's own folder of wallpapers: the next one by key, another one every day, a glance at all of them.
+//! Wallpapers: ZEIGARN's own two, by day and by night, and the user's folder: the next one by key, another one every day,
+//! a glance at all of them.
 use std::{path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
+use zei_core::settings::OwnWall;
 use zei_gfx::icon;
 
 use crate::{cx::Cx, island::{Face, Notice}, services::News, tr, widgets::RED};
@@ -72,8 +74,75 @@ pub fn heard(cx: &mut Cx, folder: String, all: Arc<[PathBuf]>) {
     cx.services.walls = (folder, all);
 }
 
-/// Another one each day. Says when to look again.
+// ---- Our own ----
+
+/// Whether it is the picture of the day that belongs on the screens now.
+fn is_day(cx: &Cx) -> bool {
+    match cx.settings.own_wall {
+        OwnWall::Day => true,
+        OwnWall::Sun => { let (rise, set) = crate::scenes::sun(cx).unwrap_or((7 * 60, 19 * 60)); let n = crate::time::now(); (rise..set).contains(&(n.hour * 60 + n.minute)) }
+        _ => false,
+    }
+}
+fn is_own(p: &Path) -> bool { p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("zeigarn-")) && p.parent().is_some_and(|f| f.ends_with("walls")) }
+
+/// The user wants one of ours, or theirs back.
+pub fn own(cx: &mut Cx, which: OwnWall) {
+    cx.settings.own_wall = which;
+    if which == OwnWall::None { back(cx) } else { put(cx, true); }
+}
+
+/// Draws the picture for each screen, if there is none yet, and hangs it up. `asked`: by the user, not by the clock.
+fn put(cx: &mut Cx, asked: bool) {
+    let day = is_day(cx);
+    if cx.services.own_day.replace(day) == Some(day) && !asked || crate::host::on_stage() || cx.trying { return; }
+    let (screens, post, folder) = (cx.screens.iter().map(|s| s.info.clone()).collect::<Vec<_>>(), cx.services.mail(), cx.data.join("walls"));
+    zei_shell::util::worker("wallpaper", move || {
+        let now: Vec<Option<PathBuf>> = screens.iter().map(|s| zei_shell::wallpaper::read(s).ok().and_then(|w| w.picture)).collect();
+        let ours = now.iter().flatten().any(|p| is_own(p));
+        // Changed somewhere else in the meantime: then that was a choice too.
+        if !asked && !ours { return post(News::WallsBefore(None)); }
+        let _ = std::fs::create_dir_all(&folder);
+        if !ours {
+            let kept = now.iter().enumerate().map(|(i, p)| {
+                let Some(p) = p else { return String::new() };
+                // Windows' own copy will hold our picture in a moment.
+                if p.extension().is_some() { return p.to_string_lossy().into_owned(); }
+                let copy = folder.join(format!("before-{i}.jpg"));
+                if std::fs::copy(p, &copy).is_ok() { copy.to_string_lossy().into_owned() } else { String::new() }
+            }).collect();
+            post(News::WallsBefore(Some(kept)));
+        }
+        for (s, now) in screens.iter().zip(now) {
+            let (w, h) = (s.area.w as u32, s.area.h as u32);
+            let picture = folder.join(format!("zeigarn-{}-{w}x{h}.jpg", if day { "day" } else { "night" }));
+            if !picture.is_file() {
+                let new = picture.with_extension("new");
+                if let Err(e) = zei_gfx::save_jpg(&zei_core::paper::wall(w, h, day), &new) { eprintln!("wallpaper: {e}"); continue; }
+                if std::fs::rename(&new, &picture).is_err() { continue; }
+            }
+            if now.as_ref() != Some(&picture) && let Err(e) = zei_shell::wallpaper::set(s, &picture) { eprintln!("wallpaper: {e}"); }
+        }
+    });
+}
+
+fn back(cx: &mut Cx) {
+    cx.services.own_day = None;
+    let before = std::mem::take(&mut cx.settings.walls_before);
+    if crate::host::on_stage() || cx.trying { return; }
+    let screens = cx.screens.iter().map(|s| s.info.clone()).collect::<Vec<_>>();
+    zei_shell::util::worker("wallpaper", move || for (i, s) in screens.iter().enumerate() {
+        let Some(p) = before.get(i).or(before.first()).map(PathBuf::from).filter(|p| p.is_file()) else { continue };
+        if let Err(e) = zei_shell::wallpaper::set(s, &p) { eprintln!("wallpaper: {e}"); }
+    });
+}
+
+/// Another one each day, ours by the sun. Says when to look again.
 pub fn tick(cx: &mut Cx) -> Option<Instant> {
+    let sun = (cx.settings.own_wall == OwnWall::Sun).then(|| { put(cx, false); Instant::now() + Duration::from_secs(300) });
+    daily(cx).into_iter().chain(sun).min()
+}
+fn daily(cx: &mut Cx) -> Option<Instant> {
     if !cx.settings.wall_daily || cx.settings.wall_folder.is_none() || crate::host::on_stage() || cx.trying { return None; }
     let now = crate::agenda::now();
     let today = now.date.days() as i64;
@@ -93,6 +162,41 @@ mod tests {
         assert_eq!(after(&all, Some(&all[2])), Some(&all[0]));
         assert_eq!(after(&all, Some(Path::new("C:/b.png"))), Some(&all[0]));
         assert_eq!((after(&all, None), after(&[], None)), (Some(&all[0]), None));
+    }
+
+    #[test]
+    fn knows_ours() {
+        assert!(is_own(Path::new(r"C:\x\ZeiLand\walls\zeigarn-day-2560x1440.jpg")));
+        assert!(!is_own(Path::new(r"C:\x\zeigarn-day-2560x1440.jpg")) && !is_own(Path::new(r"C:\x\walls\sea.jpg")));
+    }
+
+    /// Hangs ours up on the real desktop and the user's own back again, whatever happens in between.
+    #[test]
+    #[ignore = "changes the real wallpaper for two seconds"]
+    fn there_and_back() {
+        struct Back(Vec<(zei_shell::Screen, PathBuf)>);
+        impl Drop for Back { fn drop(&mut self) { for (s, p) in &self.0 { zei_shell::wallpaper::set(s, p).unwrap(); } } }
+        let own = |s: &zei_shell::Screen| zei_shell::wallpaper::read(s).unwrap();
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let folder = std::env::temp_dir().join("zeiland-test").join("walls");
+        std::fs::create_dir_all(&folder).unwrap();
+        let screens = zei_shell::screens::all();
+        let before: Vec<_> = screens.iter().map(own).collect();
+        assert!(before.iter().all(|w| w.picture.as_ref().is_some_and(|p| p.extension().is_some())), "nothing to put back");
+        let back = Back(screens.iter().cloned().zip(before.iter().map(|w| w.picture.clone().unwrap())).collect());
+        for day in [false, true] {
+            for (i, s) in screens.iter().enumerate() {
+                let p = folder.join(format!("zeigarn-{i}-{day}.jpg"));
+                zei_gfx::save_jpg(&zei_core::paper::wall(s.area.w as u32, s.area.h as u32, day), &p).unwrap();
+                zei_shell::wallpaper::set(s, &p).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(1000));
+            assert!(screens.iter().all(|s| own(s).picture.is_some_and(|p| is_own(&p))));
+        }
+        drop(back);
+        std::thread::sleep(Duration::from_millis(1000));
+        assert!(screens.iter().map(own).eq(before));
+        let _ = std::fs::remove_dir_all(folder.parent().unwrap());
     }
 
     #[test]
