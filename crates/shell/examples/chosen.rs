@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What is chosen in the Explorer window in front, asked for as a panel does and from a thread with windows.
 use windows::Win32::System::Com::*;
 fn main() {

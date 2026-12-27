@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Alt+Tab: every open window as a live picture, the one used last first.
 use std::collections::HashMap;
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Holds the crate against this PC. Prints counts and times only, never what is in anything; changes nothing.
 //! `content 20` also waits 20 seconds and says what kind of thing happens meanwhile.
 use std::{

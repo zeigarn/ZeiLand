@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! How Windows looks: dark or light, the accent colour, transparency, motion, night light; and do not disturb.
 //! Night light and do not disturb have no official switch for other programs. Both are switched the way Windows
 //! stores them, only when everything found there is as expected; otherwise the answer is "no" and the program can

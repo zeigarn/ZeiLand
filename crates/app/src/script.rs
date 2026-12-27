@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Plays the program on a stage: `--do="m 1280 1400; w 400; s 0 1200 2560 240 out.png"` moves a pretended pointer and
 //! takes pictures of our windows over the wallpaper. Nothing shows on the real screen and nothing real is touched.
 use std::{path::Path, time::{Duration, Instant}};

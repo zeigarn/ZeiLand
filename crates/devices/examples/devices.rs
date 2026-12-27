@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What every module sees, for a few seconds: cargo run -p zei-devices --example devices -- [seconds] [module...]
 //! Only looks: nothing is switched, connected or ejected. The names of Wi-Fi networks are left out. Two words do a
 //! little more: "watch" asks a Corsair headset every second, "same" sets each monitor to the brightness it has, "step" to three percent beside it

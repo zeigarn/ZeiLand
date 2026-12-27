@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The pieces panels are made of.
 use zei_core::{settings::Accent, motion::Feel, *};
 use zei_gfx::{Face, Glass, Shape, TextStyle};
@@ -233,7 +234,7 @@ impl Field {
         t
     }
 
-    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, key: Id, r: Rect, style: &TextStyle, hint: &str, focused: bool) {
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, key: Id, r: Rect, style: &TextStyle, hint: &str, focused: bool) -> Touch {
         let t = ui.touch(key, r);
         let width = |ui: &Ui, n: usize, s: &Field| ui.measure(&s.chars[..n].iter().collect::<String>(), style).x;
         let caret = width(ui, self.cursor, self);
@@ -260,11 +261,14 @@ impl Field {
             cx.redraw_in((530 - ms % 530) as u64);
         }
         ui.unclip();
+        t
     }
 }
 
 /// Clips to `r` and moves what is inside by the wheel. Call `scroll_end` after drawing with the height drawn.
-pub fn scroll_begin(ui: &mut Ui, key: Id, r: Rect, content: f32) -> f32 {
+pub fn scroll_begin(ui: &mut Ui, key: Id, r: Rect, content: f32) -> f32 { scroll_shaded(ui, key, r, content, 0.0) }
+/// The same with so much room at both sides for the shadows of what is in it.
+pub fn scroll_shaded(ui: &mut Ui, key: Id, r: Rect, content: f32, room: f32) -> f32 {
     let t = ui.back(key, r);
     let max = (content - r.h).max(0.0);
     ui.list_begin(key, max, r.h);
@@ -276,7 +280,7 @@ pub fn scroll_begin(ui: &mut Ui, key: Id, r: Rect, content: f32) -> f32 {
     to = to.clamp(0.0, max);
     ui.s.scrolls.insert(key, to);
     let y = ui.spring(key, to, Feel::new(0.2, 1.0));
-    ui.clip(r);
+    ui.clip(r.inset_xy(-room, 0.0));
     ui.clip_hits(r);
     if max > 1.0 {
         let h = (r.h * r.h / content).max(28.0);

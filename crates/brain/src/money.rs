@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Money: "100 usd to try" read into a question; the answer comes from a table of rates somebody else fetched.
 
 use crate::calc::{Answer, number, tidy, trimmed};

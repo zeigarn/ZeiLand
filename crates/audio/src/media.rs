@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Now playing (Spotify, browsers, video players) through the Global System Media Transport Controls.
 //! Purely event driven: nothing runs until a player reports a change.
 

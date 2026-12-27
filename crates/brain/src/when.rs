@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Dates, times and lengths of time the way people type them, in Turkish and in English, with or without the marks:
 //! "yarın 15:00 dişçi", "dentist at 3 pm tomorrow", "timer 1h 30".
 

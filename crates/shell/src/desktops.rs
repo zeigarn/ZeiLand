@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Windows' virtual desktops, as far as Windows lets other programs near them: which there are, what they are called and
 //! which window is on which. Changing is done the way a user does it, by keys; the parts of Windows that could do more
 //! have no fixed form and change with its updates.

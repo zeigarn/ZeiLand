@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Finds the login code in the text of a notification, so it can be offered for copying: "Doğrulama kodunuz: 482913",
 //! "G-482913 is your Google verification code". A wrong one is worse than none, so a number needs the right words near it.
 

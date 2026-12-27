@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What needs no Windows: geometry, colour, motion, texts, settings and the small brains behind search,
 //! dates and sums. Everything here can be tested on its own.
 pub mod geom;

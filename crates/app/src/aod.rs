@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The always-on display: a large clock on a black screen, with what is playing, a running timer and the lights.
 use std::time::Instant;
 
@@ -11,6 +12,8 @@ pub struct Aod { pub born: Instant, pub ends_by_input: bool, last: Option<Instan
 impl Aod { pub fn new(ends_by_input: bool) -> Aod { Aod { born: Instant::now(), ends_by_input, last: None } } }
 
 /// Full-screen, these show a film without telling Windows.
+/// Programs that show pages: they are no game however much of the screen they fill.
+pub const PAGES: [&str; 14] = ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc", "zen", "librewolf", "waterfox", "chromium", "thorium", "floorp", "palemoon"];
 pub const FILM: [&str; 14] = ["vlc", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "potplayer", "potplayer64", "potplayermini", "potplayermini64", "mpv", "kmplayer", "gom", "smplayer", "wmplayer"];
 
 impl View for Aod {

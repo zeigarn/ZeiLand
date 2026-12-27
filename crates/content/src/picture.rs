@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Pictures from bytes and back: PNG and whatever else Windows can read, and the bare bitmaps of the clipboard.
 use std::ptr::null;
 

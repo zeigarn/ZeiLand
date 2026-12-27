@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The user's choices, in the same file and under the same names as ever (%LOCALAPPDATA%\ZeiLand\settings.json), so
 //! they carry over from the first ZeiLand. Names this version does not know are kept as they are.
 use std::{io, path::Path};
@@ -192,7 +193,7 @@ pub struct Settings {
     pub drawer: Option<String>, pub drawer_height: f32, pub drawer_leaves: bool,
     /// After a restart: asks whether to open what was open.
     pub reopen_last: bool,
-    pub cards: Vec<Card>, pub show_cards: bool,
+    pub cards: Vec<Card>, pub show_cards: bool, /** Those beside the notifications, in their order; their place says nothing. */ pub centre_cards: Vec<Card>,
     pub search_files: bool, pub search_web: String,
     /// Emoji and signs used last, the newest first.
     pub symbols: Vec<String>,
@@ -238,7 +239,7 @@ impl Default for Settings {
             take_win_key: true, take_alt_tab: true, take_win_v: true, take_win_a: true, take_win_n: true, take_win_numbers: true,
             take_volume_keys: true, keys_in_games: false, win_drag: true, quick_look: true, keys: Default::default(), double_win: true, hold_win: true, corners: vec![String::new(); 4],
             scenes: [SceneKind::Work, SceneKind::Game, SceneKind::Evening].map(Scene::usual).to_vec(), scene_memory: Default::default(),
-            programs: Default::default(), sets: vec![], drawer: None, drawer_height: 0.55, drawer_leaves: true, reopen_last: true, cards: vec![], show_cards: true,
+            programs: Default::default(), sets: vec![], drawer: None, drawer_height: 0.55, drawer_leaves: true, reopen_last: true, cards: vec![], show_cards: true, centre_cards: vec![],
             search_files: true, search_web: "https://www.google.com/search?q=".into(), symbols: vec![],
             clipboard: true, clipboard_keep: 200, clipboard_pictures: true, clipboard_hints: true, shelf: vec![], weather_place: None, calendars: vec![], remind_minutes: Some(10),
             launches: Default::default(), other: Map::new(),

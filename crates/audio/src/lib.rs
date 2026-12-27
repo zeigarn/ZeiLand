@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Everything that sounds: volume, the mixer, sound devices, the microphone and who listens to it, and the players.
 //!
 //! All of it lives on one thread of its own. `Audio` only leaves wishes there and reads a snapshot, so it never waits

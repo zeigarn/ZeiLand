@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Other programs speak through the island: `ZeiLand.exe --say "Title" --text "More" --kind done|ask|error`, and Claude
 //! Code by its hooks. They say words, nothing else: neither buttons nor addresses are taken from them, as we may run with
 //! more rights than whoever speaks. Clicking brings the window forward that the words came from.

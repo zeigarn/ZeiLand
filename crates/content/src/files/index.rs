@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The index of Windows Search, asked in its own SQL through OLE DB.
 use std::{mem::offset_of, path::PathBuf, ptr::null_mut, time::SystemTime};
 

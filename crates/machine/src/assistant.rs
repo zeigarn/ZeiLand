@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The link to ZEI, the voice assistant, when it runs: it shows what it hears and answers on the island and uses the
 //! island's timer. ZEI is the server; this side looks for its pipe every few seconds, which is one failed file open
 //! while it isn't there. One JSON object to a line, both ways (ZEI's docs/protocol.md).

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The CPU's temperature. Windows has no way to read it without a driver, so this goes through PawnIO: its library
 //! runs a small signed module (assets/pawnio) in the kernel that reads the processor's own registers. The registers
 //! and the arithmetic are the ones LibreHardwareMonitor uses. It needs the driver and administrator mode.

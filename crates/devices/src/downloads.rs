@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Downloads finishing in the Downloads folder. Browsers write a download under a temporary name (Chrome, Edge,
 //! Brave, Opera, Vivaldi: ".crdownload"; Firefox: ".part") and give it its own name once it is complete: that rename
 //! is the moment. Windows reports it (ReadDirectoryChangesW), so nothing is polled and nothing runs while nothing is

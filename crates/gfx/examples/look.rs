@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A picture of the glass over a wallpaper: cargo run -p zei-gfx --example look -- wallpaper.png out.png [dark|light]
 use std::{path::Path, time::Instant};
 use zei_core::*;

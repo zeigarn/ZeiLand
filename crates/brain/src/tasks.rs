@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The to-do list and the calendar entries made here, kept as one readable JSON file. What a newer version or a person
 //! wrote into that file and this one does not know is carried along and written back.
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Draws the program's icon: cargo run -p zei-gfx --example icon -- crates/app/res/zeiland.ico [one of its own things: apps, bin …]
 use std::path::Path;
 use zei_core::*;

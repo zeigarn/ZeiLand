@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The picture a program gives with a notification, mostly of the person who wrote. Windows' own interface leaves it
 //! out, but it stands in the list Windows keeps on this computer. Of that list only the notifications already shown are
 //! looked up, and of those only the address of the picture; nothing is ever fetched from the network for it.

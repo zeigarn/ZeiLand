@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! How long nobody has touched the PC. Windows knows about the mouse and the keyboard but doesn't count a game
 //! controller as input, so without this the always-on display would come up over a game played with one.
 use std::{

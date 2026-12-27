@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 // The backdrop's blurred levels: every mip is made from the one above it and then smoothed, so the glass can
 // pick any blur with one trilinear look-up.
 cbuffer B : register(b0) { float2 texel; float2 dir; float4 area; }   // area: uv offset and scale of the source

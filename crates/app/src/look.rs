@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A quick look into the file chosen in Explorer: a picture, the pages of a PDF, a film, a text, what a folder or an
 //! archive holds. It never takes the keyboard, so the arrows go on choosing in Explorer and the look follows.
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, mpsc}, time::{Duration, Instant, UNIX_EPOCH}};

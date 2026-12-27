@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The sign of ZeiLand and the icons that go with it. What is not finished stays in the mind: a ring that has not
 //! closed, and its last piece, the island of the screen, on its way in. The others are made of the same few things: a dark tile, thick cream strokes, one light.
 use std::f32::consts::TAU;

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What the modules share: threads, events, device interfaces, Windows' strings.
 use std::{
     collections::VecDeque,

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The control centre: tiles of glass floating over the desktop. A tile with more to show grows into a page.
 use zei_audio::PlayerCommand;
 use zei_core::{motion::Feel, *};
@@ -321,14 +322,30 @@ impl Control {
         plans::want(cx);
         cx.redraw_in(30_000);
         let top = *r;
-        self.head(ui, r, tr("Kalan kullanım", "What is left"), None);
+        let told = !cx.services.plans.list.is_empty();
+        self.head(ui, r, if told { tr("Kalan kullanım", "What is left") } else { tr("Yapay zekâ kullanımı", "AI usage") }, None);
         if plain_button(ui, id("limits settings"), vec2(top.right() - 26.0, top.y + 22.0), 16.0, icon::GEAR_SIX, Face::IconFill).click { cx.act(Action::HideAll); crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage); }
         let (ink, soft, back) = (ui.ink(), ui.soft(), ui.fill_soft());
         let now = crate::said::unix();
         let all = cx.services.plans.list.clone();
-        if all.is_empty() { let l = r.cut_top(60.0); ui.text(tr("Henüz bilgi yok. Ayarlardan Claude Code'u bağlayabilir ya da Codex'i açabilirsin.", "Nothing yet. Connect Claude Code or turn on Codex in the settings."), l.inset_xy(18.0, 6.0), &TextStyle::new(12.5, 500).lines(3).color(soft)); }
+        let spent = cx.services.plans.spent.filter(|_| !plans::claude_told(cx));
+        if all.is_empty() && spent.is_none() { let l = r.cut_top(60.0); ui.text(tr("Henüz bilgi yok. Ayarlardan Claude Code'u bağlayabilir ya da Codex'i açabilirsin.", "Nothing yet. Connect Claude Code or turn on Codex in the settings."), l.inset_xy(18.0, 6.0), &TextStyle::new(12.5, 500).lines(3).color(soft)); }
+        if let Some(s) = spent {
+            let l = r.cut_top(28.0).inset_xy(18.0, 0.0);
+            ui.text("Claude", l, &TextStyle::new(14.0, 660).color(ink));
+            ui.text(tr("kullanılan token", "tokens used"), l, &TextStyle::new(11.5, 500).color(soft).right());
+            for (name, n) in [(tr("Son 5 saat", "Last 5 hours"), s.five_hours), (tr("Bugün", "Today"), s.today()), (tr("Son 7 gün", "Last 7 days"), s.week())] {
+                let l = r.cut_top(24.0).inset_xy(18.0, 0.0);
+                ui.text(name, l, &TextStyle::new(12.5, 540).color(ink));
+                ui.text(&plans::amount(n), l, &TextStyle::new(12.5, 640).tabular().color(ink).right());
+            }
+            let l = r.cut_top(66.0).inset_xy(18.0, 0.0);
+            crate::cards::columns(ui, rect(l.x, l.y + 8.0, l.w, l.h - 8.0), s.days.map(|d| d as f32), 1.0);
+            let l = r.cut_top(44.0).inset_xy(18.0, 4.0);
+            ui.text(tr("Kalan yüzdeyi Claude Code yalnızca terminalde söyler; uygulamasında harcanan sayılır.", "Claude Code tells what is left only in a terminal; of its app we count what was used."), l, &TextStyle::new(11.5, 480).lines(2).color(soft));
+        }
         for (i, p) in all.iter().enumerate() {
-            if i > 0 { self.rule(ui, r); }
+            if i > 0 || spent.is_some() { self.rule(ui, r); }
             let l = r.cut_top(28.0).inset_xy(18.0, 0.0);
             ui.text(&p.name, l, &TextStyle::new(14.0, 660).color(ink));
             // Old numbers say how old they are.

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What the day holds: the weather, calendars from the web, the user's own entries and tasks, and the bell for them.
 //! Asked for on the web are only the addresses the user gave (calendars), the place chosen (weather) and, once somebody
 //! turns money into another currency, the rates of the day.

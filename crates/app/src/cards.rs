@@ -1,10 +1,11 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Cards on the desktop: the time, the weather, the day, what is to be done, how the PC does, a note, a picture.
 //! They lie under every window and are taken along by the pointer; whoever wants none has none.
 use std::time::Instant;
 
 use zei_audio::PlayerCommand;
 use zei_brain::{tasks::Order, weather, when};
-use zei_core::{motion::Feel, settings::{Card, CardKind, CardSize}, *};
+use zei_core::{motion::Feel, settings::{Card, CardKind, CardSize, Settings}, *};
 use zei_gfx::{Face, TextStyle, icon};
 
 use crate::{agenda, cx::{Action, At, Cx, Panel, Room, View}, host::KeyPress, menu::Menu, services as sv, time, tr, ui::{Ui, id}, widgets::*};
@@ -21,12 +22,42 @@ pub const KINDS: [(CardKind, char, u32, &str, &str); 13] = [
     (CardKind::Clock, icon::CLOCK, 0x3A3A3C, "Saat", "Clock"), (CardKind::Weather, icon::CLOUD_SUN, 0x32ADE6, "Hava durumu", "Weather"), (CardKind::Month, icon::CALENDAR_DOTS, 0xFF453A, "Takvim", "Calendar"),
     (CardKind::Tasks, icon::LIST_CHECKS, 0xFF9F0A, "Görevler", "Tasks"), (CardKind::System, icon::GAUGE, 0x30D158, "Bilgisayarın durumu", "How the PC does"), (CardKind::Batteries, icon::BATTERY_CHARGING, 0x34C759, "Piller", "Batteries"),
     (CardKind::Player, icon::MUSIC_NOTES, 0xFF375F, "Çalan", "Now playing"), (CardKind::Note, icon::NOTE, 0xFFCC00, "Not", "Note"), (CardKind::Photo, icon::IMAGE, 0x5E5CE6, "Fotoğraf", "Photo"), (CardKind::Search, icon::MAGNIFYING_GLASS, 0x0A84FF, "Arama", "Search"),
-    (CardKind::ScreenTime, icon::HOURGLASS, 0x5E5CE6, "Ekran süresi", "Screen time"), (CardKind::Limits, icon::ROBOT, 0xD97757, "Yapay zekâ sınırları", "AI limits"), (CardKind::GitHub, icon::GITHUB_LOGO, 0x24292F, "GitHub çalışması", "GitHub activity"),
+    (CardKind::ScreenTime, icon::HOURGLASS, 0x5E5CE6, "Ekran süresi", "Screen time"), (CardKind::Limits, icon::ROBOT, 0xD97757, "Yapay zekâ kullanımı", "AI usage"), (CardKind::GitHub, icon::GITHUB_LOGO, 0x24292F, "GitHub çalışması", "GitHub activity"),
 ];
 pub fn name(k: CardKind) -> &'static str { KINDS.iter().find(|x| x.0 == k).map_or("", |x| tr(x.3, x.4)) }
 fn sizes(k: CardKind) -> &'static [CardSize] {
     use CardSize::*;
     match k { CardKind::System | CardKind::Batteries | CardKind::Player | CardKind::Limits | CardKind::ScreenTime | CardKind::GitHub => &[Small, Wide], CardKind::Tasks => &[Wide, Large], CardKind::Search => &[Wide], _ => &[Small, Wide, Large] }
+}
+
+/// What may stand beside the notifications as well: neither what that sheet shows already nor what is written on.
+pub const BESIDE: [CardKind; 7] = [CardKind::Limits, CardKind::GitHub, CardKind::ScreenTime, CardKind::System, CardKind::Batteries, CardKind::Player, CardKind::Clock];
+pub fn is_beside(s: &Settings, k: CardKind) -> bool { s.centre_cards.iter().any(|c| c.kind == k) }
+pub fn put_beside(s: &mut Settings, k: CardKind, on: bool) {
+    if on == is_beside(s, k) { return; }
+    if !on { return s.centre_cards.retain(|c| c.kind != k); }
+    let id = s.centre_cards.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    s.centre_cards.push(Card { id, kind: k, size: CardSize::Wide, ..Card::default() });
+    if k == CardKind::ScreenTime { s.screen_time = true; }
+}
+/// The same out of a menu: the sheet makes room for it at once.
+fn beside(cx: &mut Cx, change: impl FnOnce(&mut Settings)) {
+    let before = cx.settings.clone();
+    change(&mut cx.settings);
+    cx.changed(&before);
+    if cx.open.contains(&Panel::Centre) { cx.act(Action::Show(Panel::Centre, cx.corner_of(cx.drawing.0))); }
+}
+pub fn choose_beside(cx: &mut Cx, at: At) {
+    let mut m = Menu::new(false).head(tr("Widget'lar", "Widgets"));
+    for k in BESIDE { let on = is_beside(&cx.settings, k); m = m.check(on, name(k), move |cx| beside(cx, |s| put_beside(s, k, !on))); }
+    m.rule().item(icon::SQUARES_FOUR, tr("Masaüstüne kart ekle…", "Add a card to the desktop…"), |cx| crate::settings_ui::open_at(cx, crate::settings_ui::Page::Cards)).open(cx, at);
+}
+pub fn menu_beside(cx: &mut Cx, c: &Card, at: At) {
+    let (kind, mut m) = (c.kind, Menu::new(false).head(name(c.kind)));
+    for s in sizes(kind).iter().copied() {
+        m = m.check(c.size == s, if s == CardSize::Small { tr("Küçük", "Small") } else if s == CardSize::Wide { tr("Geniş", "Wide") } else { tr("Büyük", "Large") }, move |cx| beside(cx, |all| if let Some(c) = all.centre_cards.iter_mut().find(|c| c.kind == kind) { c.size = s; }));
+    }
+    m.rule().item(icon::PLUS, tr("Widget ekle…", "Add a widget…"), move |cx| choose_beside(cx, at)).danger(icon::TRASH, tr("Kaldır", "Remove"), move |cx| beside(cx, |s| put_beside(s, kind, false))).open(cx, at);
 }
 
 /// The first place free of other cards: from the upper right corner downwards, then further left.
@@ -167,21 +198,9 @@ impl View for CardView {
         } else if self.from.take().is_some() && std::mem::take(&mut self.moved) { cx.save(); ui.moving = true; }
         if whole.right { self.menu(cx, &c, at_pointer(ui, &room)); }
 
-        let inner = r.inset(15.0);
         match c.kind {
-            CardKind::Clock => clock(ui, cx, inner, c.size),
-            CardKind::Weather => sky(ui, cx, inner, c.size, whole.click),
-            CardKind::Month => month(ui, cx, inner, c.size, whole.click, &room),
-            CardKind::Tasks => tasks(ui, cx, inner, c.size),
-            CardKind::System => system(ui, cx, inner, c.size, whole.click),
-            CardKind::Batteries => batteries(ui, cx, inner, c.size),
-            CardKind::Player => player(ui, cx, r, c.size),
-            CardKind::Photo => photo(ui, cx, r, &c, whole.click),
-            CardKind::Search => search(ui, cx, r, whole.click),
-            CardKind::Limits => limits(ui, cx, inner, c.size, whole.click),
-            CardKind::ScreenTime => screen_time(ui, cx, inner, c.size, whole.click),
-            CardKind::GitHub => github(ui, cx, inner, c.size, whole.click),
             CardKind::Note => {
+                let inner = r.inset(15.0);
                 if !self.read { self.read = true; self.text.set(&c.text); }
                 let on = crate::host::has_keys(room.hwnd);
                 let style = TextStyle::new(if c.size == CardSize::Small { 14.0 } else { 15.0 }, 520).color(ui.ink()).lines(40);
@@ -193,8 +212,29 @@ impl View for CardView {
                 if on_text.right { self.menu(cx, &c, at_pointer(ui, &room)); }
                 if self.changed.is_some_and(|t| t.elapsed().as_millis() > 900) || !on && self.changed.is_some() { self.keep(cx); } else if self.changed.is_some() { cx.redraw_in(950); }
             }
+            _ => face(ui, cx, &c, r, whole.click, room.screen),
         }
         Some(r.inset(-SIDE))
+    }
+}
+
+/// What a card shows, on the desktop as well as beside the notifications.
+pub fn face(ui: &mut Ui, cx: &mut Cx, c: &Card, r: Rect, click: bool, screen: usize) {
+    let inner = r.inset(15.0);
+    match c.kind {
+        CardKind::Clock => clock(ui, cx, inner, c.size),
+        CardKind::Weather => sky(ui, cx, inner, c.size, click),
+        CardKind::Month => month(ui, cx, inner, c.size, click, screen),
+        CardKind::Tasks => tasks(ui, cx, inner, c.size),
+        CardKind::System => system(ui, cx, inner, c.size, click),
+        CardKind::Batteries => batteries(ui, cx, inner, c.size),
+        CardKind::Player => player(ui, cx, r, c.size),
+        CardKind::Photo => photo(ui, cx, r, c, click),
+        CardKind::Search => search(ui, cx, r, click),
+        CardKind::Limits => limits(ui, cx, inner, c.size, click),
+        CardKind::ScreenTime => screen_time(ui, cx, inner, c.size, click),
+        CardKind::GitHub => github(ui, cx, inner, c.size, click),
+        CardKind::Note => {}
     }
 }
 
@@ -302,11 +342,11 @@ fn events(ui: &mut Ui, r: Rect, list: &[agenda::Entry]) {
     }
 }
 
-fn month(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool, room: &Room) {
+fn month(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool, screen: usize) {
     let (ink, soft, faint) = (ui.ink(), ui.soft(), ui.faint());
     let (today, wall, turkish) = (agenda::now().date, time::now(), !crate::english());
     cx.redraw_in(60_000);
-    if click { cx.act(Action::Toggle(Panel::Centre, cx.corner_of(room.screen))); }
+    if click { cx.act(Action::Toggle(Panel::Centre, cx.corner_of(screen))); }
     if size != CardSize::Large {
         ui.text(time::day(wall.weekday), rect(r.x, r.y - 1.0, 134.0, 18.0), &TextStyle::new(13.0, 700).color(ui.mark()));
         ui.text(&wall.day.to_string(), rect(r.x - 1.0, r.y + 14.0, 134.0, 54.0), &TextStyle::new(56.0, 300).own().color(ink));
@@ -412,7 +452,29 @@ fn limits(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
     use crate::plans;
     plans::want(cx);
     let plans_all = cx.services.plans.list.clone();
-    if click { if plans_all.is_empty() { crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage); } else { let at = cx.corner_of(cx.screen_in_use()); cx.control_page = crate::control::Page::Limits; cx.act(Action::Toggle(Panel::Control, at)); } }
+    let told = cx.services.plans.spent.filter(|_| !plans::claude_told(cx));
+    if click { if plans_all.is_empty() && told.is_none() { crate::settings_ui::open_at(cx, crate::settings_ui::Page::Usage); } else { let at = cx.corner_of(cx.screen_in_use()); cx.control_page = crate::control::Page::Limits; cx.act(Action::Toggle(Panel::Control, at)); } }
+    // Claude Code does not say what is left: then what was used, and beside it what others say.
+    if let Some(s) = told && (plans_all.is_empty() || size != CardSize::Small) {
+        let left = rect(r.x, r.y, if size == CardSize::Small { r.w } else { r.w * 0.44 }, r.h);
+        spent(ui, left, &s);
+        let right = rect(left.right() + 22.0, r.y, r.right() - left.right() - 22.0, r.h);
+        if size == CardSize::Small { return; }
+        if plans_all.is_empty() { return columns(ui, right, s.days.map(|d| d as f32), 1.0); }
+        let (ink, soft, now) = (ui.ink(), ui.soft(), crate::said::unix());
+        for (i, (p, l)) in plans_all.iter().flat_map(|p| p.limits.iter().map(move |l| (p, l))).take(2).enumerate() {
+            let (w, left) = ((right.w - 8.0) / 2.0, l.left(now));
+            let (big, x) = (w / 2.0 - 5.0, right.x + i as f32 * (w + 8.0) + w / 2.0);
+            let at = vec2(x, right.y + big + 6.0);
+            let shown = ui.spring(id(("limit", i)), left, Feel::new(0.6, 1.0));
+            dial(ui, at, big, shown, plans::colour(left));
+            ui.text(&format!("{:.0}", left * 100.0), Rect::centered(at, 60.0, 22.0), &TextStyle::new(19.0, 700).own().tabular().center().color(ink));
+            ui.text(&p.name, Rect::centered(vec2(x, at.y + big + 17.0), w, 16.0), &TextStyle::new(12.0, 680).center().color(ink));
+            ui.text(&plans::name(l), Rect::centered(vec2(x, at.y + big + 33.0), w, 15.0), &TextStyle::new(11.5, 560).center().color(soft));
+        }
+        return;
+    }
+    if plans_all.is_empty() && !cx.services.plans.looked && !cx.services.stage { return hint(ui, r, icon::ROBOT, rgb(0xD97757), tr("Kayıtlar okunuyor…", "Reading what is kept…")); }
     if plans_all.is_empty() { return hint(ui, r, icon::ROBOT, rgb(0xD97757), tr("Claude Code'u ya da Codex'i bağlamak için tıkla", "Click to connect Claude Code or Codex")); }
     let (ink, soft, now) = (ui.ink(), ui.soft(), crate::said::unix());
     let all: Vec<_> = plans_all.iter().flat_map(|p| p.limits.iter().map(move |l| (p, l))).collect();
@@ -436,19 +498,36 @@ fn limits(ui: &mut Ui, cx: &mut Cx, r: Rect, size: CardSize, click: bool) {
     }
 }
 
+/// Tokens of today, of the last five hours and of the week.
+fn spent(ui: &mut Ui, r: Rect, s: &zei_brain::spent::Sums) {
+    let (ink, soft) = (ui.ink(), ui.soft());
+    ui.text(tr("Claude · bugün", "Claude · today"), rect(r.x, r.y - 2.0, r.w, 16.0), &TextStyle::new(12.0, 600).color(soft));
+    ui.text(&crate::plans::amount(s.today()), rect(r.x, r.y + 13.0, r.w, 28.0), &TextStyle::new(23.0, 700).own().color(ink));
+    ui.text(tr("token", "tokens"), rect(r.x, r.y + 41.0, r.w, 15.0), &TextStyle::new(11.5, 540).color(soft));
+    for (i, (name, n)) in [(tr("5 saat", "5 hours"), s.five_hours), (tr("7 gün", "7 days"), s.week())].into_iter().enumerate() {
+        let l = rect(r.x, r.bottom() - (2 - i) as f32 * 22.0 + 2.0, r.w, 22.0);
+        ui.text(name, l, &TextStyle::new(12.0, 540).color(soft));
+        ui.text(&crate::plans::amount(n), l, &TextStyle::new(12.0, 640).tabular().color(ink).right());
+    }
+}
+
 /// The last seven days as columns, today at the right.
 pub fn week(ui: &mut Ui, cx: &Cx, r: Rect) {
     let today = agenda::now().date;
-    let all: Vec<u32> = (0..7).map(|i| cx.usage.all.total(today.plus(i - 6))).collect();
-    let most = all.iter().copied().max().unwrap_or(0).max(3600) as f32;
+    columns(ui, r, std::array::from_fn(|i| cx.usage.all.total(today.plus(i as i64 - 6)) as f32), 3600.0);
+}
+/// `least`: what a full column stands for at least.
+pub fn columns(ui: &mut Ui, r: Rect, all: [f32; 7], least: f32) {
+    let today = agenda::now().date;
+    let most = all.iter().copied().fold(least, f32::max);
     let (soft, back, quiet) = (ui.soft(), ui.fill_soft(), ui.faint().fade(0.75));
     let w = r.w / 7.0;
     let tall = r.h - 18.0;
     for (i, s) in all.iter().enumerate() {
         let day = today.plus(i as i64 - 6);
-        let h = (tall * *s as f32 / most).max(3.0);
+        let h = (tall * *s / most).max(3.0);
         let bar = rect(r.x + (i as f32 + 0.5) * w - 7.0, r.y + tall - h, 14.0, h);
-        ui.round(bar, 4.0f32.min(h / 2.0), if *s == 0 { back } else if i == 6 { accent() } else { quiet });
+        ui.round(bar, 4.0f32.min(h / 2.0), if *s == 0.0 { back } else if i == 6 { accent() } else { quiet });
         let name = if crate::english() { ["M", "T", "W", "T", "F", "S", "S"] } else { ["P", "S", "Ç", "P", "C", "C", "P"] }[day.weekday() as usize];
         ui.text(name, rect(r.x + i as f32 * w, r.bottom() - 14.0, w, 14.0), &TextStyle::new(10.5, 600).center().color(soft));
     }

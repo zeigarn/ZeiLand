@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Springs instead of fixed curves: a target can change in mid-flight and the speed carries over.
 
 /// How a spring moves: `response` is roughly the time to arrive, in seconds; `damping` 1 comes to rest without

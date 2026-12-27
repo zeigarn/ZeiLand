@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Wireless mice, keyboards and headsets on 2.4 GHz receivers, and their batteries. Windows has no common way to
 //! read these (only Bluetooth devices report a battery), so each brand's receiver is asked in its own protocol.
 //! Logitech (HID++), Corsair (Bragi) and the SONiX receivers of Aula-type keyboards are spoken to directly: they are

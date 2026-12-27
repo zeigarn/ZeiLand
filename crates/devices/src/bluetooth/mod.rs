@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Bluetooth: its switch, the paired devices, whether each is connected and how full its battery is when Windows
 //! knows it (the number its own Settings show). Everything comes from Windows' device watchers as it changes;
 //! nothing is polled and no search is ever started.

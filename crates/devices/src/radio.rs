@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The switch of a radio, the same one Windows' own quick settings turn. It needs no location consent.
 use std::{thread::sleep, time::Duration};
 

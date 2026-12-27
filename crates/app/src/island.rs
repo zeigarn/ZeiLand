@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The island: a drop of dark glass in the middle of the top edge that changes shape with what is happening.
 use std::{collections::VecDeque, rc::Rc, sync::Arc, time::{Duration, Instant}};
 

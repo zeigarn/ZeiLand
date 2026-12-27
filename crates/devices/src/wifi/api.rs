@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! wlanapi, with its handles, lists and codes put away.
 #![allow(non_upper_case_globals)] // Windows' names, in patterns
 use std::ffi::c_void;

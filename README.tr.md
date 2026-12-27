@@ -39,7 +39,7 @@ Seni asla görev çubuksuz bırakmaz. Kapatınca, güncellenince, görev yöneti
 
 **Ekran görüntüsü** (PrintScreen) — bir pencere ya da ekranın bir parçası; ok, kutu, kalem, yazı, sıra numarası ve gizleme fırçasıyla. Resimdeki yazı kopyalanabilir, resim her şeyin üstüne iğnelenebilir.
 
-**Masaüstü kartları** — saat, hava, takvim, görevler, not, fotoğraf, bilgisayarın durumu. **Modlar** — çalışma, oyun, akşam: birkaç ayar birlikte değişir, birlikte geri döner.
+**Masaüstü kartları** — saat, hava, takvim, görevler, not, fotoğraf, bilgisayarın durumu. Claude Code kullanımın, ekran süresi, GitHub ve ötekiler takvim ile bildirimlerin yanında da durur, sürükleyerek sıralanır. **Modlar** — çalışma, oyun, akşam: birkaç ayar birlikte değişir, birlikte geri döner.
 
 **Kullanım** — Codex ve Claude planından ne kadar kaldığı, bugün hangi programın ne kadar önde durduğu (sen açana kadar kapalı), GitHub günlerin, mola zamanı gelince bir haber. Başka programlar da adada konuşabilir: `ZeiLand.exe --say "Bitti" --text "Bütün testler geçti"`.
 
@@ -59,6 +59,7 @@ Windows 11 için yapıldı ve onda denendi. Eski sürümlerde açılır ama baz�
 
 - **Sana dair hiçbir şey bilgisayardan çıkmaz.** ZeiLand yeni sürüm için GitHub'a bakar. Bunun dışında yalnızca sen istersen: seçtiğin şehrin havası ([Open-Meteo](https://open-meteo.com)), adresini girdiğin takvimler aramaya para tutarı yazdığında günün kurları ve adını girersen herkese açık GitHub sayfan.
 - **Her şey** `%LOCALAPPDATA%\ZeiLand` klasöründedir: ayarlar, görevler ve kayıtlar, pano geçmişi.
+- **Tam ekran sitede ve filmde** çubuk ile dock çekilir, imleç kenarlarına gelince geri döner.
 - **Tam ekran oyunda** ZeiLand yoktur: pencere yok, klavye dinleyicisi yok, bütün tuşlar oyunun (tuşlarımızı orada da istemezsen).
 - **İşlemci sıcaklığı** yönetici yetkisi ve [PawnIO](https://pawnio.eu) sürücüsü ister; kurulum bunu önerir. Geri kalan her şey ikisi olmadan da çalışır.
 - **Kablosuz aygıtlar:** Logitech, Corsair ve SONiX alıcıları dışındakileri [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) okur; ayrı bir programdır, birlikte gelir.
@@ -87,6 +88,16 @@ cargo test --workspace
 
 ## Lisans
 
-Kod, ticari olmayan her iş için serbesttir: kullanabilir, değiştirebilir, paylaşabilirsin; satamazsın ([PolyForm Noncommercial 1.0.0](LICENSE)). Zeigarn yazı tipleri, adı ve simgesi bunun dışındadır: [assets/fonts/Zeigarn-FONT-LICENSE.txt](assets/fonts/Zeigarn-FONT-LICENSE.txt). Değiştirilmiş bir ZeiLand dört Zeigarn yazı tipi dosyasını içeremez; onlar olmadan Inter ile derlenir. 1.1.0'a kadarki sürümler MIT ile yayınlandı.
+Kod, ticari olmayan her iş için serbesttir: kullanabilir, değiştirebilir, paylaşabilirsin; satamazsın ([PolyForm Noncommercial 1.0.0](LICENSE)). **ZEIGARN adı geçmeden paylaşılamaz**: kopyada "ZeiLand by ZEIGARN", değiştirilmiş sürümde "Based on ZeiLand by ZEIGARN" yazar, ikisi de buraya bağlantı verir; değiştirilmiş sürümün adı ve simgesi kendine ait olur.
+
+| Ne | Lisans |
+|---|---|
+| Kod | [PolyForm Noncommercial 1.0.0, ZEIGARN'ın adını anma şartıyla](LICENSE) |
+| Resimler ve yazılar (`docs`, README'ler) | [CC BY-NC-ND 4.0](docs/LICENSE.txt): olduğu gibi, adıyla, ticari olmadan |
+| Zeigarn yazı tipleri | [kendi lisansı](assets/fonts/Zeigarn-FONT-LICENSE.txt): yalnızca ZeiLand'ın içinde |
+| Adlar, kapı, gözlük, simge | [lisanslanmaz](TRADEMARKS.md) |
+| Başkalarının parçaları | [kendi lisansları](installer/THIRD-PARTY-NOTICES.txt) |
+
+Değiştirilmiş bir ZeiLand dört Zeigarn yazı tipi dosyasını içeremez; onlar olmadan Inter ile derlenir. 1.1.0'a kadarki sürümler MIT ile yayınlandı.
 
 Kullandığı parçalar [THIRD-PARTY-NOTICES](installer/THIRD-PARTY-NOTICES.txt) dosyasında.

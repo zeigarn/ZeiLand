@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! QR codes: a text as a square of dark and light, to be read by a phone. Bytes only, level M (a seventh of it may
 //! be damaged), up to 213 bytes: enough for an address.
 

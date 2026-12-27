@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Start and search in one: a drop of glass to type in, all programs under it, and what is found in their place.
 use zei_core::{motion::Feel, *};
 use zei_gfx::{Face, Shape, TextStyle, icon};

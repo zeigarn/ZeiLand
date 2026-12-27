@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The brain of the level bars: from peaks to heights.
 
 /// How often the sound is listened to, in seconds; the shares below are per this long.

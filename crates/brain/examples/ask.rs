@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Shows what each line of the input means to every parser: `echo "yarın 9'da" | cargo run --example ask [-- en]`
 
 use zei_brain::{calc, codes, kinds, pages, when};

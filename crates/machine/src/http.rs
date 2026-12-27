@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A small HTTPS GET over WinHTTP, for the update check, the weather and calendars. It says "ZeiLand" and nothing
 //! else about this PC: no cookies, no sign-in, no version.
 use std::{

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A small immediate interface: a view draws itself from its state on every frame and asks, as it goes, whether the
 //! pointer is on this or that. What has to live between frames (springs, what is pressed) is kept here by id.
 use std::{collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, ops::{Deref, DerefMut}};

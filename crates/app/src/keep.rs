@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What is kept about windows: what a program is to be like whenever it opens or is in front, one program that slides
 //! in from the top at a key, sets of windows that belong together, what was closed last, and what was put off.
 use std::{collections::HashMap, path::PathBuf, time::{Duration, Instant}};

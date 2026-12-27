@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A laptop's own panel: Windows sets its backlight through WMI (root\wmi, WmiMonitorBrightness).
 use windows::{
     Win32::{

@@ -1,10 +1,11 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Under the clock: the weather, the month, what the day holds and what is to be done; beside them the notifications.
 use std::{sync::Arc, time::Instant};
 
 use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK, LOCALE_RETURN_NUMBER};
 use zei_brain::{tasks::{Event, Order, Task}, weather, when::{self, Date}};
 use zei_content::{Access, Notification};
-use zei_core::{motion::Feel, *};
+use zei_core::{motion::Feel, settings::CardSize, *};
 use zei_gfx::{Face, TextStyle, icon};
 use zei_shell::Screen;
 
@@ -25,7 +26,9 @@ pub struct Centre {
     task: Option<bool>,
     undo: Option<(Undo, Instant)>,
     open: Vec<String>,
-    notes_h: f32, day_h: f32,
+    notes_h: f32, day_h: f32, beside_h: f32,
+    /// The widget being dragged, where it was taken, and whether that changed their order.
+    dragged: Option<(u32, Vec2)>, sorted: bool,
     first: Option<u32>,
 }
 
@@ -323,7 +326,13 @@ impl Centre {
             ui.is_on(id("quiet"), q);
             if t.hot { cx.tip(tr("Rahatsız etme", "Do not disturb"), at_of(ui, cx, vec2(x, head.bottom() + 6.0))); }
             if t.click { sv::toggle_quiet(cx); }
+            x -= 36.0;
         }
+        let t = round_button(ui, id("widgets"), vec2(x, head.cy()), 14.0, icon::SQUARES_FOUR, Face::IconFill, None);
+        ui.call(id("widgets"), tr("Widget'lar", "Widgets"));
+        let at = at_of(ui, cx, vec2(x, head.bottom() + 6.0));
+        if t.hot { cx.tip(tr("Widget ekle", "Add a widget"), at); }
+        if t.click { crate::cards::choose_beside(cx, at); }
 
         let below = rect(r.x, head.bottom() + 8.0, r.w, r.h - head.h - 8.0);
         let word = match cx.services.notes_access {
@@ -349,7 +358,7 @@ impl Centre {
         // One stack for each program; the newest on top, the others under it until it is opened.
         let mut stacks: Vec<(String, Vec<Arc<Notification>>)> = vec![];
         for n in list.iter() { let k = if n.app_id.is_empty() { &n.app } else { &n.app_id }; match stacks.iter_mut().find(|s| s.0 == *k) { Some(s) => s.1.push(n.clone()), None => stacks.push((k.clone(), vec![n.clone()])) } }
-        let y0 = below.y - scroll_begin(ui, id("notes"), rect(below.x - 14.0, below.y - 4.0, below.w + 28.0, below.h + 8.0), self.notes_h);
+        let y0 = below.y - scroll_shaded(ui, id("notes"), rect(below.x - 8.0, below.y - 4.0, below.w + 16.0, below.h + 8.0), self.notes_h, 30.0);
         let mut y = y0;
         for (turn, (app, notes)) in stacks.iter().enumerate() {
             ui.arrive(turn + 1, rect(below.x, y, below.w, 80.0), come);
@@ -378,6 +387,57 @@ impl Centre {
         let h = y - y0 + 10.0;
         if (h - self.notes_h).abs() > 0.5 { self.notes_h = h; ui.moving = true; }
         head.h + 8.0 + h.min(below.h)
+    }
+
+    /// The widgets, one under the other; two small ones share a line. Taken by the pointer they change places.
+    fn beside(&mut self, ui: &mut Ui, cx: &mut Cx, r: Rect, screen: usize, come: f32) {
+        let cards = cx.settings.centre_cards.clone();
+        let half = (r.w - G) / 2.0;
+        let (mut y, mut hole) = (0.0, None::<f32>);
+        let places: Vec<Rect> = cards.iter().map(|c| match c.size {
+            CardSize::Small => match hole.take() { Some(at) => rect(half + G, at, half, half), None => { hole = Some(y); y += half + G; rect(0.0, y - half - G, half, half) } },
+            s => { let h = crate::cards::size(s).y; y += h + G; rect(0.0, y - h - G, r.w, h) }
+        }).collect();
+        let top = r.y - scroll_shaded(ui, id("beside"), rect(r.x - 8.0, r.y - 4.0, r.w + 16.0, r.h + 8.0), self.beside_h, 30.0);
+        let (mouse, mut to) = (ui.mouse(), None);
+        let held = self.dragged.map(|d| d.0);
+        // What is dragged lies over the others.
+        let mut order: Vec<usize> = (0..cards.len()).collect();
+        order.sort_by_key(|i| Some(cards[*i].id) == held);
+        for i in order {
+            let (c, p) = (&cards[i], places[i]);
+            let feel = Feel::new(0.32, 0.86);
+            let at = vec2(ui.spring(id(("beside x", c.id)), p.x, feel), ui.spring(id(("beside y", c.id)), p.y, feel));
+            let mine = held == Some(c.id);
+            let lift = ui.spring(id(("beside up", c.id)), mine as u8 as f32, Feel::new(0.22, 0.8));
+            let mut here = rect(r.x + at.x, top + at.y, p.w, p.h);
+            if let Some((_, from)) = self.dragged.filter(|_| mine) { here = rect(mouse.x - from.x, mouse.y - from.y, p.w, p.h); }
+            if here.y > r.bottom() + 20.0 || here.bottom() < r.y - 20.0 { continue; }
+            ui.arrive(i + 1, here, come);
+            ui.save();
+            ui.zoom(here.center(), 1.0 + 0.025 * lift);
+            Self::tile(ui, cx, here);
+            let t = ui.touch(id(("beside", c.id)), here);
+            if t.held && t.drag.is_some() {
+                let (_, from) = *self.dragged.get_or_insert((c.id, ui.pressed_at() - vec2(here.x, here.y)));
+                let centre = vec2(mouse.x - from.x + p.w / 2.0 - r.x, mouse.y - from.y + p.h / 2.0 - top);
+                to = places.iter().enumerate().min_by(|a, b| { let d = |q: &Rect| { let v = q.center() - centre; v.x * v.x + v.y * v.y }; d(a.1).total_cmp(&d(b.1)) }).map(|b| (i, b.0)).filter(|m| m.0 != m.1);
+                ui.moving = true;
+            } else if mine {
+                // Let go: it slides from here to its place.
+                (ui.place(id(("beside x", c.id)), here.x - r.x), ui.place(id(("beside y", c.id)), here.y - top));
+                self.dragged = None;
+                if std::mem::take(&mut self.sorted) { cx.save(); }
+                ui.moving = true;
+            }
+            if t.right { let at = at_of(ui, cx, mouse); crate::cards::menu_beside(cx, c, at); }
+            crate::cards::face(ui, cx, c, here, t.click && !mine, screen);
+            ui.restore();
+            ui.restore();
+        }
+        scroll_end(ui);
+        if let Some((a, b)) = to { let c = cx.settings.centre_cards.remove(a); cx.settings.centre_cards.insert(b, c); self.sorted = true; }
+        if (y - G - self.beside_h).abs() > 0.5 { self.beside_h = y - G; ui.moving = true; }
     }
 
     fn body(n: &Notification) -> String { n.body.join(" ") }
@@ -436,10 +496,10 @@ fn at_of(ui: &Ui, cx: &Cx, p: Vec2) -> At { let (screen, area) = cx.drawing; At 
 impl View for Centre {
     fn area(&mut self, cx: &mut Cx, screen: &Screen, _: At) -> Rect {
         let k = screen.scale;
-        let w = (NOTES + G + DAY + SIDE * 2.0) * k;
+        let w = (NOTES + G + DAY + if cx.settings.centre_cards.is_empty() { 0.0 } else { G + DAY } + SIDE * 2.0) * k;
         let top = if cx.settings.bar { bar::HEIGHT } else { 0.0 } + 10.0;
         let bottom = if cx.dock_hides() == settings::Hide::Never { cx.settings.dock_size * 1.34 + 14.0 } else { 10.0 };
-        let h = (screen.area.h / k - top - bottom).min(980.0) + SIDE * 2.0;
+        let h = (screen.area.h / k - top - bottom).min(1180.0) + SIDE * 2.0;
         rect((screen.area.right() - w + (SIDE - 10.0) * k).round(), (screen.area.y + (top - SIDE) * k).round(), w.round(), (h * k).round())
     }
 
@@ -483,6 +543,12 @@ impl View for Centre {
         ui.translate(shift(1.0), 0.0);
         self.notes(ui, cx, rect(all.right() - DAY - G - NOTES, all.y, NOTES, all.h), room.open);
         ui.restore();
+        if !cx.settings.centre_cards.is_empty() {
+            ui.save();
+            ui.translate(shift(2.0), 0.0);
+            self.beside(ui, cx, rect(all.right() - DAY * 2.0 - G * 2.0 - NOTES, all.y, DAY, all.h), room.screen, room.open);
+            ui.restore();
+        }
         Some(room.all())
     }
 }

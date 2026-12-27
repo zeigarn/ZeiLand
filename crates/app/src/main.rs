@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! ZeiLand: a desktop shell for Windows with a Dynamic Island.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -40,6 +41,7 @@ mod settings_ui;
 mod shelf;
 mod shot;
 mod speak;
+mod spent;
 mod start;
 mod switcher;
 mod time;

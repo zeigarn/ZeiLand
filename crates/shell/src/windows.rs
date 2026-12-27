@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 use std::{cell::RefCell, collections::{HashMap, HashSet}, path::PathBuf};
 
 use ::windows::{
@@ -45,6 +46,8 @@ thread_local! { static EVENTS: RefCell<Vec<(u32, isize)>> = const { RefCell::new
 
 /// What happened to windows since the last call. Filled while the thread that called `watch` handles its messages.
 pub fn events() -> Vec<(u32, isize)> { EVENTS.take() }
+/// Whether there are any.
+pub fn heard() -> bool { EVENTS.with_borrow(|e| !e.is_empty()) }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
     if object != OBJID_WINDOW.0 || child != 0 || h.is_invalid() { return; }
@@ -248,13 +251,48 @@ pub fn shape(h: isize) -> f32 {
     if r.w > 40.0 && r.h > 40.0 { r.w / r.h } else { 1.6 }
 }
 
-/// Something in front fills a whole screen: a game, a film, a presentation. Returns that screen.
-pub fn full_screen() -> Option<isize> {
+/// Something in front fills a whole screen: a game, a film, a presentation. Returns that screen and the window.
+pub fn full_screen() -> Option<(isize, isize)> {
     unsafe {
         let h = GetForegroundWindow();
         if h.is_invalid() { return None; }
-        if SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) { return Some(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize); }
-        fills(h)
+        if SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) { return Some((MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize, h.0 as isize)); }
+        fills(h).map(|s| (s, h.0 as isize))
+    }
+}
+/// The topmost large window fills its screen, whether it is in front or not.
+pub fn covered() -> bool {
+    unsafe extern "system" fn one(h: HWND, found: LPARAM) -> BOOL {
+        let skip = !unsafe { IsWindowVisible(h) }.as_bool() || unsafe { IsIconic(h) }.as_bool() || is_cloaked(h) || long(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 != 0 || window_process(h) == std::process::id();
+        let r = if skip { Rect::ZERO } else { seen_rect(h.0 as isize) };
+        if r.w * r.h < 640.0 * 480.0 { return true.into(); }
+        unsafe { *(found.0 as *mut bool) = fills(h).is_some() };
+        false.into()
+    }
+    let mut found = false;
+    unsafe { let _ = EnumWindows(Some(one), LPARAM(&raw mut found as isize)); }
+    found
+}
+
+/// The process of the window in front, unless that is the desktop or one of ours.
+pub fn in_front() -> Option<u32> {
+    let h = unsafe { GetForegroundWindow() };
+    let pid = window_process(h);
+    (pid != 0 && pid != std::process::id() && !matches!(class_name(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")).then_some(pid)
+}
+
+/// The same window while a sheet of ours is in front of it: does it fill its screen still?
+pub fn still_full(h: isize) -> Option<(isize, isize)> {
+    if window_process(unsafe { GetForegroundWindow() }) != std::process::id() { return None; }
+    fills(hwnd(h)).map(|s| (s, h))
+}
+
+/// The pointer can be seen and may go everywhere: no game holds it.
+pub fn pointer_is_free() -> bool {
+    let (mut c, mut r) = (CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() }, RECT::default());
+    unsafe {
+        GetCursorInfo(&mut c).is_ok() && c.flags == CURSOR_SHOWING && !c.hCursor.is_invalid() && GetClipCursor(&mut r).is_ok()
+            && r.right - r.left >= GetSystemMetrics(SM_CXVIRTUALSCREEN) && r.bottom - r.top >= GetSystemMetrics(SM_CYVIRTUALSCREEN)
     }
 }
 

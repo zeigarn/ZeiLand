@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Administrator mode, which only the CPU temperature needs, and getting out of it again to start other programs.
 use std::sync::OnceLock;
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Caps Lock and Num Lock pressed: whether it is now on or off. Windows hands a window of ours the keyboard's raw
 //! input (RIDEV_INPUTSINK, without taking it from anyone); of each key only its code is looked at, and only these
 //! two keys are acted on. Nothing is polled and nothing is kept.

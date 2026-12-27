@@ -1,14 +1,15 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What is left of the limits of AI plans, from what other programs keep on this computer: Codex writes it into its
 //! sessions, Claude Code tells its status line, and anything else may write a file or answer at an address.
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime}};
 
-use zei_brain::limits::{self, Limit, Pace, Plan};
+use zei_brain::{limits::{self, Limit, Pace, Plan}, spent::Sums};
 use zei_gfx::icon;
 
 use crate::{cx::Cx, island::{Face, Notice}, said::unix, services::News, tr, widgets::*};
 
 #[derive(Default)]
-pub struct Plans { pub list: Arc<[Plan]>, asked: Option<Instant>, web: HashMap<String, (Instant, Option<Plan>)>, warned: Vec<(String, Option<i64>)> }
+pub struct Plans { pub list: Arc<[Plan]>, /** What Claude Code used by our own count; None while it is not connected. */ pub spent: Option<Sums>, /** Whether that was looked for yet. */ pub looked: bool, asked: Option<Instant>, web: HashMap<String, (Instant, Option<Plan>)>, warned: Vec<(String, Option<i64>)> }
 
 /// Where our own status line and any other program puts its numbers.
 pub fn folder() -> PathBuf { crate::start::data().join("limits") }
@@ -34,8 +35,25 @@ pub fn want(cx: &mut Cx) {
         if own && let Some(c) = newest_codex(&codex()) { all.push(c); }
         all.extend(sources.iter().filter(|s| !s.starts_with("https://")).filter_map(|s| of_file(Path::new(s))));
         post(News::Plans(all));
+        // How much is left Claude Code only tells in a terminal. What was used it writes down everywhere.
+        let sums = crate::agents::state().limits.then(|| {
+            let (now, wall) = (unix(), crate::agenda::now());
+            // To the quarter of an hour, as the clocks of the world are.
+            let ahead = ((wall.date.days() * 86_400 + wall.seconds() as i64 - now) as f64 / 900.0).round() as i64 * 900;
+            crate::spent::look(&crate::agents::folder().join("projects"), &crate::start::data().join("claude-spent.bin"), now, ahead)
+        });
+        post(News::Spent(sums));
     });
 }
+
+/// "1,2 milyon", "340 bin".
+pub fn amount(n: u64) -> String {
+    let (v, small, large) = (n as f64, tr(" bin", "K"), tr(" milyon", "M"));
+    let one = |v: f64| { let s = format!("{v:.1}"); let s = s.strip_suffix(".0").map(str::to_owned).unwrap_or(s); if crate::english() { s } else { s.replace('.', ",") } };
+    if n < 1000 { n.to_string() } else if v < 999_500.0 { if v < 9950.0 { format!("{}{small}", one(v / 1e3)) } else { format!("{:.0}{small}", v / 1e3) } } else if v < 99.5e6 { format!("{}{large}", one(v / 1e6)) } else { format!("{:.0}{large}", v / 1e6) }
+}
+/// Whether Claude itself said what is left.
+pub fn claude_told(cx: &Cx) -> bool { cx.services.plans.list.iter().any(|p| p.name == "Claude") }
 
 fn seconds(t: SystemTime) -> i64 { t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
 fn of_file(p: &Path) -> Option<Plan> {
@@ -124,9 +142,18 @@ pub fn pretend() -> Plans {
     Plans { list: Arc::new([Plan { name: "Claude".into(), limits: vec![l(0.34, 300, 0.62), l(0.71, 10_080, 0.55)], at: now }, Plan { name: "Codex".into(), limits: vec![l(0.08, 300, 0.3), l(0.35, 10_080, 0.4)], at: now }]), ..Default::default() }
 }
 
+/// As it is for whoever works with Claude's own app: no word of what is left, only what was used.
+pub fn pretend_spent() -> Plans { Plans { spent: Some(Sums { five_hours: 412_300, days: [820_000, 1_310_000, 260_000, 0, 1_740_000, 930_000, 1_240_000], answers: 186 }), ..Default::default() } }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amounts_in_few_letters() {
+        crate::set_english(false);
+        assert_eq!([0, 999, 1500, 9999, 340_400, 999_600, 1_240_000, 12_000_000, 230_000_000].map(amount), ["0", "999", "1,5 bin", "10 bin", "340 bin", "1 milyon", "1,2 milyon", "12 milyon", "230 milyon"]);
+    }
 
     #[test]
     fn the_newest_session_that_says_something() {

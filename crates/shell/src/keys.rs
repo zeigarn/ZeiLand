@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The keys Windows keeps for itself: the Windows key, Alt+Tab, the volume keys, and whatever combinations the user
 //! gave to us. A keyboard hook on a thread of its own watches for exactly these and lets everything else through
 //! untouched. While a game fills the screen there is no hook at all.

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Corsair's newer wireless receivers (Bragi): property 0x0F is the battery in tenths of a percent, 0x10 its state
 //! (1 charging). The headset is endpoint 0x09 behind the receiver; it doesn't answer while switched off, and the
 //! receiver says nothing when it is switched on or off (the VOID WIRELESS v2's doesn't), so that silence is "off".

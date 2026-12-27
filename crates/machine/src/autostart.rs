@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! "Start with Windows": a Task Scheduler task at sign-in with the highest rights, so that ZeiLand starts as
 //! administrator (for the CPU temperature) without a prompt every time. The task has had this name and shape since
 //! the first version; the setup and older versions know it by them.

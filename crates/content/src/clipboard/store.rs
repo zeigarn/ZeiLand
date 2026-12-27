@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The history on disk: one index with all the short things in it, a file each for the long ones and the pictures.
 use std::{
     collections::HashSet,

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The SONiX 2.4 GHz receivers of Aula (F75 Max and others), Epomaker and AJAZZ keyboards: "20 01" asks for the
 //! battery, the last byte of the report is the sum of the others, and the answer's fifth byte is the percent.
 use std::time::Duration;

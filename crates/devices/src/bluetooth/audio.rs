@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Connecting and disconnecting a paired sound device: the driver behind its sound endpoints takes a "connect now"
 //! and a "disconnect now" (KSPROPSETID_BtAudio, the one Windows' sound settings use too).
 use windows::{

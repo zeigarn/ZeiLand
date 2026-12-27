@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What the search finds, best first: programs, open windows, sums, settings, things to do, files, the web.
 use std::path::PathBuf;
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What is in a file, for a quick look: its text whatever it is written in, and the names in an archive.
 use std::io::{Read, Seek, SeekFrom};
 

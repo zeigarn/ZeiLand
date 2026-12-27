@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A picture of the screen, standing still: a part of it, a window or all of it is chosen, drawn on, and copied, saved,
 //! kept in sight or read. The same picture serves for picking a colour.
 use std::{rc::Rc, time::Instant};

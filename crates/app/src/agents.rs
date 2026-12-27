@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Claude Code tells us two things if the user wants it: how much of the plan is used (through its status line) and that
 //! it is done or has a question (through its hooks). Both are lines in its settings.json, put there and taken out by a
 //! click; everything else in the file stays as it is, and a copy of it is kept from before the first change.

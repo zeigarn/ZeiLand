@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Presses the switches of Windows itself, one after the other, looks whether Windows took them, and puts each back:
 //!   cargo run -p zei-machine --example switches [night] [quiet] [dark] [power]
 use std::{sync::mpsc, thread::sleep, time::Duration};

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What a program offers in its menu on the taskbar: its tasks ("New private window"), lists of its own, and the files
 //! opened with it last. Windows keeps them in files named after the program's id; reading them asks nobody.
 use std::path::PathBuf;

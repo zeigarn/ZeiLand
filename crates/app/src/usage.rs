@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Screen time: how long each program was in front today and before. Counted and kept on this computer only, and only
 //! while the user wants it.
 use std::time::{Duration, Instant};

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What a Bluetooth device is: classic devices say it in their class of device, low-energy ones in their appearance.
 use super::Kind;
 

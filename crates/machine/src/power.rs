@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Battery and mains, Windows' power mode, and putting the PC to sleep or turning it off.
 use std::sync::OnceLock;
 

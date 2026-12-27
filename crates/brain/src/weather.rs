@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Weather from Open-Meteo (open-meteo.com, no key, no account): the addresses to ask, and the answers read into plain
 //! data. Coordinates leave this computer rounded to about a kilometre.
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What the user did on GitHub, from the public page: no key, no sign-in, only the name is asked for.
 use std::{sync::Arc, time::{Duration, Instant}};
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The pages of Windows Settings, so they can be found from the search field by the words people use for them.
 
 use zei_core::text::{folded, score};

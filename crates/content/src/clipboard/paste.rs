@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Pressing Ctrl+V for the user in the window they came from.
 use std::{thread::sleep, time::{Duration, Instant}};
 

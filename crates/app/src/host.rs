@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Our windows and the loop that feeds them. Windows' messages are only noted down here; the program works through
 //! them afterwards, so nothing of ours ever runs in the middle of something else.
 use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, time::Instant};
@@ -307,9 +308,10 @@ impl<T: Send + 'static> Mail<T> {
     }
 
     /// Sleeps until something happens, or until `until`.
-    pub fn sleep(&self, until: Option<Instant>) {
+    /// False: only the time was up.
+    pub fn sleep(&self, until: Option<Instant>) -> bool {
         let ms = until.map_or(INFINITE, |t| t.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000).min(1 << 30) as u32);
-        unsafe { MsgWaitForMultipleObjectsEx(Some(&[self.wake.0.0]), ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
+        unsafe { MsgWaitForMultipleObjectsEx(Some(&[self.wake.0.0]), ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != windows::Win32::Foundation::WAIT_TIMEOUT }
     }
 }
 

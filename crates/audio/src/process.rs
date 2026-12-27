@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Whose sound is it: from a process to the app a person would name.
 
 use std::{collections::HashMap, ffi::c_void};

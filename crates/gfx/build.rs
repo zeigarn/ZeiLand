@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Compiles the HLSL with the compiler that comes with Windows (d3dcompiler_47.dll), so the program carries
 //! ready byte code and nothing is compiled while it runs.
 use std::{env, ffi::CString, fs, os::raw::{c_char, c_void}, path::Path, ptr};

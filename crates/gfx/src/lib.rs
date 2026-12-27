@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Drawing: Direct3D for the glass, Direct2D and DirectWrite for what lies on it, DirectComposition to put it on
 //! screen. One `Gpu` per program; a `Surface` per window (or an off-screen one for pictures).
 mod backdrop;

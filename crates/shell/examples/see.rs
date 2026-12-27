@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What the shell sees on this PC, as numbers and program names; with a file name, also a sheet of icon tiles.
 use std::time::Instant;
 use zei_shell::*;

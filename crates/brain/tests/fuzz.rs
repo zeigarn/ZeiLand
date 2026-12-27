@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Nonsense for every parser: random bytes, shuffled words, torn files. The numbers come from a fixed seed, so a failure
 //! comes back on the next run. Nothing may panic, hang or grow.
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 // Liquid glass. A group of rounded shapes that melt into each other is treated as one slab of glass with a curved
 // edge: what is behind it is bent by Snell's law along that edge, slightly split into colours, softened, tinted, and
 // lit along the rim by one light from the upper left. Outside, the slab casts a soft shadow.

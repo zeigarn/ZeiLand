@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The clock on the wall and how to say it.
 use windows::Win32::System::SystemInformation::GetLocalTime;
 

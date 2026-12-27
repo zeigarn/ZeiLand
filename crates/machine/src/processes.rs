@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The apps using the most memory and processor, so they can be closed. Looked at only between `begin` and `end`.
 //! Services, other people's sessions and what Windows itself needs are never listed.
 use std::{

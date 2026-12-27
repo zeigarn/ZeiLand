@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Taking a program off the PC, with its own remover: the entry in the registry that belongs to it, the Store's way for
 //! its packages, Steam's for its games.
 use std::path::Path;

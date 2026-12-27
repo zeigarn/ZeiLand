@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Everything ZeiLand listens to (sound, network, devices, the machine) and what it can do about it. The parts keep a
 //! plain picture of the state here; what has been turned off in the settings is not started at all.
 use std::{path::PathBuf, cell::RefCell, rc::Rc, sync::Arc, time::{Duration, Instant}};
@@ -22,7 +23,7 @@ pub enum News {
     /// The pictures in the folder of wallpapers; the folder the user chose, and whether to show the first at once.
     Walls(String, Arc<[PathBuf]>), WallFolder(PathBuf, bool), /** What was on the screens before ours; none: somebody chose another picture since. */ WallsBefore(Option<Vec<String>>),
     /// The limits of AI plans in files of this computer; those of one address; what was done on GitHub; what another program says.
-    Plans(Vec<zei_brain::limits::Plan>), Plan(String, Option<zei_brain::limits::Plan>), Work(String, Vec<zei_brain::github::Day>), Said(crate::said::Said), Agents(crate::agents::State, bool),
+    Plans(Vec<zei_brain::limits::Plan>), Plan(String, Option<zei_brain::limits::Plan>), Work(String, Vec<zei_brain::github::Day>), Said(crate::said::Said), Agents(crate::agents::State, bool), Spent(Option<zei_brain::spent::Sums>),
 }
 
 pub type Post = Arc<dyn Fn(News) + Send + Sync>;
@@ -317,6 +318,7 @@ pub fn heard(cx: &mut Cx, news: News) -> bool {
             appearance::Event::DoNotDisturb(q) => cx.services.quiet = q,
         },
         News::Plans(all) => crate::plans::heard(cx, all),
+        News::Spent(s) => (cx.services.plans.spent, cx.services.plans.looked) = (s, true),
         News::Plan(from, p) => crate::plans::heard_one(cx, from, p),
         News::Work(name, days) => crate::github::heard(cx, name, days),
         News::Said(s) => crate::said::heard(cx, s),

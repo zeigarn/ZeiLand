@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Whether a program is a game: Windows keeps a list of those it has seen, and shops have folders of their own.
 //! Only asked about the program that fills the screen; nothing is written down.
 use std::path::Path;

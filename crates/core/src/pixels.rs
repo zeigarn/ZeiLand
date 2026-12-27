@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 use crate::{Color, rgb};
 
 /// A picture in memory: premultiplied BGRA, rows top to bottom. Made on any thread and handed over.

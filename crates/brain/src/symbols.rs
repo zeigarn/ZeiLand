@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Emoji and signs by their names in Turkish and English, from Unicode's own lists (`tools/symbols.py`).
 use std::sync::OnceLock;
 

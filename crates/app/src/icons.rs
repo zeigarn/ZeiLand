@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 use zei_core::{Pixels, Rect, pixels::{self, Dress}};
 use zei_gfx::Painter;
 use zei_shell::util::shell_icon;

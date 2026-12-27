@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Everything that can be done with a key, a corner of the screen or a word in the search: one list for all of them.
 use zei_shell::keys::Combo;
 

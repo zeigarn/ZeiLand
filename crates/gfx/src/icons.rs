@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Made by tools/icons.py from the Phosphor icon font. Do not edit.
 #[allow(dead_code)]
 pub mod icon {

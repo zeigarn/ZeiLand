@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Logitech's HID++ 2.0 (Lightspeed, Unifying and Bolt receivers, or a device on its cable): name and type from
 //! feature 0x0005, the battery from 0x1004 (or the older 0x1000 / 0x1001). Devices say when they are switched on or
 //! off (notification 0x41) and when the battery changes, so most news needs no question.

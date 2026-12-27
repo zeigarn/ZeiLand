@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Prints what the crate sees, then what happens for some seconds (10, or the first argument). Changes nothing.
 
 use std::{

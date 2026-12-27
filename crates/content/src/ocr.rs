@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Reads the words in a picture, with the reader that Windows brings along. Nothing leaves the PC.
 use windows::{
     Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},

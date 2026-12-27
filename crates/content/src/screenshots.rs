@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The moment a screenshot is taken with Win+Shift+S or the Snipping Tool: told apart from other pictures by the tool
 //! that put it on the clipboard. The latest one is kept as a file, so it can be opened or saved after the clipboard has
 //! moved on.

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The shelf on the island: files put down there wait until they are taken along again; nothing is copied or moved
 //! by it. And what can be done with something that was just copied.
 use std::path::PathBuf;

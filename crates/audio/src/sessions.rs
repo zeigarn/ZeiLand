@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Audio sessions: who plays (the volume mixer) and who records (the microphone light).
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};

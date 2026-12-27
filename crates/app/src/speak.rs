@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What a screen reader hears of our windows: every place that can be pressed, with its words, its value and whether it
 //! is on. Nothing of it is collected until somebody asks a window of ours for it.
 use std::{collections::HashMap, sync::{Arc, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, Ordering::Relaxed}}};

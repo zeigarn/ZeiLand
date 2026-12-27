@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The clipboard itself: opening it, reading what matters from it, putting something on it.
 use std::{
     os::windows::ffi::{OsStrExt, OsStringExt},

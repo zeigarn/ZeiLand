@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Keeps ZeiLand current from its GitHub releases: a look shortly after the start and then every few hours (one
 //! small request). A newer setup is downloaded and, at a quiet moment, run silently; it closes ZeiLand, keeps the
 //! earlier choices and starts the new version. Nothing else is sent anywhere.

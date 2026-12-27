@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Sums typed into the search field: "12x3", "15% of 200", "200'ün %15'i", "kök 2", "5 mil kaç km". Stays silent for
 //! everything that only looks like one: names, dates, telephone and version numbers.
 

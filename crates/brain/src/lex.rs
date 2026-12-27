@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Cuts typed text into words, digits and signs. Every parser here reads these tokens, never raw characters, so a short
 //! name such as "sat" can only match a whole word.
 

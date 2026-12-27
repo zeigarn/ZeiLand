@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Calendar files (iCalendar, RFC 5545) as Google, Outlook and Apple write them. A file comes from the internet, so every
 //! list has an end here and repeating is counted, not trusted: the worst file costs milliseconds, not the machine.
 

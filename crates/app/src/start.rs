@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! How the program starts and ends: what the setup asks of it, one copy at a time, the guard of the taskbar.
 use std::{path::PathBuf, time::Duration};
 

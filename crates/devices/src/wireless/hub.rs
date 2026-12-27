@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Every other brand, through BatteryHub (https://github.com/krisgfx9/Wireless-Device-Battery-Monitor, GPL-3.0): a
 //! separate program shipped next to ZeiLand that knows about a hundred brands' receivers, and only asks them
 //! questions too. "BatteryHub.exe --json" looks once, prints what it found and quits; it is run only when the

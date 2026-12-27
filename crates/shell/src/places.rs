@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Windows and their places: one put somewhere, all beside each other, and one that slides in from the top.
 //! Everything is done on a thread of its own: a program that hangs must not hold us up.
 use std::sync::{Mutex, OnceLock, mpsc::{Sender, channel}};

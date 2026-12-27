@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The settings: a sheet of glass with the pages on the left. Every change applies at once.
 use zei_core::{Settings, motion::Feel, settings::*, *};
 use zei_gfx::{Face, Glass, Shape, TextStyle, icon};
@@ -21,7 +22,7 @@ pub const PAGES: [(Page, char, u32, &str, &str); 15] = [
 ];
 
 #[derive(Default)]
-pub struct SettingsView { /** Claude Code was looked at. */ asked_agents: bool, page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2>, /** Looks for a setting. */ find: Field, seeking: bool }
+pub struct SettingsView { /** Where the mouse was pressed last. */ press: Vec2, /** Claude Code was looked at. */ asked_agents: bool, page: Page, content: f32, /** What the next keys pressed are for. */ keys: Option<&'static str>, taken: Option<String>, add: Field, adding: bool, enter: bool, asked: bool, sure: bool, moved: Vec2, from: Option<Vec2>, /** Looks for a setting. */ find: Field, seeking: bool }
 
 /// Lines of a page: a title, what it means, and something to set it with.
 /// With words to find in `find` only the lines that have them are there, each page and group with its head.
@@ -251,7 +252,7 @@ impl SettingsView {
         if f.button(tr("Yedekten geri yükle", "Bring back a copy"), tr("Şimdiki ayarların yerine geçer", "Takes the place of the settings of now"), tr("Seç…", "Choose…"), None) { f.cx.bring_settings(); }
 
         f.group(tr("Davranış", "Behaviour"));
-        f.toggle(tr("Tam ekranda gizlen", "Hide in full screen"), tr("Oyun ve videoda hiçbir şey görünmez, tuşların hepsi oyuna kalır.", "Nothing shows over games and videos, and every key belongs to the game."), &mut s.hide_in_fullscreen);
+        f.toggle(tr("Tam ekranda gizlen", "Hide in full screen"), tr("Site ve videoda çubuk ile dock çekilir, imleç kenara gelince döner. Oyunda hiçbir şey görünmez, tuşların hepsi oyunundur.", "Over pages and videos the bar and the dock step aside and come back when the pointer is at their edge. In games nothing shows, and every key belongs to the game."), &mut s.hide_in_fullscreen);
     }
 
     /// ZEIGARN's two wallpapers and the one that goes with the sun.
@@ -536,6 +537,12 @@ impl SettingsView {
             if plain_button(f.ui, id(("card less", k as u8)), vec2(r.right() - 62.0, r.cy()), 14.0, icon::MINUS, Face::IconBold).click && let Some(c) = s.cards.iter().rev().find(|c| c.kind == k) { let n = c.id; f.cx.act(Action::Do(Box::new(move |cx| crate::cards::remove(cx, n)))); }
             if plain_button(f.ui, id(("card more", k as u8)), vec2(r.right() - 20.0, r.cy()), 16.0, icon::PLUS_CIRCLE, Face::IconFill).click { f.cx.act(Action::Do(Box::new(move |cx| crate::cards::add(cx, k)))); }
         }
+        f.group(tr("Takvim ve bildirimlerin yanında", "Beside calendar and notifications"));
+        for k in crate::cards::BESIDE {
+            let mut on = crate::cards::is_beside(s, k);
+            if f.toggle(crate::cards::name(k), "", &mut on) { crate::cards::put_beside(s, k, on); }
+        }
+        f.note(tr("Saate tıklayınca açılırlar. Orada sürükleyerek sırala, sağ tıklayarak boyutunu değiştir.", "A click on the clock opens them. Drag one there to sort them, right-click it to change its size."));
     }
 
     fn windows(&mut self, f: &mut Form, s: &mut Settings) {
@@ -678,13 +685,13 @@ impl SettingsView {
             if !f.cx.usage.all.days.is_empty() && f.button(tr("Sayılanları sil", "Forget what was counted"), "", tr("Sil", "Remove"), None) { usage::forget(f.cx); }
         }
 
-        f.group(tr("Yapay zekâ sınırları", "AI limits"));
+        f.group(tr("Yapay zekâ kullanımı", "AI usage"));
         // Looked for in the background, once while the page is open.
         if !std::mem::replace(&mut self.asked_agents, true) && !f.cx.services.stage { ask_agents(f.cx, None, None); }
         let agents = f.cx.services.agents.unwrap_or_default();
         if agents.there || f.cx.services.stage {
             let mut on = agents.limits;
-            if f.toggle("Claude Code", tr("Kalanı durum satırından öğrenir. Bunun için Claude Code'un ayar dosyasına bir satır ekler, kapatınca geri alır.", "Learns what is left from the status line. Puts one line into the settings of Claude Code, and takes it out again."), &mut on) { ask_agents(f.cx, Some(on), None); }
+            if f.toggle("Claude Code", tr("Harcanan token'ı bu bilgisayardaki kayıtlardan sayar, yazılanlara bakmaz. Terminalde kalan yüzdeyi de öğrenir: ayar dosyasına bir satır ekler, kapatınca geri alır.", "Counts the tokens from what is kept on this PC and reads no words. In a terminal it learns what is left too: one line in its settings, taken out again when off."), &mut on) { ask_agents(f.cx, Some(on), None); }
         }
         f.toggle("Codex", tr("Codex'in bu bilgisayarda tuttuğu oturumlardan yalnızca sınır satırını okur", "Reads only the line about limits from the sessions Codex keeps on this PC"), &mut s.plans_codex);
         let mut away: Option<String> = None;
@@ -698,6 +705,10 @@ impl SettingsView {
         if !f.finding() {
             let now = crate::said::unix();
             plans::want(f.cx);
+            if let Some(s) = f.cx.services.plans.spent.filter(|_| !plans::claude_told(f.cx)) {
+                let n = plans::amount;
+                f.note(&if crate::english() { format!("Claude: {} tokens today · {} in the last 5 hours · {} in 7 days", n(s.today()), n(s.five_hours), n(s.week())) } else { format!("Claude: bugün {} token · son 5 saatte {} · 7 günde {}", n(s.today()), n(s.five_hours), n(s.week())) });
+            }
             for p in f.cx.services.plans.list.clone().iter() {
                 let text = p.limits.iter().map(|l| format!("{} %{:.0}", plans::name(l), l.left(now) * 100.0)).collect::<Vec<_>>().join(" · ");
                 f.note(&format!("{}: {text} {}", p.name, tr("kaldı", "left")));
@@ -880,7 +891,7 @@ impl SettingsView {
         if f.button(tr("Yeni sürüm", "New version"), &text, tr("Şimdi bak", "Check now"), None) && let Some(u) = &f.cx.services.updater { u.check(true); }
         f.toggle(tr("Kendiliğinden güncelle", "Update by itself"), tr("GitHub'daki sürümlere bakar, başka hiçbir yere bir şey göndermez.", "Looks at the releases on GitHub and sends nothing anywhere else."), &mut s.auto_update);
         f.group("");
-        if f.button(tr("Kaynak kodu", "Source code"), tr("github.com/zeigarn/ZeiLand · ücretsiz, satılamaz", "github.com/zeigarn/ZeiLand · free, not to be sold"), tr("Aç", "Open"), None) { f.cx.act(Action::Open("https://github.com/zeigarn/ZeiLand".into())); }
+        if f.button(tr("Kaynak kodu", "Source code"), tr("github.com/zeigarn/ZeiLand · ücretsiz; satılamaz, ZEIGARN adı geçmeden paylaşılamaz", "github.com/zeigarn/ZeiLand · free; not to be sold, nor passed on without the name ZEIGARN"), tr("Aç", "Open"), None) { f.cx.act(Action::Open("https://github.com/zeigarn/ZeiLand".into())); }
         if f.button(tr("Tanıtım", "Welcome guide"), "", tr("Göster", "Show"), None) { s.welcome_shown = false; f.cx.show_welcome = true; }
         if f.button(tr("Ayarları sıfırla", "Reset settings"), tr("Kısayollar, dock ve GIF kalır", "Shortcuts, dock and GIF stay"), if self.sure { tr("Emin misin?", "Are you sure?") } else { tr("Sıfırla", "Reset") }, self.sure.then_some(RED)) {
             if self.sure {
@@ -944,9 +955,21 @@ impl View for SettingsView {
         let look = rect(side.x + 10.0, side.y + 44.0, side.w - 20.0, 32.0);
         if ui.touch(id("find"), look).click { self.seeking = true; }
         let (c, soft, ink) = (ui.fill_soft(), ui.soft(), ui.ink());
+        // It answers to the click at once, not only to the first letter.
+        let on = ui.spring(id("find on"), self.seeking as u8 as f32, Feel::new(0.26, 0.72));
         ui.round(look, 16.0, c);
-        ui.icon(icon::MAGNIFYING_GLASS, vec2(look.x + 17.0, look.cy()), 14.0, soft, Face::IconBold);
-        self.find.draw(ui, cx, id("find field"), rect(look.x + 32.0, look.y, look.w - 62.0, look.h), &TextStyle::new(13.0, 500).color(ink), tr("Ayar ara", "Find a setting"), self.seeking);
+        if on > 0.004 {
+            let (k, mark) = (on.clamp(0.0, 1.0), ui.mark());
+            ui.round(look, 16.0, c.fade(k));
+            ui.round_line(look.inset(-1.0 - 2.4 * on), 17.0 + 2.4 * on, 3.0, mark.alpha(0.22 * k));
+            ui.round_line(look.inset(-0.2), 16.2, 1.5, mark.alpha(0.95 * k));
+        }
+        ui.icon(icon::MAGNIFYING_GLASS, vec2(look.x + 17.0, look.cy()), 14.0 + 2.0 * on, soft.mix(ui.mark(), on.clamp(0.0, 1.0)), Face::IconBold);
+        // The text in it takes the click for itself.
+        let t = self.find.draw(ui, cx, id("find field"), rect(look.x + 32.0, look.y, look.w - 62.0, look.h), &TextStyle::new(13.0, 500).color(ink), tr("Ayar ara", "Find a setting"), self.seeking);
+        if t.held || t.click { self.seeking = true; }
+        let press = ui.pressed_at();
+        if std::mem::replace(&mut self.press, press) != press && self.find.is_empty() && !look.contains(press) { self.seeking = false; }
         if !self.find.is_empty() && plain_button(ui, id("find end"), vec2(look.right() - 16.0, look.cy()), 12.0, icon::X, Face::IconBold).click { (self.find, self.seeking) = (Field::default(), false); }
         let words: Vec<String> = zei_core::text::folded(self.find.text().trim()).split_whitespace().map(Into::into).collect();
         let finding = !words.is_empty();

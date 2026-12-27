@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Finding files: through the index of Windows Search, or a short look around when that is off; and the ones opened last.
 mod index;
 mod query;

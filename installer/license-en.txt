@@ -5,6 +5,9 @@ In short
 • ZeiLand is free: you may use, copy, change and share it for any noncommercial
   purpose, as long as the copyright and license notice stay. Selling it, or using
   it for a business, needs written permission.
+• It is never passed on without the name ZEIGARN: a copy says "ZeiLand by ZEIGARN",
+  a changed version "Based on ZeiLand by ZEIGARN", with
+  https://github.com/zeigarn/ZeiLand.
 • The Zeigarn typefaces, the name and the icon are not part of that license; see
   Zeigarn-FONT-LICENSE.txt in the install folder.
 • The software is provided "AS IS", without warranty of any kind. The authors
@@ -23,7 +26,13 @@ To continue, accept the terms below. The binding text is the PolyForm
 Noncommercial License that follows.
 
 
+Condition of the licensor beside the terms below: whoever passes ZeiLand or any
+part of it on names its maker where people see it, "ZeiLand by ZEIGARN" or, if it
+was changed, "Based on ZeiLand by ZEIGARN", with https://github.com/zeigarn/ZeiLand.
+Without the name nobody has permission to pass it on.
+
 Required Notice: Copyright 2026 ZEIGARN (https://zeigarn.com)
+Required Notice: ZeiLand is made by ZEIGARN, https://github.com/zeigarn/ZeiLand
 
 PolyForm Noncommercial License 1.0.0
 

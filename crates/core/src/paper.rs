@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! ZEIGARN's own wallpapers, drawn for the screen they go on: sheets of torn paper one behind the other, a door that
 //! stands ajar, and its light on the ground. One light in the picture, and every shadow falls away from it.
 use crate::{Color, Pixels, geom::*, lerp};

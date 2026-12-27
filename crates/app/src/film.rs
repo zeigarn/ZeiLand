@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Plays a film or a sound file inside one of our own windows, with the player Windows brings along.
 use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What was copied, as cards on a shelf at the bottom of the screen. The chosen one goes where the user was typing.
 use std::{sync::Arc, time::SystemTime};
 

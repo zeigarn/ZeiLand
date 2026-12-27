@@ -5,6 +5,8 @@ Kısaca (Türkçe özet)
 • ZeiLand ücretsizdir: ticari olmayan her amaçla kullanabilir, kopyalayabilir,
   değiştirebilir ve paylaşabilirsin; telif ve lisans notu korunmalıdır. Satmak ya
   da bir işletmede kullanmak yazılı izin ister.
+• ZEIGARN'ın adı geçmeden paylaşılamaz: kopyada "ZeiLand by ZEIGARN", değiştirilmiş
+  sürümde "Based on ZeiLand by ZEIGARN" ve https://github.com/zeigarn/ZeiLand yazar.
 • Zeigarn yazı tipleri, adı ve simgesi bu lisansın dışındadır; kurulum
   klasöründeki Zeigarn-FONT-LICENSE.txt dosyasına bak.
 • Yazılım "OLDUĞU GİBİ" sunulur; hiçbir garanti verilmez. Kullanımından doğan
@@ -23,7 +25,13 @@ Devam etmek için aşağıdan koşulları kabul et. Bağlayıcı metin, aşağı
 PolyForm Noncommercial lisansıdır.
 
 
+Condition of the licensor beside the terms below: whoever passes ZeiLand or any
+part of it on names its maker where people see it, "ZeiLand by ZEIGARN" or, if it
+was changed, "Based on ZeiLand by ZEIGARN", with https://github.com/zeigarn/ZeiLand.
+Without the name nobody has permission to pass it on.
+
 Required Notice: Copyright 2026 ZEIGARN (https://zeigarn.com)
+Required Notice: ZeiLand is made by ZEIGARN, https://github.com/zeigarn/ZeiLand
 
 PolyForm Noncommercial License 1.0.0
 

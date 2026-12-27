@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Windows' notifications: the list in its notification centre, and the moment a new one pops up.
 //!
 //! Windows does not tell programs outside its store when one arrives. But every toast it shows uncloaks a window of the

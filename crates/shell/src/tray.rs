@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Other programs' icons of the notification area. Programs look for a window of the class "Shell_TrayWnd" and send it
 //! their icons; ours stands in front of Windows' own, keeps a copy and passes everything on, so that Windows' taskbar
 //! is complete the moment it comes back.
@@ -160,6 +161,7 @@ impl Tray {
             // Running as administrator we would otherwise not hear ordinary programs.
             let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
             let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            taskbar::STAND_IN.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
             taskbar::announce();
             Ok(Tray(h))
         }
@@ -188,7 +190,7 @@ impl Tray {
     pub fn set_place(&self, r: Rect) -> bool { STATE.with_borrow_mut(|s| std::mem::replace(&mut s.place, r) != r) }
 }
 
-impl Drop for Tray { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } } }
+impl Drop for Tray { fn drop(&mut self) { taskbar::STAND_IN.store(0, std::sync::atomic::Ordering::Relaxed); unsafe { let _ = DestroyWindow(self.0); } } }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Press { Left, Right, Double, Middle, Hover }

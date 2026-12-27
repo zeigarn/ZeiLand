@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! When the sun rises and sets, reckoned here (NOAA's short formula, good to a minute or two): nobody is asked.
 use std::f64::consts::PI;
 

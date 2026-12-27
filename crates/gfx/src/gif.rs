@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Animated GIFs: every frame laid over the ones before as its rules say, at the size it will be shown.
 use std::path::Path;
 

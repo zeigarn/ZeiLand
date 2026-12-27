@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! With the Windows key held a window can be taken anywhere: the left button moves it, the right one sizes it from the
 //! nearest corner or edge. At the edges of the screen, or anywhere with Shift, it is offered a place to fill.
 //! Windows' own snapping by the title bar and the arrow keys is left as it is.

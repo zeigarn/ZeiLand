@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What is left of the limits of a plan: from the words of Claude Code and Codex, or from any file in our own form
 //! {"name": "…", "at": 1700000000, "windows": [{"label": "…", "used": 40, "of": 100, "resets_at": …, "minutes": 300}]}.
 use serde_json::{Value, json};
@@ -55,7 +56,7 @@ fn moment(v: &Value) -> Option<i64> {
     if let Some(n) = number(v) { return Some(if n > 1e11 { n / 1000.0 } else { n } as i64); }
     date(v.as_str()?)
 }
-fn date(s: &str) -> Option<i64> {
+pub(crate) fn date(s: &str) -> Option<i64> {
     let s = s.trim();
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);

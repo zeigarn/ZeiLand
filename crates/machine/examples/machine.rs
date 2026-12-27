@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Prints what every module reads on this PC. It only looks: no setting is changed, no program closed, nothing
 //! downloaded, and ZEI's pipe is left to the ZeiLand that is running.
 //!   cargo run -p zei-machine --example machine [seconds of watching]

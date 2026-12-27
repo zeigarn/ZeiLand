@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A picture that stays on the screen over everything: dragged about, sized with the wheel, closed with a double click.
 use std::time::Instant;
 

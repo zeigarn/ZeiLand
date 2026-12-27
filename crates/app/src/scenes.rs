@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Scenes: several switches turned at once, by hand, by the clock, by the sun or because a game runs, and all put
 //! back at the end. What was turned is written down with the settings, so a restart in between loses nothing; what
 //! the user turned by hand meanwhile is left as it is.

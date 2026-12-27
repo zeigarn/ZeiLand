@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What the PC is busy with, once a second, but only between `begin` and `end`: while nobody looks at the numbers
 //! nothing is measured. None of it needs administrator rights except the CPU temperature.
 use std::{

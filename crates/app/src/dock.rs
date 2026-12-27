@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 use std::time::Instant;
 
 use zei_core::{motion::Feel, settings::Hide, *};
@@ -97,12 +98,13 @@ impl View for Dock {
 
         // At rest: how wide everything is, and where it stands.
         // Out of the way when the user wants it so; the lowest line of the screen brings it back.
-        let cover = cx.screens.get(room.screen).is_some_and(|s| s.covered);
+        let (cover, out) = cx.screens.get(room.screen).map_or((false, false), |s| (s.covered, s.dock_out));
         let aside = match cx.dock_hides() { Hide::Never => false, Hide::Covered => cover, Hide::Always => true };
-        let busy = ui.inside() || self.carried.is_some() || [Panel::Preview, Panel::Menu, Panel::Launcher].iter().any(|p| cx.open.contains(p));
+        let busy = out || ui.inside() || self.carried.is_some() || [Panel::Preview, Panel::Menu, Panel::Launcher].iter().any(|p| cx.open.contains(p));
         if busy || !aside { self.rest = None; }
         let hidden = aside && !busy && { let since = *self.rest.get_or_insert_with(Instant::now); let ms = since.elapsed().as_millis() as u64; if ms < 450 && self.started { cx.redraw_in(460 - ms); false } else { true } };
         let away = ui.spring(id("dock away"), hidden as u8 as f32, Feel::new(0.36, 1.0));
+        let away = away.max(1.0 - room.open);
         if away > 0.001 { ui.translate(0.0, away * (height + margin + 24.0)); }
         let still_opening = !self.started;
         self.started = true;

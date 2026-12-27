@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The one thread all of this runs on. Windows' reports, answers and the program's wishes arrive as messages; what
 //! comes of them goes into the shared snapshot, and then out as an event.
 

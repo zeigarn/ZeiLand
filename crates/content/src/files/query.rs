@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What was typed, as questions for the index and as a judgement of what comes back. Nothing here needs Windows.
 use std::{
     collections::HashMap,

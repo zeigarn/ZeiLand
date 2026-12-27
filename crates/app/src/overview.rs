@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Every open window side by side, live, with the desktops above them. Typing narrows them down; what is not among the
 //! windows is looked for everywhere.
 use std::collections::HashMap;

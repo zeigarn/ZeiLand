@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The history of what was copied: texts, pictures and files, kept over restarts, to be put back or pasted at once.
 mod paste;
 mod store;

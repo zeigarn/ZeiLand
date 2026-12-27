@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What Windows says has changed on the screen, picture by picture: only the places, never the pictures.
 //! With a word behind it: also with a small window of ours, kept out of the picture, that changes all the time.
 use {std::time::{Duration, Instant}, windows::{Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*}, core::w}, zei_gfx::*};

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What is on the PC to be found and used again: what was copied, screenshots, notifications, files, the Recycle Bin.
 //!
 //! Each is a handle with a thread of its own: calls only leave an order there or read a snapshot, so none of them waits

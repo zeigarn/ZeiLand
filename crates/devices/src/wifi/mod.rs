@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Wi-Fi: its switch, the network it is on, the networks around, joining and leaving them; and the cable. Windows
 //! tells of every change; nothing is polled.
 //!

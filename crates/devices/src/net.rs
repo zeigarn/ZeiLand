@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The cable: whether it is plugged in and leads to the internet. Windows tells when either changes.
 #![allow(non_upper_case_globals)] // Windows' names, in patterns
 use std::ffi::c_void;

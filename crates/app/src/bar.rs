@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The bar along the top: the program in front on the left, the state of the machine on the right, the island between.
 use zei_core::{motion::Feel, *};
 use zei_gfx::{Face, Glass, Shape, TextStyle, icon, mark};
@@ -40,16 +41,19 @@ impl View for Bar {
     fn files(&mut self, _: Vec2, files: Vec<std::path::PathBuf>, cx: &mut Cx) { crate::shelf::add(cx, files); }
 
     fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, room: Room) -> Option<Rect> {
-        let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !cx.settings.bar_glass;
+        let bright = cx.screens.get(room.screen).is_some_and(|s| s.bright_top) && !cx.settings.bar_glass && !cx.screens[room.screen].full;
         let ink = if bright { Ink { main: INK, shade: CREAM.alpha(0.25) } } else { Ink { main: CREAM, shade: BLACK.alpha(0.38) } };
         // Out of the way when the user wants it so; the highest line of the screen brings it back.
-        let busy = ui.inside() || [Panel::Menu, Panel::Control, Panel::Centre].iter().any(|p| cx.open.contains(p));
+        let (full, out) = cx.screens.get(room.screen).map_or((false, false), |s| (s.full, s.bar_out));
+        let busy = out || ui.inside() || [Panel::Menu, Panel::Control, Panel::Centre].iter().any(|p| cx.open.contains(p));
         if busy || cx.bar_hides() == settings::Hide::Never { self.rest = None; }
         let hidden = cx.bar_hides() != settings::Hide::Never && !busy && { let ms = self.rest.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() as u64; if ms < 600 { cx.redraw_in(610 - ms); } ms >= 600 };
         let away = ui.spring(id("bar away"), hidden as u8 as f32, Feel::new(0.34, 1.0));
         if away > 0.995 && hidden { return Some(rect(0.0, 0.0, room.w, 2.0)); }
+        let away = away.max(1.0 - room.open);
         if away > 0.001 { ui.translate(0.0, -away * (HEIGHT + 6.0)); }
-        if cx.settings.bar_glass {
+        // Over a page or a film there is no telling what is behind the letters.
+        if cx.settings.bar_glass || full {
             let dark = ui.dark;
             ui.glass(&Glass { rim: 0.0, thickness: 0.0, shadow: 0.16, shadow_soft: 10.0, shadow_down: 2.0, blur: 4.0, ..Glass::panel(Shape { rect: rect(-60.0, -60.0, room.w + 120.0, HEIGHT + 60.0), radius: 1.0, exponent: 2.0 }, dark) });
         }
@@ -209,7 +213,7 @@ impl View for Bar {
             let (a, b) = (room.desktop(vec2(x.min(right - 28.0), 0.0)), room.desktop(vec2(right, HEIGHT)));
             cx.tray_place = rect(a.x, a.y, b.x - a.x, b.y - a.y);
         }
-        Some(rect(0.0, 0.0, room.w, HEIGHT + if cx.settings.bar_glass { 10.0 } else { 0.0 }))
+        Some(rect(0.0, 0.0, room.w, HEIGHT + if cx.settings.bar_glass || full { 10.0 } else { 0.0 }))
     }
 }
 

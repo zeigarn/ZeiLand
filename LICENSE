@@ -6,13 +6,26 @@ it and share it for any noncommercial purpose; selling it, or using it for a bus
 
 These terms do not cover, and "the software" in them does not mean:
 - the Zeigarn typefaces, which have a licence of their own: assets/fonts/Zeigarn-FONT-LICENSE.txt;
-- the names "zeigarn" and "ZeiLand", the Z door, the glasses and the icon, which may be passed on only with the
-  unchanged app;
+- the names "zeigarn" and "ZeiLand", the Z door, the glasses and the icon: TRADEMARKS.md;
+- the pictures and texts in docs/ and the two READMEs, which are under CC BY-NC-ND 4.0: docs/LICENSE.txt;
 - parts made by others, which keep their own licences: installer/THIRD-PARTY-NOTICES.txt.
 
 Versions up to and including 1.1.0 were published under the MIT license, and that license goes on for them.
 
+Naming ZEIGARN, a condition the licensor sets beside the PolyForm terms (from version 1.2.1 on)
+
+Whoever passes ZeiLand or any part of it on, changed or not and in whatever form, names its maker where people see it:
+in the README or on the page it is offered on, and, if it is a program with a window of its own, in its "About" too:
+
+    ZeiLand by ZEIGARN, https://github.com/zeigarn/ZeiLand                (unchanged)
+    Based on ZeiLand by ZEIGARN, https://github.com/zeigarn/ZeiLand       (changed, or parts of it)
+
+It must not look as if ZEIGARN had made or approved what others changed. Without the name nobody has permission to pass
+it on, and the permission ends for whoever takes it away. The PolyForm text below is unchanged; the notices that follow
+have to stay with every copy under its section "Notices".
+
 Required Notice: Copyright 2026 ZEIGARN (https://zeigarn.com)
+Required Notice: ZeiLand is made by ZEIGARN, https://github.com/zeigarn/ZeiLand
 
 --------------------------------------------------------------------------------
 

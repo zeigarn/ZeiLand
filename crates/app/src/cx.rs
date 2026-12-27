@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What every part of the program shares: the card, the settings, what is known about windows and programs, and the
 //! list of things to do that the parts write down for the program to carry out.
 use std::{collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, time::{Duration, Instant}};
@@ -100,6 +101,8 @@ pub struct ScreenState {
     pub covered: bool,
     /// A window hides all of the desktop.
     pub hidden: bool,
+    /// A window fills the screen and we are away for it; the bar or the dock came out over it all the same.
+    pub full: bool, pub bar_out: bool, pub dock_out: bool,
 }
 
 pub struct Cx {

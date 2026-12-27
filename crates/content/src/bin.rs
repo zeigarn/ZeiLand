@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The Recycle Bin: how much is in it, on all drives together, and emptying it.
 use std::sync::{Arc, Mutex};
 

@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Live pictures of windows, drawn by the compositor itself into one of ours. They lie under what we draw, so a hole in
 //! our drawing shows them, with any shape of corner.
 use ::windows::Win32::{Foundation::*, Graphics::Dwm::*};

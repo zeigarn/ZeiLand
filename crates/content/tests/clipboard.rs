@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! The clipboard for real, but not the user's: every window station of Windows has one of its own, and this test makes
 //! itself a station nobody sees. Should that fail, it stops before anything is copied.
 use std::{

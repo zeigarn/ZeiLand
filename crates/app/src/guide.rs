@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What the keys do, all on one sheet, while the Windows key is held down.
 use zei_core::*;
 use zei_gfx::TextStyle;

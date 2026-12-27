@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Comparing words the way a person types them.
 
 /// Letters without their marks and case: "Şarkı" and "sarki" are the same word to someone typing in a hurry.

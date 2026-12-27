@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Puts the icon, the version and the manifest into the program.
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -23,7 +24,7 @@ FILETYPE 1
     VALUE "FileDescription", "ZeiLand"
     VALUE "FileVersion", "{version}"
     VALUE "InternalName", "ZeiLand"
-    VALUE "LegalCopyright", "(c) 2026 ZEIGARN, PolyForm Noncommercial 1.0.0"
+    VALUE "LegalCopyright", "(c) 2026 ZEIGARN, github.com/zeigarn/ZeiLand, PolyForm Noncommercial 1.0.0"
     VALUE "OriginalFilename", "ZeiLand.exe"
     VALUE "ProductName", "ZeiLand"
     VALUE "ProductVersion", "{version}"

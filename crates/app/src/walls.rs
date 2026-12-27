@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Wallpapers: ZEIGARN's own two, by day and by night, and the user's folder: the next one by key, another one every day,
 //! a glance at all of them.
 use std::{path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};

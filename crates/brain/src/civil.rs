@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! A calendar date and a time on the wall clock, without time zones. Every value is a real one: sums stop at the years
 //! 1 and 9999 instead of wrapping or failing.
 

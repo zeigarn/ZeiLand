@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Which apps use the microphone and the camera right now, and whether that means a call. The microphone's come from
 //! the recording sessions in Core Audio, the camera's from the camera frame server, through Media Foundation. Both
 //! push changes. (Windows' own record of it, the CapabilityAccessManager consent store, is no longer kept up to date

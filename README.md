@@ -39,7 +39,7 @@ It never leaves you without a taskbar. Turning it off, closing it, updating it, 
 
 **Screenshots** (PrintScreen) — a window or a part of the screen, with arrows, boxes, pens, words, numbers and a brush that hides; the text in a picture can be copied, and a picture can be pinned above everything.
 
-**Cards on the desktop** — clock, weather, calendar, tasks, notes, photos, what the PC is doing. **Scenes** — work, game, evening: several settings change together and go back together.
+**Cards on the desktop** — clock, weather, calendar, tasks, notes, photos, what the PC is doing. Your use of Claude Code, screen time, GitHub and more also stand beside the calendar and the notifications, sorted by dragging. **Scenes** — work, game, evening: several settings change together and go back together.
 
 **What is used up** — how much is left of your Codex and Claude plans, how long each program was in front today (off until you want it), your days on GitHub, a word when it is time for a break. Other programs can say something on the island: `ZeiLand.exe --say "Done" --text "All tests pass"`.
 
@@ -59,6 +59,7 @@ Windows 11 is what it is made for and tested on. Older versions start, but parts
 
 - **Nothing about you leaves the PC.** ZeiLand looks at GitHub for new versions. Only if you want them: the weather of a city you choose ([Open-Meteo](https://open-meteo.com)), calendars whose address you enter, the day's exchange rates when you type an amount of money into the search, and your public GitHub page if you enter your name there.
 - **Everything is in** `%LOCALAPPDATA%\ZeiLand`: settings, tasks and entries, the clipboard history.
+- **Over a page or a film in full screen** the bar and the dock step aside, and come back while the pointer is at their edge.
 - **In a full-screen game** ZeiLand is gone: no window, no keyboard hook, every key belongs to the game (unless you want our keys there too).
 - **Processor temperature** needs administrator rights and the [PawnIO](https://pawnio.eu) driver, which the setup offers. Everything else works without either.
 - **Wireless devices** other than Logitech, Corsair and SONiX receivers are read by [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor), a separate program that comes along.
@@ -87,6 +88,16 @@ cargo test --workspace
 
 ## License
 
-The code is free to use, change and share for anything that is not business, and not to be sold: [PolyForm Noncommercial 1.0.0](LICENSE). The Zeigarn typefaces, the name and the icon are not under it: see [assets/fonts/Zeigarn-FONT-LICENSE.txt](assets/fonts/Zeigarn-FONT-LICENSE.txt). A changed ZeiLand has to leave the four Zeigarn font files out; it then builds with Inter. Versions up to 1.1.0 were published under MIT.
+The code is free to use, change and share for anything that is not business, and not to be sold: [PolyForm Noncommercial 1.0.0](LICENSE). **It is never passed on without the name ZEIGARN**: a copy says "ZeiLand by ZEIGARN", a changed version "Based on ZeiLand by ZEIGARN", each with a link here, and a changed version gets a name and an icon of its own.
+
+| What | Licence |
+|---|---|
+| The code | [PolyForm Noncommercial 1.0.0, with the naming of ZEIGARN as a condition](LICENSE) |
+| Pictures and texts (`docs`, the READMEs) | [CC BY-NC-ND 4.0](docs/LICENSE.txt): as they are, with the name, not for business |
+| The Zeigarn typefaces | [their own licence](assets/fonts/Zeigarn-FONT-LICENSE.txt): only in ZeiLand itself |
+| The names, the door, the glasses, the icon | [not licensed](TRADEMARKS.md) |
+| Parts made by others | [their own licences](installer/THIRD-PARTY-NOTICES.txt) |
+
+A changed ZeiLand has to leave the four Zeigarn font files out; it then builds with Inter. Versions up to 1.1.0 were published under MIT.
 
 What ZeiLand is built with is listed in [THIRD-PARTY-NOTICES](installer/THIRD-PARTY-NOTICES.txt).

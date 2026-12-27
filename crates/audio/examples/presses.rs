@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! Presses the sound switches of Windows, looks whether Windows took them, and puts each back. The microphone is left
 //! alone during a call:
 //!   cargo run -p zei-audio --example presses

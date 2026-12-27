@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! What a copied text is, for the clipboard list: a link, a colour, a path, code. Looks at the beginning only, so the
 //! size of the clipboard does not matter.
 

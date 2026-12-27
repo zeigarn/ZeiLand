@@ -1,3 +1,4 @@
+// Copyright 2026 ZEIGARN, https://github.com/zeigarn/ZeiLand. PolyForm Noncommercial 1.0.0, never without this name: see LICENSE.
 //! USB sticks, USB disks and memory cards as they are plugged in or taken out. Windows tells every top-level window
 //! when a drive letter comes or goes (WM_DEVICECHANGE with a volume), so nothing is polled. Network drives, drive
 //! letters made with "subst" and disks built into the PC (a BitLocker drive unlocked, say) are left out.
