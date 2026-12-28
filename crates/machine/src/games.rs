@@ -22,7 +22,8 @@ pub fn is_game(program: &Path) -> bool {
 /// The guards themselves, which run only beside a game, and games known to have one, wherever they lie. Without ".exe".
 const GUARDED: &[&str] = &[
     "easyanticheat", "easyanticheat_eos", "beservice", "beservice_x64", "eaanticheat.gameservice", "eaanticheat.gameservicelauncher",
-    "gamemon.des", "gamemon64.des", "sguard64", "sguardsvc64", "blackcipher", "blackcipher64",
+    // Vanguard's own, there from the start of the Riot client on.
+    "vgc", "gamemon.des", "gamemon64.des", "sguard64", "sguardsvc64", "blackcipher", "blackcipher64",
     "bf6", "bf2042", "bfv", "fc25", "fc26", "fc27", "cod", "cs2", "csgo", "valorant-win64-shipping", "league of legends", "r5apex", "r5apex_dx12",
     "fortniteclient-win64-shipping", "tslgame", "escapefromtarkov", "rainbowsix", "rainbowsix_vulkan", "rainbowsix_dx11", "deltaforceclient-win64-shipping",
     "pioneergame", "discovery", "overwatch", "destiny2", "gta5", "gta5_enhanced", "rustclient", "dayz_x64", "huntgame", "marvel-win64-shipping",
@@ -35,6 +36,9 @@ pub fn guarded(name: &str) -> bool {
     // Call of Duty puts the year before it: "cod25-cod".
     GUARDED.contains(&name.as_str()) || name.starts_with("cod") && name.ends_with("-cod")
 }
+
+/// The same for a program by its place; one nobody here has heard of counts while a guard runs. Opens nothing.
+pub fn is_guarded(program: &Path) -> bool { program.file_stem().is_some_and(|n| guarded(&n.to_string_lossy())) || is_game(program) && guard_runs() }
 
 /// Whether anything of that kind runs now. One question to Windows; no program is opened for it.
 pub fn guard_runs() -> bool { processes::names().iter().any(|n| guarded(n)) }
@@ -50,7 +54,7 @@ mod tests {
 
     #[test]
     fn knows_the_guarded() {
-        for name in ["EasyAntiCheat_EOS", "BEService", "bf6", "VALORANT-Win64-Shipping", "cod25-cod", "FortniteClient-Win64-Shipping"] { assert!(guarded(name), "{name}"); }
+        for name in ["EasyAntiCheat_EOS", "BEService", "vgc", "bf6", "VALORANT-Win64-Shipping", "cod25-cod", "FortniteClient-Win64-Shipping"] { assert!(guarded(name), "{name}"); }
         // Shops, and what runs all day long.
         for name in ["explorer", "steam", "EpicGamesLauncher", "RiotClientServices", "vgtray", "codeium", "ZeiLand", "discord"] { assert!(!guarded(name), "{name}"); }
         assert!(GUARDED.iter().all(|n| *n == n.to_lowercase()));

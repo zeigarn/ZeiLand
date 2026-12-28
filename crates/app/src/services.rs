@@ -294,7 +294,7 @@ impl Services {
 
     // ---- Clipboard, notifications, the bin ----
 
-    pub fn paste(&self, id: u64, window: isize, plain: bool) { if let Some(c) = &self.clipboard { c.paste(id, window, plain); } }
+    pub fn paste(&self, id: u64, window: isize, plain: bool) { if let Some(c) = &self.clipboard { if is_guarded(window) { c.copy(id, plain); } else { c.paste(id, window, plain); } } }
     pub fn copy_clip(&self, id: u64) { if let Some(c) = &self.clipboard { c.copy(id, false); } }
     pub fn pin_clip(&self, id: u64, on: bool) { if let Some(c) = &self.clipboard { c.pin(id, on); } }
     pub fn forget_clip(&self, id: u64) { if let Some(c) = &self.clipboard { c.remove(id); } }
@@ -685,6 +685,9 @@ fn long_name(l: HKL) -> String {
 // ---- Things to do ----
 
 pub fn open_settings(cx: &mut Cx) { let at = cx.middle_of(cx.screen_in_use()); cx.act(Action::Show(Panel::Settings, at)); }
+
+/// The window of a game with a guard against cheats: nothing is ever typed into one of those, however well it is meant.
+pub fn is_guarded(window: isize) -> bool { zei_shell::util::process_path(zei_shell::util::window_process(HWND(window as _))).is_some_and(|p| zei_machine::games::is_guarded(&p)) }
 
 /// PawnIO's own setup through Windows' package manager, in a window that shows what happens; without it the page to get it from.
 pub fn install_driver() {

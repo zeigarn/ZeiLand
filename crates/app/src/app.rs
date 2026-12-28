@@ -973,6 +973,8 @@ impl Program {
         self.ask_at = again.then(|| Instant::now() + Duration::from_secs(5));
         let changed = self.cx.services.beside_a_game(playing, &self.cx.settings) | (guarded != self.guarded);
         if std::mem::replace(&mut self.guarded, guarded) != guarded { self.set_keys(); }
+        // A window the pointer goes through is what cheats draw with: none of ours is left beside a game, not even unseen.
+        if changed { self.cx.tip = None; self.slots.retain(|s| !matches!(s.role, Role::Tip | Role::Offer)); }
         if changed && TRACE.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("a game runs: {playing}, in front with a guard: {guarded}"); }
     }
 
@@ -1267,6 +1269,7 @@ impl Program {
         let at = self.slots.iter().position(|s| s.role == Role::Tip);
         if !due { if let Some(i) = at { self.slots[i].window.hide(); } return; }
         let screen = self.cx.tip.as_ref().map_or(0, |t| t.1.screen);
+        if self.guarded { return; }
         let Some(area) = Tip::area(&self.cx, screen) else { return };
         let i = match at {
             Some(i) => i,

@@ -264,7 +264,7 @@ pub fn write(cx: &mut Cx, text: &str, copy: bool) {
     if copy { return crate::clip_text::set(text); }
     if crate::host::on_stage() { return; }
     let text = text.to_owned();
-    zei_shell::util::worker("type", move || { std::thread::sleep(std::time::Duration::from_millis(160)); zei_shell::keys::write(&text); });
+    zei_shell::util::worker("type", move || { std::thread::sleep(std::time::Duration::from_millis(160)); if !crate::services::is_guarded(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize) { zei_shell::keys::write(&text); } });
 }
 
 #[cfg(test)]
