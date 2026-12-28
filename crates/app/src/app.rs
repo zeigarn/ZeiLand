@@ -970,7 +970,9 @@ impl Program {
             again = !yes && times < 11;
             yes
         });
-        self.ask_at = again.then(|| Instant::now() + Duration::from_secs(5));
+        // One is there but not in front: Windows may not say when it gets there, so it is looked after.
+        let behind = front.is_none() && self.cx.windows.list.iter().any(|w| w.program.as_ref().is_some_and(is_game));
+        self.ask_at = (again || behind).then(|| Instant::now() + Duration::from_secs(if behind { 1 } else { 5 }));
         let changed = self.cx.services.beside_a_game(playing, &self.cx.settings) | (guarded != self.guarded);
         if std::mem::replace(&mut self.guarded, guarded) != guarded { self.set_keys(); }
         // A window the pointer goes through is what cheats draw with: none of ours is left beside a game, not even unseen.

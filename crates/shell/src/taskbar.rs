@@ -101,7 +101,7 @@ impl Taken {
     pub fn make_room(&self, free: Rect) -> bool {
         // Written down first: whoever gives the taskbar back has to know.
         if !fs::read_to_string(&self.note).is_ok_and(|t| made_room(&t)) && fs::write(&self.note, format!("{}\n{ROOM}", noted(self.was))).is_err() { return false; }
-        make_room(free)
+        make_room(free, false)
     }
     /// Explorer has started anew and knows nothing of us.
     pub fn again(&mut self) {
@@ -125,10 +125,42 @@ fn show(was: Option<bool>) {
 }
 
 /// Explorer does not keep the strips free, however often it is asked (it cannot read what is asked of it when we run as
-/// somebody else than the one it runs for): then the free part of the screen is set without it, as it would do it.
-pub fn make_room(free: Rect) -> bool {
+/// somebody else than the one it runs for): then the free part of the screen is set without it, as it would do it. When
+/// Explorer is told, it sets its own again at once; and unlike it Windows moves nobody, so the windows are taken along here.
+pub fn make_room(free: Rect, tell: bool) -> bool {
     let mut r = RECT { left: free.x as i32, top: free.y as i32, right: free.right() as i32, bottom: free.bottom() as i32 };
-    unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut r).cast()), SPIF_SENDCHANGE) }.is_ok()
+    let done = unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut r).cast()), if tell { SPIF_SENDCHANGE } else { Default::default() }) }.is_ok();
+    if done { take_along(free); }
+    done
+}
+
+/// Every maximised window of that screen fills what is free of it now.
+fn take_along(free: Rect) {
+    unsafe extern "system" fn one(h: HWND, list: LPARAM) -> BOOL {
+        if unsafe { IsZoomed(h).as_bool() && !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() } { unsafe { (*(list.0 as *mut Vec<HWND>)).push(h) }; }
+        true.into()
+    }
+    let Some(screen) = crate::screens::areas().into_iter().find(|s| s.contains(zei_core::vec2(free.cx(), free.cy()))) else { return };
+    let mut list: Vec<HWND> = vec![];
+    unsafe { let _ = EnumWindows(Some(one), LPARAM(&raw mut list as isize)); }
+    for h in list {
+        let mut r = RECT::default();
+        if crate::util::window_process(h) == std::process::id() || unsafe { GetWindowRect(h, &mut r) }.is_err() { continue; }
+        let framed = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+        if let Some(to) = place_in(crate::util::to_rect(r), screen, free, framed) {
+            // One that does not answer must not hold us up.
+            unsafe { let _ = SetWindowPos(h, None, to.x as i32, to.y as i32, to.w as i32, to.h as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS); }
+        }
+    }
+}
+
+/// Where a maximised window goes: its frame stands out over the free part by as much as at the sides. None: it stays, as
+/// what fills the whole screen without a frame does (a film, a game).
+fn place_in(win: Rect, screen: Rect, free: Rect, framed: bool) -> Option<Rect> {
+    let out = free.x - win.x;
+    if win.intersect(&screen).is_empty() || !framed && win == screen || !(0.0..=24.0).contains(&out) || (win.right() - free.right() - out).abs() > 1.0 { return None; }
+    let to = Rect { y: free.y - out, h: free.h + 2.0 * out, ..win };
+    (to != win).then_some(to)
 }
 
 /// What is free of a screen with this taskbar on it, wherever it stands.
@@ -145,7 +177,7 @@ fn beside(screen: Rect, bar: Rect) -> Rect {
 fn give_room_back() {
     let bars: Vec<Rect> = bars().into_iter().filter_map(|h| { let mut r = RECT::default(); unsafe { GetWindowRect(hwnd(h), &mut r) }.ok()?; Some(crate::util::to_rect(r)) }).collect();
     for s in crate::screens::areas() {
-        make_room(bars.iter().find(|b| !b.intersect(&s).is_empty()).map_or(s, |b| beside(s, *b)));
+        make_room(bars.iter().find(|b| !b.intersect(&s).is_empty()).map_or(s, |b| beside(s, *b)), true);
     }
 }
 
@@ -264,6 +296,34 @@ fn is_free(screen: Rect, free: Rect, top: bool, height: f32) -> bool {
 mod tests {
     use super::*;
     use zei_core::rect;
+
+    #[test]
+    fn maximised_windows_go_along() {
+        let (screen, free) = (rect(0.0, 0.0, 1920.0, 1080.0), rect(0.0, 30.0, 1920.0, 970.0));
+        assert_eq!(place_in(rect(-8.0, -8.0, 1936.0, 1036.0), screen, free, true), Some(rect(-8.0, 22.0, 1936.0, 986.0)));
+        // Without a frame, and one that is there already.
+        assert_eq!(place_in(rect(0.0, 0.0, 1920.0, 1020.0), screen, free, false), Some(free));
+        assert_eq!(place_in(rect(-8.0, 22.0, 1936.0, 986.0), screen, free, true), None);
+        // What fills the screen, and what is on another one or only half as wide.
+        assert_eq!(place_in(screen, screen, free, false), None);
+        assert_eq!(place_in(rect(1912.0, -8.0, 1936.0, 1036.0), screen, free, true), None);
+        assert_eq!(place_in(rect(0.0, 0.0, 960.0, 1020.0), screen, free, true), None);
+    }
+
+    /// `cargo test -p zei-shell room_without_explorer -- --ignored`: 40 pixels less at the top and bottom of the first screen for two seconds.
+    #[test]
+    #[ignore]
+    fn room_without_explorer() {
+        let work = || { let mut r = RECT::default(); unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&raw mut r).cast()), Default::default()).unwrap(); } crate::util::to_rect(r) };
+        let before = work();
+        let less = Rect { y: before.y + 40.0, h: before.h - 80.0, ..before };
+        assert!(make_room(less, false));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let then = work();
+        make_room(before, true);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert_eq!((then, work()), (less, before));
+    }
 
     #[test]
     fn a_strip_that_is_not_kept_free_is_noticed() {
