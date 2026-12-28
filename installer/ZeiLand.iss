@@ -39,8 +39,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "license-en.
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"; LicenseFile: "license-tr.txt"
 
 [CustomMessages]
-turkish.TaskPawnIO=CPU sıcaklığı için PawnIO sürücüsünü kur (açık kaynak, imzalı)
-english.TaskPawnIO=Install the PawnIO driver for the CPU temperature (open source, signed)
+turkish.TaskPawnIO=CPU sıcaklığı için PawnIO sürücüsünü kur (açık kaynak, imzalı). Hile korumalı oyun oynuyorsan boş bırak; Ayarlar'dan da kurulur
+english.TaskPawnIO=Install the PawnIO driver for the CPU temperature (open source, signed). Leave it off if you play games with anti-cheat; Settings can install it later
+turkish.TaskPawnIONew=Eski PawnIO sürücüsünü yenile (FACEIT 2.1'den eskilerle açılmaz). Önce onu kullanan fan ve sıcaklık programlarını kapat
+english.TaskPawnIONew=Renew the old PawnIO driver (FACEIT does not start with those before 2.1). First close the fan and temperature programs that use it
 turkish.TaskAutostart=Windows ile başlat (oturum açılınca yönetici olarak, UAC sormadan)
 english.TaskAutostart=Start with Windows (as administrator at sign-in, without a UAC prompt)
 turkish.InstallingPawnIO=PawnIO sürücüsü kuruluyor...
@@ -53,7 +55,9 @@ turkish.LaunchApp=ZeiLand'i şimdi başlat
 english.LaunchApp=Launch ZeiLand now
 
 [Tasks]
-Name: "pawnio"; Description: "{cm:TaskPawnIO}"; Check: not IsPawnIOInstalled
+; Never ticked beforehand: a driver is nothing to come by unasked, and guards against cheats look at every one.
+Name: "pawnio"; Description: "{cm:TaskPawnIO}"; Flags: unchecked; Check: not IsPawnIOInstalled
+Name: "pawnionew"; Description: "{cm:TaskPawnIONew}"; Flags: unchecked; Check: IsPawnIOOld
 Name: "autostart"; Description: "{cm:TaskAutostart}"
 
 [Files]
@@ -64,7 +68,7 @@ Source: "..\assets\fonts\Zeigarn-FONT-LICENSE.txt"; DestDir: "{app}"; Flags: ign
 Source: "..\TRADEMARKS.md"; DestDir: "{app}"; DestName: "TRADEMARKS.txt"; Flags: ignoreversion
 ; out\app\BatteryHub: the unmodified official BatteryHub release (GPL-3.0), a separate program; see THIRD-PARTY-NOTICES.txt.
 ; Unmodified official PawnIO setup (GPL-2.0); run from the temp folder, never installed into {app}.
-Source: "vendor\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: pawnio
+Source: "vendor\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: pawnio pawnionew
 
 ; What the first ZeiLand (up to 0.6, on .NET) brought along and this one does not need: its own files, by name.
 [InstallDelete]
@@ -112,6 +116,18 @@ var
 function IsPawnIOInstalled: Boolean;
 begin
   Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PawnIO');
+end;
+
+{ Older than the one that comes with this setup; another program brought it. }
+function IsPawnIOOld: Boolean;
+var
+  Version: String;
+  Packed: Int64;
+begin
+  Result := IsPawnIOInstalled and
+    (RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO', 'DisplayVersion', Version) or
+     RegQueryStringValue(HKLM32, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO', 'DisplayVersion', Version)) and
+    StrToVersion(Version, Packed) and (ComparePackedVersion(Packed, PackVersionComponents(2, 2, 0, 0)) < 0);
 end;
 
 { The task is there: made just now, or by the switch in the program. }
@@ -166,7 +182,7 @@ begin
       end;
     end;
   end;
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('pawnio') and not WizardSilent then
+  if (CurStep = ssPostInstall) and (WizardIsTaskSelected('pawnio') or WizardIsTaskSelected('pawnionew')) and not WizardSilent then
   begin
     WizardForm.StatusLabel.Caption := CustomMessage('InstallingPawnIO');
     { 3010: installed, Windows wants a restart before the driver can load. }

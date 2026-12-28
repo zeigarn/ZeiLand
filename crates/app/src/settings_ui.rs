@@ -396,9 +396,10 @@ impl SettingsView {
         if s.show_stats {
             f.toggle(tr("İşlemci", "Processor"), "", &mut s.show_cpu);
             if s.show_cpu {
-                f.toggle(tr("İşlemci sıcaklığı", "Processor temperature"), "", &mut s.show_cpu_temperature);
+                f.toggle(tr("İşlemci sıcaklığı", "Processor temperature"), tr("Oyun açıkken okunmaz: bazı hile korumaları bunu hoş görmez", "Not read while a game runs: some guards against cheats object to it"), &mut s.show_cpu_temperature);
                 // Asked anew every time the settings are looked at; nothing of it is slow.
                 if s.show_cpu_temperature && !f.cx.services.stage { match cpu_temp::obstacle() {
+                    _ if cpu_temp::driver_is_old() => if f.button(tr("PawnIO sürücüsü eski", "The PawnIO driver is old"), tr("Bu sürümü başka bir program kurmuş. FACEIT 2.1'den eskilerle açılmaz.", "Another program installed this version. FACEIT does not start beside those before 2.1."), tr("Yenile", "Renew"), None) { sv::install_driver(); },
                     Some(cpu_temp::Reading::DriverMissing) => if f.button(tr("Sürücü gerekli", "A driver is needed"), tr("Windows işlemci sıcaklığını yalnızca bir sürücüyle verir. PawnIO açık kaynaklı ve imzalıdır, bir kez kurulur.", "Windows gives out the processor's temperature only through a driver. PawnIO is open source and signed, and installed once."), tr("PawnIO'yu kur", "Install PawnIO"), None) { sv::install_driver(); },
                     Some(cpu_temp::Reading::NeedsAdministrator) => if f.button(tr("Yönetici yetkisi gerekli", "Administrator rights are needed"), tr("Windows ile başlat açıksa her oturumda kendiliğinden olur.", "With Start with Windows on, this happens by itself at every sign-in."), tr("Yeniden başlat", "Restart"), None) { f.cx.act(Action::Elevate); },
                     Some(cpu_temp::Reading::Unsupported) => f.note(tr("Bu işlemcinin sıcaklığı okunamıyor.", "The temperature of this processor cannot be read.")),
@@ -490,7 +491,7 @@ impl SettingsView {
         f.toggle(tr("Alt+Tab: pencere geçişi", "Alt+Tab: switching windows"), "", &mut s.take_alt_tab);
         f.toggle(tr("Ses tuşları", "Volume keys"), tr("Ses, Windows'un kutusu yerine adada görünür", "The volume shows on the island instead of in Windows' box"), &mut s.take_volume_keys);
 
-        f.toggle(tr("Tam ekran oyunda da çalışsınlar", "In full-screen games too"), tr("Kapalıyken oyunda bütün tuşlar oyuna kalır", "While off, every key belongs to the game"), &mut s.keys_in_games);
+        f.toggle(tr("Tam ekran oyunda da çalışsınlar", "In full-screen games too"), tr("Hile koruması olan oyunlarda açıkken de çalışmazlar: bütün tuşlar oyuna kalır", "Even then not in games with a guard against cheats: every key belongs to those"), &mut s.keys_in_games);
 
         let line = |this: &mut Self, f: &mut Form, id: &'static str, title: &str, now: String| {
             let mine = this.keys == Some(id);

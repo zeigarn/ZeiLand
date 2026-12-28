@@ -86,7 +86,8 @@ fn run(told: mpsc::Receiver<bool>, parts: &Mutex<Parts>, sink: Sink<Stats>) {
         loop {
             match told.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(true) => continue,
-                Ok(false) => break,
+                // Nobody looks any more: the driver is not held open for nothing.
+                Ok(false) => { meters.thermometer.rest(); break }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -126,7 +127,7 @@ impl Meters {
         let (load, heat) = gpu.map_or((None, None), |g| (g.load(), g.temperature()));
         Stats {
             cpu: self.cpu.since(&before),
-            cpu_temperature: parts.cpu_temperature.then(|| self.thermometer.read()),
+            cpu_temperature: if parts.cpu_temperature { Some(self.thermometer.read()) } else { self.thermometer.rest(); None },
             memory: memory(),
             gpu: load,
             gpu_temperature: heat,

@@ -79,7 +79,7 @@ impl Wireless {
         let (orders, inbox) = channel();
         let shared = Arc::new(Shared { state: Mutex::default(), sink });
         let manager = Manager {
-            inbox, outbox: orders.clone(), shared: shared.clone(), receivers: HashMap::new(), arrivals: None, on: false, watch: false,
+            inbox, outbox: orders.clone(), shared: shared.clone(), receivers: HashMap::new(), arrivals: None, on: false, watch: false, rest: false,
             round: 0, waiting: HashSet::new(), scanning: false, rescan_at: None, refresh_at: None, refreshed: Instant::now(),
         };
         thread("wireless", move || manager.run());
@@ -90,6 +90,9 @@ impl Wireless {
     /// Switching on / off is announced: receivers that don't say it themselves are asked every second, one small
     /// report each.
     pub fn watch_connections(&self, on: bool) { let _ = self.orders.send(Msg::Watch(on)); }
+    /// While it rests (a game runs) nobody is asked anything, and BatteryHub is not started. What the receivers say by
+    /// themselves is still heard.
+    pub fn rest(&self, on: bool) { let _ = self.orders.send(Msg::Rest(on)); }
     /// The island opened: fresh readings, unless the last ones are recent.
     pub fn refresh_if_stale(&self) { let _ = self.orders.send(Msg::Refresh); }
 
@@ -184,7 +187,7 @@ impl Reporter {
 }
 
 enum Msg {
-    Enable(bool), Watch(bool), Refresh, Quit,
+    Enable(bool), Watch(bool), Rest(bool), Refresh, Quit,
     /// A HID interface came or went.
     Arrived,
     /// A receiver's first look is over (in this round of being enabled).
@@ -203,6 +206,7 @@ struct Manager {
     arrivals: Option<Arrivals>,
     on: bool,
     watch: bool,
+    rest: bool,
     round: u32,
     /// Receivers whose first look isn't over.
     waiting: HashSet<Arc<str>>,
@@ -220,7 +224,8 @@ impl Manager {
         loop {
             match self.inbox.recv_timeout(until(self.rescan_at.into_iter().chain(self.refresh_at).min())) {
                 Ok(Msg::Enable(on)) if on != self.on => { self.on = on; if on { self.open() } else { self.close() } }
-                Ok(Msg::Watch(on)) => { self.watch = on; self.order(|| Order::Watch(on)); }
+                Ok(Msg::Watch(on)) => { self.watch = on; self.order(|| Order::Watch(on && !self.rest)); }
+                Ok(Msg::Rest(on)) => if on != self.rest { self.rest = on; self.order(|| Order::Watch(self.watch && !on)); },
                 Ok(Msg::Refresh) => if self.on && !self.scanning && self.refreshed.elapsed() > STALE { self.refresh(); },
                 Ok(Msg::Arrived) => if self.on { self.rescan_at = Some(Instant::now() + SETTLE); },
                 Ok(Msg::Started(round, key)) if round == self.round && self.waiting.remove(&key) => if self.waiting.is_empty() { self.looked(&key); },
@@ -294,7 +299,7 @@ impl Manager {
         for (key, interfaces) in &groups {
             if self.receivers.contains_key(key.as_str()) || !known(interfaces) { continue; }
             let (mail, reporter, key) = self.handle(key, &format!("{:04X}:{:04X}", interfaces[0].vendor, interfaces[0].product));
-            mail.send(Order::Watch(self.watch));
+            mail.send(Order::Watch(self.watch && !self.rest));
             self.waiting.insert(key.clone());
             let (outbox, round, interfaces) = (self.outbox.clone(), self.round, interfaces.clone());
             thread("receiver", move || {
@@ -311,7 +316,7 @@ impl Manager {
     /// The devices spoken to directly are known, so BatteryHub's copies of them can be left out: its turn. After
     /// that everything that was there already has been seen.
     fn looked(&mut self, last: &str) {
-        if last != HUB && let Some(hub) = self.receivers.get(HUB) {
+        if last != HUB && !self.rest && let Some(hub) = self.receivers.get(HUB) {
             hub.mail.send(Order::Refresh);
             self.waiting.insert(HUB.into());
             return;
@@ -322,6 +327,7 @@ impl Manager {
     }
 
     fn refresh(&mut self) {
+        if self.rest { self.refresh_at = Some(Instant::now() + STALE); return; }
         self.refreshed = Instant::now();
         self.refresh_at = Some(self.refreshed + INTERVAL);
         self.order(|| Order::Refresh);

@@ -128,6 +128,9 @@ pub struct Program {
     tray: Option<Tray>,
     taken: Option<taskbar::Taken>,
     moves: Option<(u32, wins::Watch)>,
+    /// The game in front has a guard against cheats: all keys are its own, whatever the settings say. And of each program
+    /// with a window whether it is a game.
+    guarded: bool, asked: Option<(u32, Instant, u8)>, ask_at: Option<Instant>, games: std::collections::HashMap<PathBuf, bool>,
     /// A hidden window for what Windows tells everyone.
     ear: isize,
     data: PathBuf,
@@ -197,7 +200,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let cx = Cx::new(gpu, settings, trying, data.clone(), mail.post());
     let mut p = Program {
         cx, slots: vec![], seeing: HashMap::new(), blind: HashMap::new(), mail, settings_file, refresh_at: None, save_at: None, rebuild_at: None, stand_at: None, quit: false, end_at: None, script: None, idle: None,
-        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, ear: 0, data, noted: false, warned: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, haul: None, own_room: false, cared: Instant::now(), drawn: vec![], regrounded: 0, film: None, carried: None, listed: Instant::now(), in_front: Instant::now(),
+        full: None, filled: vec![], by: 0, calm: false, edges: vec![], edges_at: None, strips_at: None, forgotten: 0, lifted: false, dragged: 0, look_at: None, table: vec![], held: None, tapped: None, corner: None, cornered: None, shooting: None, flash: 0, keys: None, tray: None, taken: None, moves: None, guarded: false, asked: None, ask_at: None, games: Default::default(), ear: 0, data, noted: false, warned: false, icon: None, end_on_input: None, busy: Default::default(), aod_since: None, started: Instant::now(), lost: false, keys_at: None, pictured: None, haul: None, own_room: false, cared: Instant::now(), drawn: vec![], regrounded: 0, film: None, carried: None, listed: Instant::now(), in_front: Instant::now(),
     };
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--do=")) { p.script = Some(crate::script::Script::new(s)); }
     if let Some(s) = args.iter().find_map(|a| a.strip_prefix("--seconds=")).and_then(|s| s.parse().ok()) { p.end_at = Some(Instant::now() + Duration::from_secs(s)); }
@@ -347,21 +350,21 @@ impl Program {
         self.set_keys();
     }
 
-    /// In a game every key belongs to the game.
+    /// In a game every key belongs to the game, and in one with a guard against cheats nothing of ours may listen.
     fn set_keys(&mut self) {
         let Some(k) = &self.keys else { return };
         let s = &self.cx.settings;
         let mut all = combos::table(&self.cx);
         if !s.clipboard { all.retain(|c| c.1 != "clipboard"); }
         self.table = all.iter().map(|c| c.1).collect();
-        let game = self.full.is_some() && !self.calm;
-        let wanted = if game && s.keys_in_games { Wanted { start: s.take_win_key, switch: s.take_alt_tab, combos: all.into_iter().map(|c| c.0).collect(), ..Wanted::default() } } else if game { Wanted::default() } else {
+        let game = self.full.is_some() && !self.calm || self.guarded;
+        let wanted = if game && s.keys_in_games && !self.guarded { Wanted { start: s.take_win_key, switch: s.take_alt_tab, combos: all.into_iter().map(|c| c.0).collect(), ..Wanted::default() } } else if game { Wanted::default() } else {
             // Without our own sign for it the volume keys stay with Windows, which has one.
             Wanted { start: s.take_win_key, switch: s.take_alt_tab, numbers: s.take_win_numbers, volume: s.take_volume_keys && s.show_volume, drag: s.win_drag, look: s.quick_look, combos: all.into_iter().map(|c| c.0).collect() }
         };
         let any = wanted != Wanted::default();
         k.set(wanted);
-        self.cx.services.keys_are_watched(any);
+        self.cx.services.keys_are_watched(any || game);
     }
 
     fn list_programs(&mut self) {
@@ -720,7 +723,7 @@ impl Program {
             let look = self.end_on_input.as_ref().map(|_| Instant::now() + Duration::from_millis(200));
             let corner = self.corner.map(|c| c.1 + CORNER);
             let closed = self.slots.iter().filter_map(|s| s.closed).min();
-            let next = [look, self.haul.as_ref().map(|h| h.next), self.film.map(|f| f.0), self.stand_at, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.strips_at.filter(|_| self.forgotten > 0), self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, planned, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
+            let next = [look, self.ask_at, self.haul.as_ref().map(|h| h.next), self.film.map(|f| f.0), self.stand_at, self.look_at, self.shooting.as_ref().map(|s| s.start.max(Instant::now()) + Duration::from_millis(if s.capture.is_some() { 8 } else { 50 })), self.keys_at, self.held.map(|t| t + HELD), corner, closed, self.pictured.map(|t| t.max(Instant::now()) + Duration::from_millis(500)), self.refresh_at, self.strips_at.filter(|_| self.forgotten > 0), self.save_at, self.rebuild_at, self.end_at, again, ends, rings, scenes, kept, planned, asks, bells, aod, self.cx.again, self.script.as_ref().map(|s| s.next),
                 self.seeing.values().map(|s| s.last_used + Duration::from_millis(1500)).min()].into_iter().flatten().min();
             drop(_s);
             if moving { host::wait_for_picture(); continue; }
@@ -825,6 +828,7 @@ impl Program {
         let now = Instant::now();
         let busy = self.full.is_some() || !self.cx.open.is_empty() || self.cx.island.open || self.cx.island.notice.is_some() || self.cx.services.timer.is_some();
         self.busy.store(busy, std::sync::atomic::Ordering::Relaxed);
+        if self.ask_at.is_some_and(|t| t <= now) { self.look_for_games(); }
         if self.refresh_at.is_some_and(|t| t <= now) {
             self.refresh_at = None;
             if !host::on_stage() {
@@ -915,6 +919,7 @@ impl Program {
             self.make_way(game);
             if full.is_some() { self.seeing.clear(); self.cx.gpu.trim(); crate::services::hush(&mut self.cx); }
         }
+        self.look_for_games();
         let size = self.cx.settings.dock_size;
         for (i, s) in self.cx.screens.iter_mut().enumerate() {
             let Some(dock) = self.slots.iter().find(|x| x.role == Role::Dock && x.screen == i) else { continue };
@@ -942,6 +947,33 @@ impl Program {
             // It may have grown over the whole screen before we listened to its moves.
             self.refresh_at.get_or_insert(Instant::now() + Duration::from_millis(250));
         }
+    }
+
+    /// Whether a game runs, in front or not, in full screen or in a window; and whether the one in front has a guard.
+    fn look_for_games(&mut self) {
+        if host::on_stage() { return; }
+        for w in &self.cx.windows.list {
+            if let Some(p) = &w.program && !self.games.contains_key(p) { self.games.insert(p.clone(), zei_machine::games::is_game(p)); }
+        }
+        let named = |p: &std::path::Path| p.file_stem().is_some_and(|n| zei_machine::games::guarded(&n.to_string_lossy()));
+        let is_game = |p: &PathBuf| self.games.get(p) == Some(&true) || named(p);
+        // What fills the screen and is neither page nor film may be a game nobody knows.
+        let playing = self.full.is_some() && !self.calm || self.cx.scenes.game.is_some() || self.cx.windows.list.iter().any(|w| w.program.as_ref().is_some_and(is_game));
+        let pid = zei_shell::util::window_process(unsafe { GetForegroundWindow() });
+        let front = self.cx.scenes.game.as_ref().filter(|g| g.0 == pid).map(|g| &g.1).or_else(|| self.cx.windows.list.iter().find(|w| w.pid == pid).and_then(|w| w.program.as_ref()).filter(|p| is_game(p)));
+        let mut again = false;
+        let guarded = front.is_some_and(|p| named(p) || {
+            // One nobody here has heard of: its guard starts beside it, maybe a little later. Asked for the first minute.
+            let (at, times) = self.asked.filter(|a| a.0 == pid).map_or((None, 0), |a| (Some(a.1), a.2));
+            let due = at.is_none_or(|t| t.elapsed().as_millis() >= 4900);
+            let yes = if due && times < 12 { self.asked = Some((pid, Instant::now(), times + 1)); zei_machine::games::guard_runs() } else { at.is_some() && self.guarded };
+            again = !yes && times < 11;
+            yes
+        });
+        self.ask_at = again.then(|| Instant::now() + Duration::from_secs(5));
+        let changed = self.cx.services.beside_a_game(playing, &self.cx.settings) | (guarded != self.guarded);
+        if std::mem::replace(&mut self.guarded, guarded) != guarded { self.set_keys(); }
+        if changed && TRACE.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("a game runs: {playing}, in front with a guard: {guarded}"); }
     }
 
     /// What fills the screen is a game: nothing of ours comes up over it.

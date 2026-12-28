@@ -82,7 +82,7 @@ pub struct Services {
     pub stage: bool,
     post: Post,
     window: isize,
-    pub ears: Rc<Ears>, /** Our own hook hears the keys. */ watched: bool,
+    pub ears: Rc<Ears>, /** Our own hook hears the keys, or a game has them. */ watched: bool, /** A game runs. */ playing: bool,
 
     audio: Option<Audio>,
     pub volume: Volume, pub mic: Microphone, pub outputs: Arc<[Device]>, pub inputs: Arc<[Device]>, pub mixer: Arc<[MixerApp]>,
@@ -122,7 +122,7 @@ impl Services {
     pub fn start(settings: &Settings, stage: bool, data: std::path::PathBuf, post: impl Fn(News) + Send + Sync + Clone + 'static) -> Services {
         let post: Post = Arc::new(post);
         let mut s = Services {
-            stage, post, window: 0, ears: Rc::default(), watched: false, audio: None, volume: Volume::default(), mic: Microphone::default(), outputs: Arc::new([]), inputs: Arc::new([]),
+            stage, post, window: 0, ears: Rc::default(), watched: false, playing: false, audio: None, volume: Volume::default(), mic: Microphone::default(), outputs: Arc::new([]), inputs: Arc::new([]),
             mixer: Arc::new([]), players: Arc::new([]), player: None, privacy: PrivacyState::default(), metering: None,
             power: power::Status::default(), mode: None, watcher: None, look: None, night: None, quiet: None, sampler: None, sampling: None, stats: None, monitor: None, watching: None,
             heavy: None, wifi: None, net: wifi::State::default(), scanned: None, bluetooth: None, blue: bluetooth::State::default(), failed: None, monitors: vec![], wireless: None, air: vec![],
@@ -159,7 +159,19 @@ impl Services {
         self.apply(settings);
     }
 
-    /// Whether the hook for our own keys runs: it tells of the lock keys then, and would not be heard beside the raw input.
+    /// While a game runs, what a guard against cheats may take amiss is left alone: the driver for the temperature, and
+    /// asking the receivers of wireless devices.
+    /// Says whether that is news.
+    pub fn beside_a_game(&mut self, yes: bool, s: &Settings) -> bool {
+        if std::mem::replace(&mut self.playing, yes) == yes || self.stage { return false; }
+        if let Some(p) = &self.sampler { p.set_parts(self.parts(s)); }
+        if let Some(w) = &self.wireless { w.rest(yes); }
+        true
+    }
+    fn parts(&self, s: &Settings) -> stats::Parts { stats::Parts { gpu: s.show_gpu || s.bar_graphics, cpu_temperature: s.wants_cpu_temperature() && !self.playing, network: true, disk: true } }
+
+    /// Whether the raw keyboard is left alone: the hook for our own keys tells of the lock keys then (and would not be heard
+    /// beside the raw input), or the keys are a game's.
     pub fn keys_are_watched(&mut self, yes: bool) {
         if std::mem::replace(&mut self.watched, yes) != yes && let Some(k) = &*self.ears.keys.borrow() { k.raw(!yes); }
     }
@@ -181,7 +193,7 @@ impl Services {
         if s.show_downloads != self.downloads.is_some() { self.downloads = s.show_downloads.then(|| Downloads::start(self.sink(News::Download))); }
         if s.show_wireless_devices != self.wireless.is_some() {
             self.wireless = s.show_wireless_devices.then(|| Wireless::start(self.sink(News::Wireless)));
-            if let Some(w) = &self.wireless { w.enable(true); }
+            if let Some(w) = &self.wireless { w.rest(self.playing); w.enable(true); }
             self.air.clear();
         }
         let limits = Limits { count: s.clipboard_keep as usize, pictures: s.clipboard_pictures, ..Limits::default() };
@@ -192,7 +204,7 @@ impl Services {
         if s.show_screenshots != self.shots.is_some() { self.shots = s.show_screenshots.then(|| Screenshots::start(self.sink(News::Shot))); }
         if !s.search_files { self.files = None; }
         if let Some(w) = &self.wireless { w.watch_connections(s.announce_wireless_connections); }
-        let parts = stats::Parts { gpu: s.show_gpu || s.bar_graphics, cpu_temperature: s.wants_cpu_temperature(), network: true, disk: true };
+        let parts = self.parts(s);
         match &self.sampler { Some(p) => p.set_parts(parts), None => self.sampler = Some(stats::Sampler::new(parts, self.sink(News::Stats))) }
         if let Some(u) = &self.updater { u.set_automatic(s.auto_update); }
     }
@@ -677,6 +689,8 @@ pub fn open_settings(cx: &mut Cx) { let at = cx.middle_of(cx.screen_in_use()); c
 /// PawnIO's own setup through Windows' package manager, in a window that shows what happens; without it the page to get it from.
 pub fn install_driver() {
     if zei_shell::apps::starts_nothing() { return; }
+    // An older one can only be renewed while nobody holds it.
+    zei_machine::cpu_temp::let_go(Duration::from_secs(300));
     let page = || zei_shell::apps::open("https://github.com/namazso/PawnIO.Setup/releases/latest", elevation::is_elevated());
     let Some(winget) = std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join(r"Microsoft\WindowsApps\winget.exe")).filter(|p| std::fs::symlink_metadata(p).is_ok()) else { return page() };
     let ran = std::process::Command::new("cmd.exe").args(["/c", &winget.to_string_lossy(), "install", "--id", "namazso.PawnIO", "--exact", "--source", "winget", "||", "pause"]).spawn();

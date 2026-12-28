@@ -2,7 +2,11 @@
 //! The CPU's temperature. Windows has no way to read it without a driver, so this goes through PawnIO: its library
 //! runs a small signed module (assets/pawnio) in the kernel that reads the processor's own registers. The registers
 //! and the arithmetic are the ones LibreHardwareMonitor uses. It needs the driver and administrator mode.
-use std::{arch::x86_64::__cpuid, ffi::c_void, path::PathBuf};
+//!
+//! Some guards against cheats end their game when a driver like this one is used beside it (Battlefield 6 does, about two
+//! minutes into a match), whoever uses it and whatever for. So it is held open only while somebody looks at the number,
+//! and never beside a game.
+use std::{arch::x86_64::__cpuid, ffi::c_void, path::PathBuf, sync::Mutex, time::{Duration, Instant}};
 
 use windows::{
     Win32::{
@@ -13,7 +17,7 @@ use windows::{
     core::{HRESULT, HSTRING, Owned, PCSTR, s, w},
 };
 
-use crate::{elevation, os::{self, reg}};
+use crate::{elevation, games, os::{self, reg}};
 
 static AMD: &[u8] = include_bytes!("../assets/pawnio/AMDFamily17.bin");
 static INTEL: &[u8] = include_bytes!("../assets/pawnio/IntelMSR.bin");
@@ -28,6 +32,8 @@ pub enum Reading {
     Unsupported,
     /// The sensor is open but gave nothing sensible this time.
     Nothing,
+    /// A game runs, or the driver is just being renewed: left alone.
+    Resting,
     /// Degrees Celsius: Ryzen's Tctl/Tdie, Intel's package.
     Value(f32),
 }
@@ -38,6 +44,25 @@ impl Reading {
 
 pub fn driver_installed() -> bool { reg::exists(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\PawnIO") }
 
+/// The first one every guard against cheats lets through: FACEIT refuses to start beside those before 2.1, whose
+/// certificate had also signed cheats, and 2.2 is the one our setup brings.
+const GOOD: (u32, u32) = (2, 2);
+
+/// An older driver is installed, by another program: ours never brought one.
+pub fn driver_is_old() -> bool { driver_installed() && listed("DisplayVersion").is_some_and(|v| older(&v)) }
+
+fn older(version: &str) -> bool {
+    let mut n = version.split('.').map(|n| n.trim().parse::<u32>());
+    match (n.next(), n.next()) { (Some(Ok(a)), Some(Ok(b))) => (a, b) < GOOD, _ => false }
+}
+
+/// Until when the driver is not to be touched.
+static LEFT_ALONE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Closes the driver for a while: its setup cannot renew it while somebody holds it.
+pub fn let_go(time: Duration) { *LEFT_ALONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + time); }
+fn left_alone() -> bool { LEFT_ALONE.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t > Instant::now()) }
+
 /// What stands in the way, for the settings page; none when a reading can be expected. Cheap.
 pub fn obstacle() -> Option<Reading> {
     if !driver_installed() { Some(Reading::DriverMissing) } else if !elevation::is_elevated() { Some(Reading::NeedsAdministrator) } else { None }
@@ -46,10 +71,28 @@ pub fn obstacle() -> Option<Reading> {
 /// Reads the sensor, opening it first when that has become possible. Belongs to one worker thread: opening takes a
 /// moment, and so can waiting for another monitoring program to finish its own reading.
 #[derive(Default)]
-pub struct Thermometer { sensor: Option<Sensor>, hopeless: bool, last: Option<f32> }
+pub struct Thermometer { sensor: Option<Sensor>, hopeless: bool, last: Option<f32>, looked: Option<Instant>, beside: Option<Instant> }
+
+/// How often it is asked whether a guarded game has started, and how long after its end its guard is still given.
+const LOOK: Duration = Duration::from_secs(2);
+const AFTER: Duration = Duration::from_secs(30);
 
 impl Thermometer {
+    /// Closes the driver until the next reading.
+    pub fn rest(&mut self) { (self.sensor, self.last) = (None, None); }
+
     pub fn read(&mut self) -> Reading {
+        // Before the driver is opened for the first time too.
+        if self.looked.is_none_or(|t| t.elapsed() >= LOOK) {
+            self.looked = Some(Instant::now());
+            if games::guard_runs() { self.beside = self.looked; }
+        }
+        self.read_beside(self.beside.is_some_and(|t| t.elapsed() < AFTER) || left_alone())
+    }
+
+    fn read_beside(&mut self, something: bool) -> Reading {
+        // What did not open beside a guard may do so later.
+        if something { self.rest(); self.hopeless = false; return Reading::Resting; }
         if self.sensor.is_none() {
             if self.hopeless { return Reading::Unsupported; }
             if let Some(why) = obstacle() { return why; }
@@ -167,11 +210,13 @@ impl Drop for Module { fn drop(&mut self) { unsafe { let _ = (self.close)(self.h
 
 /// Where the setup put the driver's library. The key can only be written by administrators, so it can be trusted.
 fn folder() -> Option<PathBuf> {
+    listed("InstallLocation").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("ProgramFiles")?).join("PawnIO")))
+}
+
+/// What its setup wrote into Windows' list of programs.
+fn listed(value: &str) -> Option<String> {
     const KEY: &str = r"Microsoft\Windows\CurrentVersion\Uninstall\PawnIO";
-    let listed = ["SOFTWARE", r"SOFTWARE\WOW6432Node"].iter()
-        .find_map(|root| reg::string(HKEY_LOCAL_MACHINE, &format!(r"{root}\{KEY}"), "InstallLocation"))
-        .filter(|path| !path.is_empty()).map(PathBuf::from);
-    listed.or_else(|| Some(PathBuf::from(std::env::var_os("ProgramFiles")?).join("PawnIO")))
+    ["SOFTWARE", r"SOFTWARE\WOW6432Node"].iter().find_map(|root| reg::string(HKEY_LOCAL_MACHINE, &format!(r"{root}\{KEY}"), value)).filter(|v| !v.is_empty())
 }
 
 /// The lock monitoring programs agreed on for the PCI address/data registers.
@@ -219,6 +264,47 @@ mod tests {
     }
 
     #[test]
+    fn old_drivers() {
+        for v in ["2.0.0", "2.0.1.0", "2.1.0.0", "1.9"] { assert!(older(v), "{v}"); }
+        for v in ["2.2.0.0", "2.2", "2.10.0", "3.0", "", "new"] { assert!(!older(v), "{v}"); }
+    }
+
+    /// Nothing of the driver stays open beside a game, whatever was there before.
+    #[test]
+    fn rests_beside_a_game() {
+        let mut t = Thermometer { last: Some(50.0), hopeless: true, ..Default::default() };
+        assert_eq!(t.read_beside(true), Reading::Resting);
+        assert!(t.sensor.is_none() && t.last.is_none() && !t.hopeless);
+        let_go(Duration::from_secs(60));
+        assert!(left_alone());
+        assert_eq!(Thermometer::default().read(), Reading::Resting);
+        let_go(Duration::ZERO);
+        assert!(!left_alone());
+    }
+
+    /// A program with the name of such a game starts and ends: seen, and given its time after the end.
+    #[test]
+    fn sees_a_game_start() {
+        use std::{os::windows::process::CommandExt, process::{Command, Stdio}};
+        let folder = std::env::temp_dir().join(format!("zeiland-game-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let game = folder.join("bf6.exe");
+        std::fs::copy(r"C:\Windows\System32\ping.exe", &game).unwrap();
+        let before = games::guard_runs();
+        let mut runs = Command::new(&game).args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap();
+        let (seen, mut t) = (games::guard_runs(), Thermometer::default());
+        let beside = t.read();
+        let _ = (runs.kill(), runs.wait());
+        let after = (games::guard_runs(), t.read());
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(seen);
+        assert_eq!(beside, Reading::Resting);
+        assert_eq!(after, (before, Reading::Resting));
+        t.beside = Instant::now().checked_sub(AFTER);
+        if !before { assert_ne!(t.read(), Reading::Resting); }
+    }
+
+    #[test]
     fn families() {
         assert_eq!(family(0x00B4_0F40), 0x1A); // Granite Ridge
         assert_eq!(family(0x0087_0F10), 0x17); // Matisse
@@ -235,7 +321,7 @@ mod tests {
                 assert!(os::symbol::<usize>(*library, name).is_some());
             }
         }
-        if !elevation::is_elevated() { assert_eq!(Thermometer::default().read(), Reading::NeedsAdministrator); }
+        if !elevation::is_elevated() { assert_eq!(Thermometer::default().read_beside(false), Reading::NeedsAdministrator); }
     }
 
     #[test]

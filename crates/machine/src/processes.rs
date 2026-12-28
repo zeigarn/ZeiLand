@@ -170,6 +170,9 @@ impl Snapshot {
     }
 }
 
+/// What runs now, in every session, without ".exe".
+pub(crate) fn names() -> Vec<String> { every_process().into_iter().map(|(_, p)| p.name).collect() }
+
 /// With the session each belongs to.
 fn every_process() -> Vec<(u32, Process)> {
     let mut found = Vec::new();
